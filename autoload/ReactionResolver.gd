@@ -147,6 +147,10 @@ func apply_and_resolve(
 		var consumed := minf(remaining, elem_comp.get_aura_gauge(other))
 		elem_comp.consume_aura(other, consumed)
 		remaining -= consumed
+		if target != null and is_instance_valid(target):
+			var melt_hc := target.get_node_or_null("HealthComponent") as HealthComponent
+			if melt_hc != null:
+				melt_hc.crack_shield(4.0)
 		_deal_damage(target, MELT_DAMAGE, incoming_elem, true, "melt")
 		EventBus.reaction_triggered.emit(
 			target_pos,
@@ -276,12 +280,17 @@ func trigger_swirl_at_point(
 ) -> void:
 	var r_sq := radius * radius
 	var hit_exclude := false
+	var shred_active := GameManager != null and GameManager.has_upgrade("wind_viridescent_shred")
 	for enemy in _get_enemies():
 		var enemy_node := enemy as Node2D
 		if enemy_node == null or not is_instance_valid(enemy_node):
 			continue
 		if enemy_node.global_position.distance_squared_to(origin) > r_sq:
 			continue
+		if shred_active:
+			var hc := enemy_node.get_node_or_null("HealthComponent") as HealthComponent
+			if hc != null:
+				hc.apply_all_res_shred(6.0)
 		_deal_damage(enemy_node, damage, element, false, "swirl")
 		if enemy_node == exclude_aura_target:
 			hit_exclude = true
@@ -291,6 +300,10 @@ func trigger_swirl_at_point(
 			ec.apply_element_direct(element, ElementalComponent.GAUGE_WEAK, false, null)
 
 	if exclude_aura_target != null and is_instance_valid(exclude_aura_target) and not hit_exclude:
+		if shred_active:
+			var ex_hc := exclude_aura_target.get_node_or_null("HealthComponent") as HealthComponent
+			if ex_hc != null:
+				ex_hc.apply_all_res_shred(6.0)
 		_deal_damage(exclude_aura_target, damage, element, false, "swirl")
 
 	EventBus.reaction_triggered.emit(
@@ -340,6 +353,9 @@ func _trigger_overload(target: Node, origin: Vector2, source_node: Node) -> void
 			continue
 		if enemy_node == target:
 			hit_target = true
+		var hc := enemy_node.get_node_or_null("HealthComponent") as HealthComponent
+		if hc != null:
+			hc.crack_shield(4.0)
 		_deal_damage(enemy_node, OVERLOAD_DAMAGE, ElementalComponent.Element.PYRO, false, "overload")
 		if enemy_node.has_method("apply_knockback"):
 			var push_origin := _get_node_pos(source_node) if (source_node != null and enemy_node == target) else origin
@@ -348,6 +364,9 @@ func _trigger_overload(target: Node, origin: Vector2, source_node: Node) -> void
 			enemy_node.call("apply_knockback", push_dir * 320.0)
 
 	if target != null and is_instance_valid(target) and not hit_target:
+		var target_hc := target.get_node_or_null("HealthComponent") as HealthComponent
+		if target_hc != null:
+			target_hc.crack_shield(4.0)
 		_deal_damage(target, OVERLOAD_DAMAGE, ElementalComponent.Element.PYRO, false, "overload")
 
 	EventBus.reaction_triggered.emit(

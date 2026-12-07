@@ -35,6 +35,8 @@ func setup(target: Node2D, anchor_pos: Vector2, duration: float = 6.0, bolt_inte
 	_target = target
 	_duration = maxf(0.5, duration)
 	_bolt_interval = maxf(0.2, bolt_interval)
+	if GameManager != null and GameManager.has_upgrade("elem_lunar_resonance"):
+		_duration += _bolt_interval + 0.02
 	_max_expected_strikes = maxi(1, int(floor(_duration / _bolt_interval + 0.001)))
 	_elapsed = 0.0
 	_bolt_timer = 0.0
@@ -130,9 +132,10 @@ func _process(delta: float) -> void:
 	_elapsed += delta
 
 	# 平滑跟随目标上方 42px
-	if _target != null and is_instance_valid(_target):
+	if _is_valid_target_enemy(_target):
 		_anchor_pos = _target.global_position
 	else:
+		_target = null
 		var replacement := _find_nearest_enemy(_anchor_pos, STRIKE_SEARCH_RADIUS)
 		if replacement != null:
 			_target = replacement
@@ -202,7 +205,7 @@ func _process(delta: float) -> void:
 func _execute_lunar_bolt() -> void:
 	var ground_pos := global_position - HOVER_OFFSET
 	var strike_target: Node2D = null
-	if _target != null and is_instance_valid(_target) and _target.global_position.distance_to(ground_pos) <= STRIKE_SEARCH_RADIUS + 80.0:
+	if _is_valid_target_enemy(_target) and _target.global_position.distance_to(ground_pos) <= STRIKE_SEARCH_RADIUS + 80.0:
 		strike_target = _target
 	else:
 		strike_target = _find_nearest_enemy(ground_pos, STRIKE_SEARCH_RADIUS)
@@ -211,7 +214,7 @@ func _execute_lunar_bolt() -> void:
 	var raw_dmg := BASE_DAMAGE * (CRIT_MULT if is_crit else 1.0)
 	var impact_pos := ground_pos
 
-	if strike_target != null and is_instance_valid(strike_target):
+	if _is_valid_target_enemy(strike_target):
 		impact_pos = strike_target.global_position
 		var hc := strike_target.get_node_or_null("HealthComponent") as HealthComponent
 		if hc != null:
@@ -313,8 +316,10 @@ func _find_nearest_enemy(origin: Vector2, max_radius: float) -> Node2D:
 	var best_score := INF
 	var r_sq := max_radius * max_radius
 	for node in tree.get_nodes_in_group("enemies"):
+		if not _is_valid_target_enemy(node):
+			continue
 		var enemy := node as Node2D
-		if enemy == null or not is_instance_valid(enemy):
+		if enemy == null:
 			continue
 		var d_sq := enemy.global_position.distance_squared_to(origin)
 		if d_sq > r_sq:
@@ -328,6 +333,18 @@ func _find_nearest_enemy(origin: Vector2, max_radius: float) -> Node2D:
 			best_score = score
 			best = enemy
 	return best
+
+
+static func _is_valid_target_enemy(node: Variant) -> bool:
+	if node == null or not is_instance_valid(node) or not (node is Node):
+		return false
+	var n := node as Node
+	return (
+		not n.is_queued_for_deletion()
+		and n.process_mode != Node.PROCESS_MODE_DISABLED
+		and n.is_in_group("enemies")
+		and n.get("_is_dying") != true
+	)
 
 
 static func _generate_midpoint_bolt(from_pos: Vector2, to_pos: Vector2, subdivisions: int, displace: float) -> PackedVector2Array:

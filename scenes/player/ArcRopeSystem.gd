@@ -31,11 +31,17 @@ var arc_nodes: Array[Vector2] = []
 var _visited_pylons: Array[ElementalPylon] = []
 
 var _tick_timer: float = 0.0
+var _overheat_timer: float = 0.0
+var _conduit_timer: float = 0.0
+var _conduit_bonus_nodes: int = 6
+var _conduit_bonus_length: float = 240.0
 var _preview_active: bool = false
 var _preview_from: Vector2 = Vector2.ZERO
 var _preview_to: Vector2 = Vector2.ZERO
 var _last_turning_deg: float = 0.0
 var _last_min_gap: float = -1.0
+var _last_cut_pos: Vector2 = Vector2.ZERO
+var _cut_fx_timer: float = 0.0
 
 # 细碎电弧视觉反馈：{ "from": Vector2, "to": Vector2, "ttl": float }
 var _active_zaps: Array[Dictionary] = []
@@ -72,7 +78,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("toggle_rope_mode"):
 		hold_mode = not hold_mode
 		EventBus.rope_mode_changed.emit(hold_mode)
-		if not hold_mode and not is_emitting:
+		if not hold_mode and not is_emitting and _overheat_timer <= 0.0:
 			_start_rope()
 
 
@@ -81,7 +87,17 @@ func _physics_process(delta: float) -> void:
 	if owner_player == null:
 		return
 
-	if hold_mode:
+	if _overheat_timer > 0.0:
+		_overheat_timer = maxf(0.0, _overheat_timer - delta)
+	if _cut_fx_timer > 0.0:
+		_cut_fx_timer = maxf(0.0, _cut_fx_timer - delta)
+	if _conduit_timer > 0.0:
+		_conduit_timer = maxf(0.0, _conduit_timer - delta)
+
+	if _overheat_timer > 0.0:
+		if is_emitting:
+			clear_rope()
+	elif hold_mode:
 		var want_emit := Input.is_action_pressed("rope_hold")
 		if want_emit and not is_emitting:
 			_start_rope()
@@ -107,7 +123,81 @@ func _physics_process(delta: float) -> void:
 	queue_redraw()
 
 
+func is_overheated() -> bool:
+	return _overheat_timer > 0.0
+
+
+func get_overheat_remaining() -> float:
+	return _overheat_timer
+
+
+func is_rope_active() -> bool:
+	return is_emitting and arc_nodes.size() >= 2
+
+
+func activate_thunder_conduit(duration: float = 4.0) -> void:
+	_conduit_timer = maxf(_conduit_timer, duration)
+	if _outer_line != null:
+		_outer_line.default_color = Color(0.55, 1.35, 3.2, 0.65)
+	_emit_rope_debug()
+
+
+func get_effective_max_nodes() -> int:
+	var n := max_nodes
+	if GameManager != null and GameManager.has_upgrade("rope_superconduct_extend"):
+		n = roundi(float(n) * 1.35)
+	if _conduit_timer > 0.0:
+		n += _conduit_bonus_nodes
+	return maxi(4, n)
+
+
+func get_effective_max_rope_length() -> float:
+	var l := max_rope_length
+	if GameManager != null and GameManager.has_upgrade("rope_superconduct_extend"):
+		l *= 1.35
+	if _conduit_timer > 0.0:
+		l += _conduit_bonus_length
+	return l
+
+
+func get_effective_node_spacing() -> float:
+	var s := node_spacing
+	if GameManager != null and GameManager.has_upgrade("rope_superconduct_extend"):
+		s *= 0.85
+	return maxf(10.0, s)
+
+
+func get_effective_max_closure_gap() -> float:
+	var g := max_closure_gap
+	if GameManager != null and GameManager.has_upgrade("rope_high_voltage"):
+		g *= 1.30
+	return g
+
+
+func get_effective_max_gap_arc_ratio() -> float:
+	if GameManager != null and GameManager.has_upgrade("rope_high_voltage"):
+		return 0.25
+	return max_gap_arc_ratio
+
+
+func cut_rope(overheat_duration: float = 1.0) -> void:
+	var cut_pos := Vector2.ZERO
+	if not arc_nodes.is_empty():
+		cut_pos = arc_nodes[arc_nodes.size() / 2]
+	elif get_parent() is Node2D:
+		cut_pos = (get_parent() as Node2D).global_position
+	_last_cut_pos = cut_pos
+	_cut_fx_timer = 0.45
+	_overheat_timer = maxf(_overheat_timer, overheat_duration)
+	clear_rope()
+	EventBus.rope_cut.emit(cut_pos, overheat_duration)
+	EventBus.camera_shake_requested.emit(6.5, 0.16)
+	queue_redraw()
+
+
 func _start_rope() -> void:
+	if _overheat_timer > 0.0:
+		return
 	var owner_player := get_parent() as Node2D
 	if owner_player == null:
 		return
@@ -161,8 +251,9 @@ func _update_trail_with_player(player_pos: Vector2) -> void:
 
 
 func _trim_excess_rope_length() -> void:
+	var eff_max_len := get_effective_max_rope_length()
 	var total_len := _compute_polyline_length(trail_points, 0, trail_points.size() - 1)
-	while total_len > max_rope_length and trail_points.size() > 2:
+	while total_len > eff_max_len and trail_points.size() > 2:
 		var seg_len := trail_points[0].distance_to(trail_points[1])
 		trail_points.remove_at(0)
 		total_len -= seg_len
@@ -173,6 +264,8 @@ func _rebuild_arc_nodes() -> void:
 	if trail_points.is_empty():
 		return
 
+	var eff_spacing := get_effective_node_spacing()
+	var eff_max_nodes := get_effective_max_nodes()
 	arc_nodes.append(trail_points[0])
 	var accumulated := 0.0
 	for i in range(trail_points.size() - 1):
@@ -183,12 +276,12 @@ func _rebuild_arc_nodes() -> void:
 			continue
 		var dir := (b - a) / seg_len
 		var offset := 0.0
-		while accumulated + (seg_len - offset) >= node_spacing:
-			var step_need := node_spacing - accumulated
+		while accumulated + (seg_len - offset) >= eff_spacing:
+			var step_need := eff_spacing - accumulated
 			offset += step_need
 			arc_nodes.append(a + dir * offset)
 			accumulated = 0.0
-			if arc_nodes.size() >= max_nodes:
+			if arc_nodes.size() >= eff_max_nodes:
 				arc_nodes.remove_at(0)
 		accumulated += (seg_len - offset)
 
@@ -339,9 +432,11 @@ func _check_and_trigger_closure() -> bool:
 		_preview_to = trail_points[best_idx]
 
 	# 准闭合三条件校验
-	if min_gap <= max_closure_gap and sub_arc_len >= min_loop_arc_length:
+	var eff_max_gap := get_effective_max_closure_gap()
+	var eff_max_gap_ratio := get_effective_max_gap_arc_ratio()
+	if min_gap <= eff_max_gap and sub_arc_len >= min_loop_arc_length:
 		var gap_ratio := min_gap / sub_arc_len
-		if gap_ratio <= max_gap_arc_ratio and turning_deg >= min_turning_deg:
+		if gap_ratio <= eff_max_gap_ratio and turning_deg >= min_turning_deg:
 			var quasi_poly := PackedVector2Array()
 			for j in range(best_idx, n):
 				quasi_poly.append(trail_points[j])
@@ -477,19 +572,26 @@ func _sync_visual_lines(live_tip = null) -> void:
 	var pts := PackedVector2Array(trail_points)
 	if live_tip != null and not pts.is_empty():
 		pts.append(live_tip as Vector2)
+	if _outer_line != null:
+		_outer_line.default_color = (
+			Color(0.55, 1.35, 3.2, 0.65)
+			if _conduit_timer > 0.0
+			else Color(0.35, 0.85, 2.6, 0.45)
+		)
 	_outer_line.points = pts
 	_core_line.points = pts
 
 
 func _emit_rope_debug() -> void:
-	EventBus.rope_updated.emit(arc_nodes.size(), max_nodes, _last_turning_deg, _last_min_gap)
+	EventBus.rope_updated.emit(arc_nodes.size(), get_effective_max_nodes(), _last_turning_deg, _last_min_gap)
 
 
 func _draw() -> void:
 	# 1. 绘制固定步长电珠判定点
+	var node_col := Color(1.1, 2.2, 3.5, 0.95) if _conduit_timer > 0.0 else Color(0.85, 1.8, 3.2, 0.95)
 	for i in range(arc_nodes.size()):
 		var p := arc_nodes[i]
-		draw_circle(p, 4.2, Color(0.85, 1.8, 3.2, 0.95))
+		draw_circle(p, 4.2, node_col)
 
 	# 2. 绘制细碎电弧跳跃线
 	for zap in _active_zaps:
@@ -501,6 +603,14 @@ func _draw() -> void:
 	# 3. 绘制准闭合预测封口虚线
 	if _preview_active:
 		draw_dashed_line(_preview_from, _preview_to, Color(1.4, 0.9, 3.2, 0.85), 2.5, 9.0)
+
+	# 4. 断线过热警报提示
+	if _cut_fx_timer > 0.0:
+		var t := clampf(_cut_fx_timer / 0.45, 0.0, 1.0)
+		draw_arc(_last_cut_pos, lerpf(12.0, 56.0, 1.0 - t), 0.0, TAU, 24, Color(3.0, 0.45, 0.55, t), 3.0)
+	if _overheat_timer > 0.0 and get_parent() is Node2D:
+		var p_pos := (get_parent() as Node2D).global_position
+		draw_arc(p_pos, 30.0, -PI * 0.5, -PI * 0.5 + TAU * clampf(_overheat_timer, 0.0, 1.0), 20, Color(2.8, 0.35, 0.45, 0.9), 2.8)
 
 
 static func _compute_polyline_length(pts: Array[Vector2], start_idx: int, end_idx: int) -> float:

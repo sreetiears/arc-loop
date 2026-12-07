@@ -22,6 +22,7 @@ var _traveled: float = 0.0
 var _linger_timer: float = 0.0
 var _is_lingering: bool = false
 var _anim_time: float = 0.0
+var _base_vortex_radius: float = -1.0
 var _swirled_enemies: Dictionary = {}
 var _hit_pylons: Dictionary = {}
 
@@ -31,6 +32,9 @@ func _ready() -> void:
 
 
 func setup(origin: Vector2, dir: Vector2, p_travel_distance: float = 320.0) -> void:
+	if _base_vortex_radius < 0.0:
+		_base_vortex_radius = vortex_radius
+	vortex_radius = _base_vortex_radius * (1.4 if GameManager != null and GameManager.has_upgrade("wind_twin_vortex") else 1.0)
 	global_position = origin
 	direction = dir.normalized() if dir.length_squared() > 0.001 else Vector2.RIGHT
 	travel_distance = p_travel_distance
@@ -157,6 +161,23 @@ func _process_vortex_interactions(delta: float) -> void:
 			if pylon.has_method("receive_anemo_hit"):
 				var swirled := int(pylon.call("receive_anemo_hit", self))
 				_try_infuse_element(swirled)
+
+	# 5. 引雷风道：触碰玩家雷绳节点时染雷并延长雷绳上限
+	if GameManager != null and GameManager.has_upgrade("wind_thunder_conduit"):
+		for player_node in tree.get_nodes_in_group("player"):
+			if player_node == null or not is_instance_valid(player_node):
+				continue
+			var rope := player_node.get_node_or_null("ArcRopeSystem") as ArcRopeSystem
+			if rope == null or rope.arc_nodes.is_empty():
+				continue
+			var touched := false
+			for arc_pos in rope.arc_nodes:
+				if arc_pos.distance_squared_to(global_position) <= r_sq:
+					touched = true
+					break
+			if touched:
+				_try_infuse_element(ElementalComponent.Element.ELECTRO)
+				rope.activate_thunder_conduit(4.0)
 
 
 func _try_infuse_element(candidate: int) -> void:

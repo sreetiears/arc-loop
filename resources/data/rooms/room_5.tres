@@ -1,0 +1,32 @@
+[gd_resource type="Resource" script_class="RoomConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/scripts/RoomConfig.gd" id="1_room"]
+
+[resource]
+script = ExtResource("1_room")
+room_index = 5
+room_name = "Room 5 · 谐振核心室"
+subtitle = "最终首领「元素谐振核」降临：触发元素反应或完美落雷破除其元素护盾！"
+tutorial_hint = "Boss 激活元素护盾时减伤 65%：触发任意元素反应或 PERFECT 落雷将其击溃进入虚弱！"
+show_floor_guide = false
+arena_half_size = Vector2(760, 430)
+wild_pylon_count = 4
+wild_pylon_elements = Array[int]([2, 3, 4, 5])
+obstacles = Array[Dictionary]([{
+"pos": Vector2(-420, 0),
+"size": Vector2(64, 96)
+}, {
+"pos": Vector2(420, 0),
+"size": Vector2(64, 96)
+}])
+waves = Array[Dictionary]([{
+"delay": 0.0,
+"spawns": [{
+"count": 1,
+"enemy_id": "boss_resonant_core"
+}, {
+"count": 3,
+"enemy_id": "swarmer"
+}]
+}])
+is_boss_room = true

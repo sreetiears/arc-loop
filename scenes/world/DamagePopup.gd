@@ -1,12 +1,46 @@
 class_name DamagePopup
 extends Node2D
-## 轻量级伤害飘字：区分普通电弧、准闭合落雷、ICD 挂雷、月感电专属（-7°/冰蓝描边/暴击星芒底框）与反应提示。
+## 轻量级伤害飘字：区分普通电弧、准闭合落雷、ICD 挂雷、月感电专属（-7°/冰蓝描边/暴击星芒底框）与反应提示，支持 ObjectPool 复用。
 
 var _label: Label
 var _crit_frame: Polygon2D
+var _active_tween: Tween
+
+
+func reset_for_pool() -> void:
+	if _active_tween != null and _active_tween.is_valid():
+		_active_tween.kill()
+	_active_tween = null
+	if _label != null and is_instance_valid(_label):
+		_label.queue_free()
+	_label = null
+	if _crit_frame != null and is_instance_valid(_crit_frame):
+		_crit_frame.queue_free()
+	_crit_frame = null
+	rotation_degrees = 0.0
+	scale = Vector2.ONE
+	modulate = Color.WHITE
+
+
+func on_pool_acquire() -> void:
+	reset_for_pool()
+
+
+func on_pool_release() -> void:
+	reset_for_pool()
+
+
+func _finish_popup() -> void:
+	if has_meta("_pool_owner") and has_meta("_pool_key"):
+		var pool := get_meta("_pool_owner") as ObjectPool
+		if pool != null and is_instance_valid(pool):
+			pool.release(str(get_meta("_pool_key")), self)
+			return
+	queue_free()
 
 
 func setup(world_pos: Vector2, amount: float, is_lightning: bool, icd_applied: bool) -> void:
+	reset_for_pool()
 	global_position = world_pos + Vector2(randf_range(-16.0, 16.0), -22.0)
 	z_index = 50
 
@@ -43,15 +77,16 @@ func setup(world_pos: Vector2, amount: float, is_lightning: bool, icd_applied: b
 	if is_lightning:
 		scale = Vector2(1.35, 1.35)
 
-	var tween := create_tween().set_parallel(true)
-	tween.tween_property(self, "position:y", position.y - rise_dist, life_time).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
-	tween.tween_property(self, "modulate:a", 0.0, life_time).set_ease(Tween.EASE_IN).set_delay(life_time * 0.35)
+	_active_tween = create_tween().set_parallel(true)
+	_active_tween.tween_property(self, "position:y", position.y - rise_dist, life_time).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	_active_tween.tween_property(self, "modulate:a", 0.0, life_time).set_ease(Tween.EASE_IN).set_delay(life_time * 0.35)
 	if is_lightning:
-		tween.tween_property(self, "scale", Vector2.ONE, 0.16).set_ease(Tween.EASE_OUT)
-	tween.chain().tween_callback(queue_free)
+		_active_tween.tween_property(self, "scale", Vector2.ONE, 0.16).set_ease(Tween.EASE_OUT)
+	_active_tween.chain().tween_callback(_finish_popup)
 
 
 func setup_lunar(world_pos: Vector2, amount: float, is_crit: bool) -> void:
+	reset_for_pool()
 	global_position = world_pos + Vector2(randf_range(-16.0, 16.0), -26.0)
 	z_index = 55
 	rotation_degrees = -7.0
@@ -84,14 +119,15 @@ func setup_lunar(world_pos: Vector2, amount: float, is_crit: bool) -> void:
 	add_child(_label)
 
 	scale = Vector2(1.45, 1.45) if is_crit else Vector2(1.18, 1.18)
-	var tween := create_tween().set_parallel(true)
-	tween.tween_property(self, "position:y", position.y - 48.0, 0.80).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
-	tween.tween_property(self, "modulate:a", 0.0, 0.80).set_ease(Tween.EASE_IN).set_delay(0.30)
-	tween.tween_property(self, "scale", Vector2.ONE, 0.18).set_ease(Tween.EASE_OUT)
-	tween.chain().tween_callback(queue_free)
+	_active_tween = create_tween().set_parallel(true)
+	_active_tween.tween_property(self, "position:y", position.y - 48.0, 0.80).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	_active_tween.tween_property(self, "modulate:a", 0.0, 0.80).set_ease(Tween.EASE_IN).set_delay(0.30)
+	_active_tween.tween_property(self, "scale", Vector2.ONE, 0.18).set_ease(Tween.EASE_OUT)
+	_active_tween.chain().tween_callback(_finish_popup)
 
 
 func setup_reaction(world_pos: Vector2, text: String, color: Color) -> void:
+	reset_for_pool()
 	global_position = world_pos + Vector2(randf_range(-20.0, 20.0), -34.0)
 	z_index = 52
 
@@ -107,8 +143,8 @@ func setup_reaction(world_pos: Vector2, text: String, color: Color) -> void:
 	add_child(_label)
 
 	scale = Vector2(1.2, 1.2)
-	var tween := create_tween().set_parallel(true)
-	tween.tween_property(self, "position:y", position.y - 34.0, 0.65).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
-	tween.tween_property(self, "modulate:a", 0.0, 0.65).set_ease(Tween.EASE_IN).set_delay(0.22)
-	tween.tween_property(self, "scale", Vector2.ONE, 0.14).set_ease(Tween.EASE_OUT)
-	tween.chain().tween_callback(queue_free)
+	_active_tween = create_tween().set_parallel(true)
+	_active_tween.tween_property(self, "position:y", position.y - 34.0, 0.65).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	_active_tween.tween_property(self, "modulate:a", 0.0, 0.65).set_ease(Tween.EASE_IN).set_delay(0.22)
+	_active_tween.tween_property(self, "scale", Vector2.ONE, 0.14).set_ease(Tween.EASE_OUT)
+	_active_tween.chain().tween_callback(_finish_popup)

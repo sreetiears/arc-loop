@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="UpgradeData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/scripts/UpgradeData.gd" id="1_upg"]
+
+[resource]
+script = ExtResource("1_upg")
+id = "rope_rapid_recharge"
+title = "极速回能"
+description = "准闭合落雷每命中 1 名敌人，立即返还 0.3s 相位冲刺（Dash）冷却时间。"
+portal_category = "rope"
+sub_branch = "rope"
+accent_color = Color(0.65, 2.3, 3.1, 1)
+icon_tag = "DASH"
+stat_modifiers = {
+"dash_refund_per_hit": 0.3
+}

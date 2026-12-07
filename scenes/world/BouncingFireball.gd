@@ -4,10 +4,12 @@ extends Node2D
 
 const AOE_RADIUS: float = 70.0
 const AOE_DAMAGE: float = 24.0
+const CHAIN_PYRO_RADIUS: float = 95.0
+const CHAIN_PYRO_DAMAGE: float = 32.0
 const BOUNCE_INTERVAL: float = 0.42
 const MAX_LIFETIME: float = 4.0
-const ARENA_BOUND_X: float = 890.0
-const ARENA_BOUND_Y: float = 590.0
+
+@export var arena_bounds: Vector2 = Vector2(890.0, 590.0)
 
 var _velocity: Vector2 = Vector2.RIGHT * 240.0
 var _bounces_left: int = 2
@@ -31,11 +33,21 @@ func setup(origin: Vector2, initial_vel: Vector2, bounces_left: int = 2) -> void
 	_trail.append(origin)
 	if is_inside_tree():
 		add_to_group("fireballs")
+		_resolve_arena_bounds()
 
 
 func _ready() -> void:
 	z_index = 9
 	add_to_group("fireballs")
+	_resolve_arena_bounds()
+
+
+func _resolve_arena_bounds() -> void:
+	var tree := get_tree()
+	if tree != null and tree.current_scene != null and tree.current_scene.has_method("get_arena_bounds"):
+		var b: Variant = tree.current_scene.call("get_arena_bounds")
+		if b is Vector2:
+			arena_bounds = b as Vector2
 
 
 func apply_pull(target_pos: Vector2, pull_speed: float, delta: float) -> void:
@@ -76,21 +88,21 @@ func _process(delta: float) -> void:
 		_trail.remove_at(0)
 
 	var bounced_wall := false
-	if global_position.x < -ARENA_BOUND_X:
-		global_position.x = -ARENA_BOUND_X
+	if global_position.x < -arena_bounds.x:
+		global_position.x = -arena_bounds.x
 		_velocity.x = absf(_velocity.x)
 		bounced_wall = true
-	elif global_position.x > ARENA_BOUND_X:
-		global_position.x = ARENA_BOUND_X
+	elif global_position.x > arena_bounds.x:
+		global_position.x = arena_bounds.x
 		_velocity.x = -absf(_velocity.x)
 		bounced_wall = true
 
-	if global_position.y < -ARENA_BOUND_Y:
-		global_position.y = -ARENA_BOUND_Y
+	if global_position.y < -arena_bounds.y:
+		global_position.y = -arena_bounds.y
 		_velocity.y = absf(_velocity.y)
 		bounced_wall = true
-	elif global_position.y > ARENA_BOUND_Y:
-		global_position.y = ARENA_BOUND_Y
+	elif global_position.y > arena_bounds.y:
+		global_position.y = arena_bounds.y
 		_velocity.y = -absf(_velocity.y)
 		bounced_wall = true
 
@@ -169,8 +181,38 @@ func _trigger_bounce_impact() -> void:
 						"fireball"
 					)
 
+	var ring_radius := AOE_RADIUS
+	if GameManager != null and GameManager.has_upgrade("elem_chain_pyro"):
+		ring_radius = CHAIN_PYRO_RADIUS
+		var mini_r_sq := CHAIN_PYRO_RADIUS * CHAIN_PYRO_RADIUS
+		if tree != null:
+			for node in tree.get_nodes_in_group("enemies"):
+				var enemy := node as Node2D
+				if enemy == null or not is_instance_valid(enemy):
+					continue
+				if enemy.global_position.distance_squared_to(global_position) > mini_r_sq:
+					continue
+				var hc := enemy.get_node_or_null("HealthComponent") as HealthComponent
+				if hc != null:
+					hc.crack_shield(4.0)
+					hc.apply_elemental_damage(
+						CHAIN_PYRO_DAMAGE,
+						ElementalComponent.Element.PYRO,
+						false,
+						false,
+						false,
+						false,
+						false,
+						"chain_pyro_overload"
+					)
+				if is_instance_valid(enemy) and enemy.has_method("apply_knockback"):
+					var delta_vec := enemy.global_position - global_position
+					var push_dir := delta_vec.normalized() if delta_vec.length_squared() > 0.01 else Vector2.RIGHT
+					enemy.call("apply_knockback", push_dir * 240.0)
+
 	_burst_rings.append({
 		"world_pos": global_position,
+		"radius": ring_radius,
 		"ttl": 0.22,
 		"max_ttl": 0.22,
 	})
@@ -193,10 +235,11 @@ func _draw() -> void:
 		var local_pos := to_local(ring["world_pos"] as Vector2)
 		var max_ttl := float(ring["max_ttl"])
 		var ttl := float(ring["ttl"])
+		var ring_r := float(ring.get("radius", AOE_RADIUS))
 		var progress := clampf(1.0 - (ttl / max_ttl), 0.0, 1.0)
 		var alpha := clampf(ttl / max_ttl, 0.0, 1.0)
-		draw_circle(local_pos, lerpf(10.0, AOE_RADIUS * 0.72, progress), Color(2.5, 0.72, 0.25, alpha * 0.24))
-		draw_arc(local_pos, lerpf(14.0, AOE_RADIUS, progress), 0.0, TAU, 28, Color(2.8, 0.95, 0.35, alpha * 0.92), 2.5, true)
+		draw_circle(local_pos, lerpf(10.0, ring_r * 0.72, progress), Color(2.5, 0.72, 0.25, alpha * 0.24))
+		draw_arc(local_pos, lerpf(14.0, ring_r, progress), 0.0, TAU, 28, Color(2.8, 0.95, 0.35, alpha * 0.92), 2.5, true)
 
 	if _done:
 		return

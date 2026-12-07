@@ -14,6 +14,11 @@ var _duration: float = 0.6
 var _strike_interval: float = 0.5
 var _elapsed: float = 0.0
 var _strike_timer: float = 0.0
+var _ember_phase: bool = false
+var _ember_remaining: float = 0.0
+var _ember_duration: float = 2.5
+var _ember_tick_timer: float = 0.0
+var _ember_tick_interval: float = 0.5
 var _accent_color: Color = Color(0.5, 1.4, 3.0, 1.0)
 
 # 每条闪电表现记录：{ "points": PackedVector2Array, "impact": Vector2, "ttl": float, "max_ttl": float }
@@ -82,21 +87,55 @@ func _build_visuals() -> void:
 
 
 func _process(delta: float) -> void:
-	_elapsed += delta
-	_strike_timer += delta
+	if not _ember_phase:
+		_elapsed += delta
+		_strike_timer += delta
 
-	if _elapsed < _duration - 0.08 and _strike_timer >= _strike_interval:
-		_strike_timer = 0.0
-		_execute_strike()
+		if _elapsed < _duration - 0.08 and _strike_timer >= _strike_interval:
+			_strike_timer = 0.0
+			_execute_strike()
 
-	# 淡出边框与区域填充
-	var remain_ratio := clampf(1.0 - (_elapsed / _duration), 0.0, 1.0)
-	if _poly_node:
-		_poly_node.modulate.a = remain_ratio
-	if _border_line:
-		_border_line.modulate.a = remain_ratio
-	if _grade_label:
-		_grade_label.modulate.a = minf(1.0, remain_ratio * 1.8)
+		# 淡出边框与区域填充
+		var has_ember := (
+			(_grade == "PERFECT" or _grade == "GREAT")
+			and GameManager != null
+			and GameManager.has_upgrade("rope_ember_grid")
+		)
+		var remain_ratio := clampf(1.0 - (_elapsed / _duration), 0.0, 1.0)
+		if _poly_node:
+			_poly_node.modulate.a = maxf(0.35, remain_ratio) if has_ember else remain_ratio
+		if _border_line:
+			_border_line.modulate.a = maxf(0.45, remain_ratio) if has_ember else remain_ratio
+		if _grade_label:
+			_grade_label.modulate.a = minf(1.0, remain_ratio * 1.8)
+
+		if _elapsed >= _duration:
+			if has_ember:
+				_ember_phase = true
+				_ember_remaining = _ember_duration
+				_ember_tick_timer = 0.0
+				_execute_ember_tick()
+			elif _active_bolts.is_empty():
+				queue_free()
+				return
+	else:
+		_ember_remaining -= delta
+		_ember_tick_timer += delta
+		if _ember_remaining > 0.05 and _ember_tick_timer >= _ember_tick_interval:
+			_ember_tick_timer -= _ember_tick_interval
+			_execute_ember_tick()
+
+		var ember_ratio := clampf(_ember_remaining / maxf(0.01, _ember_duration), 0.0, 1.0)
+		if _poly_node:
+			_poly_node.modulate.a = 0.35 * ember_ratio
+		if _border_line:
+			_border_line.modulate.a = 0.55 * ember_ratio
+		if _grade_label:
+			_grade_label.modulate.a = 0.0
+
+		if _ember_remaining <= 0.0 and _active_bolts.is_empty():
+			queue_free()
+			return
 
 	# 更新落雷分形闪电生命周期
 	for i in range(_active_bolts.size() - 1, -1, -1):
@@ -106,13 +145,11 @@ func _process(delta: float) -> void:
 
 	queue_redraw()
 
-	if _elapsed >= _duration and _active_bolts.is_empty():
-		queue_free()
-
 
 func _execute_strike() -> void:
 	var enemies := get_tree().get_nodes_in_group("enemies")
 	var hit_any := false
+	var hit_enemy_count := 0
 	var dmg := base_lightning_damage * _multiplier
 
 	for node in enemies:
@@ -125,9 +162,17 @@ func _execute_strike() -> void:
 
 		if _is_point_covered_by_loop(enemy.global_position, enemy_radius + 8.0):
 			hit_any = true
-			if enemy.has_method("apply_lightning_strike"):
+			hit_enemy_count += 1
+			if enemy is BaseEnemy:
+				enemy.call("apply_lightning_strike", dmg, _grade)
+			elif enemy.has_method("apply_lightning_strike"):
 				enemy.call("apply_lightning_strike", dmg)
 			_spawn_bolt_visual(enemy.global_position)
+
+	if hit_enemy_count > 0 and GameManager != null and GameManager.has_upgrade("rope_rapid_recharge"):
+		for player_node in get_tree().get_nodes_in_group("player"):
+			if player_node != null and is_instance_valid(player_node) and player_node.has_method("refund_dash_cooldown"):
+				player_node.call("refund_dash_cooldown", 0.3 * float(hit_enemy_count))
 
 	for node in get_tree().get_nodes_in_group("pylons"):
 		var pylon := node as ElementalPylon
@@ -152,6 +197,31 @@ func _execute_strike() -> void:
 
 	var shake_power := 9.0 if _grade == "PERFECT" else (5.5 if _grade == "GREAT" else 3.0)
 	EventBus.camera_shake_requested.emit(shake_power, 0.16)
+
+
+func _execute_ember_tick() -> void:
+	var tree := get_tree()
+	if tree == null:
+		return
+	var ember_dmg := base_lightning_damage * 0.45
+	for node in tree.get_nodes_in_group("enemies"):
+		var enemy := node as Node2D
+		if enemy == null or not is_instance_valid(enemy):
+			continue
+		var enemy_radius := 18.0
+		if enemy.has_method("get_hit_radius"):
+			enemy_radius = float(enemy.call("get_hit_radius"))
+		if not _is_point_covered_by_loop(enemy.global_position, enemy_radius + 8.0):
+			continue
+		var ec := enemy.get_node_or_null("ElementalComponent") as ElementalComponent
+		var icd_ok := false
+		if ec != null:
+			var res := ec.apply_element(ElementalComponent.Element.ELECTRO, 1.0, "ember_grid", false, self)
+			icd_ok = bool(res.get("icd_passed", false))
+		var hc := enemy.get_node_or_null("HealthComponent") as HealthComponent
+		if hc != null:
+			hc.apply_electro_damage(ember_dmg, 1, false, icd_ok)
+		_spawn_bolt_visual(enemy.global_position)
 
 
 func _is_point_covered_by_loop(point: Vector2, edge_tolerance: float) -> bool:

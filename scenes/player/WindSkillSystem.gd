@@ -12,16 +12,25 @@ const WIND_FIELD_SCENE_PATH: String = "res://scenes/world/WindField.tscn"
 @export var aim_rotate_speed: float = 4.5
 
 var cooldown_timer: float = 0.0
+var max_charges: int = 1
+var charges: int = 1
 
+var _synced_max_charges: int = 1
 var _is_pressing: bool = false
 var _is_aiming: bool = false
 var _press_elapsed: float = 0.0
 var _aim_dir: Vector2 = Vector2.RIGHT
+var _handled_press_frame: int = -1
+var _was_wind_pressed: bool = false
 
 
 func _ready() -> void:
 	z_index = 15
+	_synced_max_charges = get_max_charges()
+	max_charges = _synced_max_charges
+	charges = max_charges
 	EventBus.pause_toggled.connect(_on_pause_toggled)
+	EventBus.game_state_changed.connect(_on_game_state_changed)
 
 
 func _exit_tree() -> void:
@@ -33,9 +42,45 @@ func _on_pause_toggled(paused: bool) -> void:
 		_cancel_aim_and_restore()
 
 
+func _on_game_state_changed(new_state: int) -> void:
+	if new_state != GameManager.GameState.PLAYING:
+		_cancel_aim_and_restore()
+
+
+func get_max_charges() -> int:
+	if GameManager != null and GameManager.has_upgrade("wind_twin_vortex"):
+		return 2
+	return 1
+
+
+func get_charges() -> int:
+	_sync_charges()
+	return charges
+
+
+func _sync_charges() -> void:
+	var target_max := get_max_charges()
+	if target_max > _synced_max_charges:
+		charges = mini(target_max, charges + (target_max - _synced_max_charges))
+	elif target_max < _synced_max_charges:
+		charges = mini(target_max, charges)
+	_synced_max_charges = target_max
+	max_charges = target_max
+	if charges >= max_charges:
+		cooldown_timer = 0.0
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("wind_skill"):
-		if cooldown_timer > 0.0 or GameManager.is_paused:
+		_was_wind_pressed = true
+		if _handled_press_frame >= 0 and (int(Engine.get_process_frames()) - _handled_press_frame) <= 1:
+			_handled_press_frame = -1
+			return
+		_handled_press_frame = -1
+		if _is_pressing:
+			return
+		_sync_charges()
+		if charges <= 0 or GameManager.is_paused or GameManager.current_state != GameManager.GameState.PLAYING:
 			return
 		_is_pressing = true
 		_is_aiming = false
@@ -43,9 +88,33 @@ func _unhandled_input(event: InputEvent) -> void:
 		_aim_dir = _get_player_facing_dir()
 		get_viewport().set_input_as_handled()
 	elif event.is_action_released("wind_skill"):
+		_was_wind_pressed = false
 		if _is_pressing:
 			_release_and_launch()
 			get_viewport().set_input_as_handled()
+
+
+func _poll_wind_input() -> void:
+	var pressed_now := Input.is_action_pressed("wind_skill")
+	if pressed_now and not _was_wind_pressed:
+		_was_wind_pressed = true
+		if not _is_pressing and charges > 0 and not GameManager.is_paused and GameManager.current_state == GameManager.GameState.PLAYING:
+			_is_pressing = true
+			_is_aiming = false
+			_press_elapsed = 0.0
+			_aim_dir = _get_player_facing_dir()
+			_handled_press_frame = int(Engine.get_process_frames())
+	elif not pressed_now:
+		_was_wind_pressed = false
+		if _is_pressing:
+			_release_and_launch()
+
+
+func _physics_process(_delta: float) -> void:
+	if GameManager.is_paused:
+		return
+	_sync_charges()
+	_poll_wind_input()
 
 
 func _process(delta: float) -> void:
@@ -54,8 +123,19 @@ func _process(delta: float) -> void:
 			_cancel_aim_and_restore()
 		return
 
-	if cooldown_timer > 0.0:
+	_sync_charges()
+	_poll_wind_input()
+
+	if charges < max_charges:
+		if cooldown_timer <= 0.0:
+			cooldown_timer = cooldown
 		cooldown_timer = maxf(0.0, cooldown_timer - delta)
+		if cooldown_timer <= 0.0:
+			charges = mini(max_charges, charges + 1)
+			if charges < max_charges:
+				cooldown_timer = cooldown
+	else:
+		cooldown_timer = 0.0
 
 	if _is_pressing:
 		var unscaled_delta := delta / maxf(0.05, Engine.time_scale)
@@ -103,6 +183,7 @@ func _cancel_aim_and_restore() -> void:
 	_is_pressing = false
 	_is_aiming = false
 	_press_elapsed = 0.0
+	_handled_press_frame = -1
 	var player := get_parent()
 	if player != null and is_instance_valid(player) and player.has_method("set_aim_lock"):
 		player.call("set_aim_lock", false)
@@ -156,11 +237,14 @@ func launch_wind_field(dir: Vector2) -> WindField:
 		wind_field.queue_free()
 		return null
 
+	_sync_charges()
 	var origin := _get_player_global_position()
 	host.add_child(wind_field)
 	wind_field.setup(origin, launch_dir, travel_distance)
 
-	cooldown_timer = cooldown
+	charges = maxi(0, charges - 1)
+	if charges < max_charges and cooldown_timer <= 0.0:
+		cooldown_timer = cooldown
 	EventBus.wind_cast.emit(origin, launch_dir, ElementalComponent.Element.NONE)
 	return wind_field
 

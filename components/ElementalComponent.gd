@@ -306,3 +306,18 @@ func can_trigger_immediate_ec() -> bool:
 func mark_ec_triggered() -> void:
 	_ec_recent_timer = 0.15
 	_ec_timer = 0.0
+
+
+func reset_for_pool() -> void:
+	auras.clear()
+	quicken_timer = 0.0
+	freeze_timer = 0.0
+	slow_timer = 0.0
+	slow_amount = 0.0
+	burning_timer = 0.0
+	_ec_timer = 0.0
+	_ec_recent_timer = 0.0
+	_burning_tick_timer = 0.0
+	_burning_tick_dmg = 18.0
+	if _icd_tracker != null and is_instance_valid(_icd_tracker):
+		_icd_tracker.reset_for_pool()

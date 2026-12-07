@@ -28,3 +28,16 @@ signal wind_cast(origin: Vector2, dir: Vector2, infused_element: int)
 signal pause_toggled(paused: bool)
 signal god_mode_changed(enabled: bool)
 signal debug_skip_requested
+
+# Stage 3 新增信号契约
+signal rope_cut(world_pos: Vector2, overheat_duration: float)
+signal player_health_changed(current: float, maximum: float)
+signal player_died
+signal room_loaded(room_index: int, room_name: String, is_boss: bool, is_endless: bool)
+signal room_cleared(room_index: int)
+signal portal_entered(portal_type: String)
+signal upgrade_chosen(upgrade: Resource)
+signal boss_spawned(boss: Node, display_name: String, max_hp: float)
+signal boss_health_changed(current: float, maximum: float, shield_element: int)
+signal boss_defeated
+signal game_state_changed(new_state: int)

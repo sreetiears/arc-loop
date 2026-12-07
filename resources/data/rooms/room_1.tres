@@ -1,0 +1,29 @@
+[gd_resource type="Resource" script_class="RoomConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/scripts/RoomConfig.gd" id="1_room"]
+
+[resource]
+script = ExtResource("1_room")
+room_index = 1
+room_name = "Room 1 · 初始试炼室"
+subtitle = "按住 Space/J 拖出雷绳绕圈落雷，触碰野生元素桩触发反应"
+tutorial_hint = "WASD/方向键移动 | 按住 Space/J 拖出雷绳 (T 切换常驻) | 绕闭合圈降下天雷！"
+show_floor_guide = true
+arena_half_size = Vector2(760, 430)
+wild_pylon_count = 2
+wild_pylon_elements = Array[int]([2, 3])
+obstacles = Array[Dictionary]([])
+waves = Array[Dictionary]([{
+"delay": 0.0,
+"spawns": [{
+"count": 5,
+"enemy_id": "swarmer"
+}]
+}, {
+"delay": 3.0,
+"spawns": [{
+"count": 6,
+"enemy_id": "swarmer"
+}]
+}])
+is_boss_room = false

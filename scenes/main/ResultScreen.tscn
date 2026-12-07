@@ -1,0 +1,23 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scenes/main/ResultScreen.gd" id="1_result"]
+
+[sub_resource type="Environment" id="Environment_result"]
+background_mode = 3
+glow_enabled = true
+glow_intensity = 0.65
+glow_strength = 0.95
+glow_bloom = 0.22
+glow_hdr_threshold = 0.85
+
+[node name="ResultScreen" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_result")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_result")

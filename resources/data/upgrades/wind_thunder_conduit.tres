@@ -1,0 +1,18 @@
+[gd_resource type="Resource" script_class="UpgradeData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/scripts/UpgradeData.gd" id="1_upg"]
+
+[resource]
+script = ExtResource("1_upg")
+id = "wind_thunder_conduit"
+title = "引雷风道"
+description = "风场穿过雷绳判定点时立即染色为高压雷风涡，并使雷绳节点上限 +6（+240px）持续 4s。"
+portal_category = "element_wind"
+sub_branch = "wind"
+accent_color = Color(0.6, 2.1, 2.6, 1)
+icon_tag = "W+⚡"
+stat_modifiers = {
+"bonus_max_nodes": 6,
+"bonus_rope_length": 240.0,
+"conduit_duration": 4.0
+}

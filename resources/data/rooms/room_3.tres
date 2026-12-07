@@ -1,0 +1,53 @@
+[gd_resource type="Resource" script_class="RoomConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/scripts/RoomConfig.gd" id="1_room"]
+
+[resource]
+script = ExtResource("1_room")
+room_index = 3
+room_name = "Room 3 · 元素密室"
+subtitle = "警惕剪线者截断雷绳，利用冰系超导或完美落雷击破护盾守卫"
+tutorial_hint = "剪线者会切断未闭合雷绳 | 用超导(冰+雷)/超载/融化或 PERFECT 落雷击穿黄盾"
+show_floor_guide = false
+arena_half_size = Vector2(760, 430)
+wild_pylon_count = 3
+wild_pylon_elements = Array[int]([4, 3, 5])
+obstacles = Array[Dictionary]([{
+"pos": Vector2(-340, -150),
+"size": Vector2(76, 76)
+}, {
+"pos": Vector2(340, -150),
+"size": Vector2(76, 76)
+}, {
+"pos": Vector2(-340, 150),
+"size": Vector2(76, 76)
+}, {
+"pos": Vector2(340, 150),
+"size": Vector2(76, 76)
+}])
+waves = Array[Dictionary]([{
+"delay": 0.0,
+"spawns": [{
+"count": 4,
+"enemy_id": "swarmer"
+}, {
+"count": 2,
+"enemy_id": "cutter"
+}, {
+"count": 1,
+"enemy_id": "tank"
+}]
+}, {
+"delay": 4.5,
+"spawns": [{
+"count": 2,
+"enemy_id": "charger"
+}, {
+"count": 2,
+"enemy_id": "cutter"
+}, {
+"count": 2,
+"enemy_id": "tank"
+}]
+}])
+is_boss_room = false

@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="UpgradeData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/scripts/UpgradeData.gd" id="1_upg"]
+
+[resource]
+script = ExtResource("1_upg")
+id = "wind_twin_vortex"
+title = "双生风涡"
+description = "风场主动技（E/L）可储存 2 层充能，且风涡牵引与扩散半径扩大 +40%。"
+portal_category = "element_wind"
+sub_branch = "wind"
+accent_color = Color(0.45, 2.4, 1.85, 1)
+icon_tag = "2xE"
+stat_modifiers = {
+"max_charges": 2,
+"vortex_radius_mult": 1.4
+}

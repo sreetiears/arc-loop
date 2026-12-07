@@ -58,3 +58,7 @@ func get_debug_info(source_id: String) -> Dictionary:
 		"hit_count": h,
 		"ready": t <= 0.0 or h >= hit_interval,
 	}
+
+
+func reset_for_pool() -> void:
+	_records.clear()

@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="UpgradeData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/scripts/UpgradeData.gd" id="1_upg"]
+
+[resource]
+script = ExtResource("1_upg")
+id = "wind_viridescent_shred"
+title = "翠绿减抗"
+description = "风扩散命中的敌人额外降低 30% 雷抗并使非雷元素伤害提升至 1.30x，持续 6.0s。"
+portal_category = "element_wind"
+sub_branch = "wind"
+accent_color = Color(0.45, 2.6, 1.35, 1)
+icon_tag = "VV"
+stat_modifiers = {
+"all_res_shred": 0.3,
+"shred_duration": 6.0
+}

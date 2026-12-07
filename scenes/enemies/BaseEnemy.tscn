@@ -1,0 +1,30 @@
+[gd_scene load_steps=6 format=3]
+
+[ext_resource type="Script" path="res://scenes/enemies/BaseEnemy.gd" id="1_base"]
+[ext_resource type="Script" path="res://components/HealthComponent.gd" id="2_health"]
+[ext_resource type="Script" path="res://components/IcdTracker.gd" id="3_icd"]
+[ext_resource type="Script" path="res://components/ElementalComponent.gd" id="4_elem"]
+[ext_resource type="Script" path="res://components/StateMachine.gd" id="5_fsm"]
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_base"]
+radius = 18.0
+
+[node name="BaseEnemy" type="CharacterBody2D"]
+collision_layer = 4
+collision_mask = 5
+script = ExtResource("1_base")
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+shape = SubResource("CircleShape2D_base")
+
+[node name="HealthComponent" type="Node" parent="."]
+script = ExtResource("2_health")
+
+[node name="IcdTracker" type="Node" parent="."]
+script = ExtResource("3_icd")
+
+[node name="ElementalComponent" type="Node" parent="."]
+script = ExtResource("4_elem")
+
+[node name="StateMachine" type="Node" parent="."]
+script = ExtResource("5_fsm")

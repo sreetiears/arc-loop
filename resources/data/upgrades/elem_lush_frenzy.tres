@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="UpgradeData" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://resources/scripts/UpgradeData.gd" id="1_upg"]
+
+[resource]
+script = ExtResource("1_upg")
+id = "elem_lush_frenzy"
+title = "丰饶狂潮"
+description = "草种子爆炸溅射半径 +50%，且超绽放追踪雷弹命中目标后可额外弹射 1 次附近敌人。"
+portal_category = "element_wind"
+sub_branch = "element"
+accent_color = Color(0.45, 2.3, 0.75, 1)
+icon_tag = "SEED"
+stat_modifiers = {
+"hyperbloom_ricochets": 1,
+"seed_radius_mult": 1.5
+}

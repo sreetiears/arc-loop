@@ -22,6 +22,8 @@ var next_lightning_double: bool = false
 var _stack_float: float = 0.0
 var _time_since_last_hit: float = 999.0
 var _superconduct_timer: float = 0.0
+var _shield_cracked_timer: float = 0.0
+var all_res_shred_timer: float = 0.0
 var _is_dead: bool = false
 
 
@@ -46,14 +48,52 @@ func _process(delta: float) -> void:
 		if _superconduct_timer <= 0.0:
 			stacks_changed.emit(shock_stacks, get_effective_electro_res())
 
+	if _shield_cracked_timer > 0.0:
+		_shield_cracked_timer = maxf(0.0, _shield_cracked_timer - delta)
+
+	if all_res_shred_timer > 0.0:
+		all_res_shred_timer = maxf(0.0, all_res_shred_timer - delta)
+		if all_res_shred_timer <= 0.0:
+			stacks_changed.emit(shock_stacks, get_effective_electro_res())
+
 
 func get_effective_electro_res() -> float:
 	var sc_drop := 0.25 if _superconduct_timer > 0.0 else 0.0
-	return base_electro_res - float(shock_stacks) * res_drop_per_stack - sc_drop
+	var per_stack := 0.04 if _has_high_voltage_upgrade() else res_drop_per_stack
+	var all_shred := 0.30 if all_res_shred_timer > 0.0 else 0.0
+	return base_electro_res - float(shock_stacks) * per_stack - sc_drop - all_shred
 
 
 func apply_superconduct_debuff(duration: float = 6.0) -> void:
 	_superconduct_timer = maxf(_superconduct_timer, duration)
+	stacks_changed.emit(shock_stacks, get_effective_electro_res())
+
+
+func crack_shield(duration: float = 4.0) -> void:
+	_shield_cracked_timer = maxf(_shield_cracked_timer, duration)
+
+
+func is_shield_cracked() -> bool:
+	return _superconduct_timer > 0.0 or _shield_cracked_timer > 0.0
+
+
+func apply_all_res_shred(duration: float = 6.0) -> void:
+	all_res_shred_timer = maxf(all_res_shred_timer, duration)
+	stacks_changed.emit(shock_stacks, get_effective_electro_res())
+
+
+func reset_for_pool() -> void:
+	_is_dead = false
+	current_health = max_health
+	shock_stacks = 0
+	_stack_float = 0.0
+	_time_since_last_hit = 999.0
+	_superconduct_timer = 0.0
+	_shield_cracked_timer = 0.0
+	all_res_shred_timer = 0.0
+	next_lightning_double = false
+	shield_damage_reduction = 0.0
+	health_changed.emit(current_health, max_health)
 	stacks_changed.emit(shock_stacks, get_effective_electro_res())
 
 
@@ -83,7 +123,7 @@ func apply_electro_damage(raw_dmg: float, add_stacks: int, is_lightning: bool, i
 		quicken_mult = 1.35
 
 	var shield_mult := 1.0
-	if shield_damage_reduction > 0.0 and _superconduct_timer <= 0.0:
+	if shield_damage_reduction > 0.0 and not is_shield_cracked():
 		shield_mult = 1.0 - clampf(shield_damage_reduction, 0.0, 0.95)
 
 	var double_mult := 1.0
@@ -126,7 +166,7 @@ func apply_elemental_damage(
 	_time_since_last_hit = 0.0
 
 	var shield_mult := 1.0
-	if not bypass_shield and _superconduct_timer <= 0.0 and shield_damage_reduction > 0.0:
+	if not bypass_shield and not is_shield_cracked() and shield_damage_reduction > 0.0:
 		shield_mult = 1.0 - clampf(shield_damage_reduction, 0.0, 0.95)
 
 	var res_mult := 1.0
@@ -136,6 +176,8 @@ func apply_elemental_damage(
 		var elem_comp := _get_sibling_elemental_component()
 		if elem_comp != null and elem_comp.has_quicken():
 			quicken_mult = 1.35
+	elif all_res_shred_timer > 0.0:
+		res_mult *= 1.30
 
 	var double_mult := 1.0
 	if (is_lightning or is_lunar) and next_lightning_double:
@@ -170,3 +212,7 @@ func _get_sibling_elemental_component() -> ElementalComponent:
 	if parent_node == null:
 		return null
 	return parent_node.get_node_or_null("ElementalComponent") as ElementalComponent
+
+
+func _has_high_voltage_upgrade() -> bool:
+	return GameManager != null and GameManager.has_upgrade("rope_high_voltage")

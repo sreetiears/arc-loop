@@ -27,6 +27,9 @@ var _homing_elapsed: float = 0.0
 var _target: Node2D = null
 var _flight_dir: Vector2 = Vector2.UP
 var _trail_points: Array[Vector2] = []
+var _ricochets_left: int = 0
+var _hit_target_ids: Dictionary = {}
+var _ricochet_fx: Array[Dictionary] = []
 
 
 func _init() -> void:
@@ -44,6 +47,9 @@ func setup(origin: Vector2, p_is_enhanced: bool = false, p_is_frost: bool = fals
 	_is_homing = false
 	_exploded = false
 	_homing_elapsed = 0.0
+	_ricochets_left = 1 if (GameManager != null and GameManager.has_upgrade("elem_lush_frenzy")) else 0
+	_hit_target_ids.clear()
+	_ricochet_fx.clear()
 	_trail_points.clear()
 	if is_inside_tree():
 		add_to_group("dendro_cores")
@@ -85,6 +91,13 @@ func apply_pull(target_pos: Vector2, pull_speed: float, delta: float) -> void:
 	global_position = global_position.move_toward(target_pos, pull_speed * delta)
 
 
+func get_explosion_radius() -> float:
+	var r := ENHANCED_RADIUS if is_enhanced else BASE_RADIUS
+	if GameManager != null and GameManager.has_upgrade("elem_lush_frenzy"):
+		r *= 1.5
+	return r
+
+
 func trigger_hyperbloom(is_frost_override: bool = false) -> void:
 	if is_frost_override:
 		is_frost = true
@@ -92,6 +105,8 @@ func trigger_hyperbloom(is_frost_override: bool = false) -> void:
 		return
 	_is_homing = true
 	_homing_elapsed = 0.0
+	_ricochets_left = 1 if (GameManager != null and GameManager.has_upgrade("elem_lush_frenzy")) else 0
+	_hit_target_ids.clear()
 	_target = _find_nearest_enemy()
 	if _target != null and is_instance_valid(_target):
 		var delta_vec := _target.global_position - global_position
@@ -105,10 +120,16 @@ func _process(delta: float) -> void:
 	if delta <= 0.0:
 		return
 
+	for i in range(_ricochet_fx.size() - 1, -1, -1):
+		var fx := _ricochet_fx[i]
+		fx["ttl"] = float(fx["ttl"]) - delta
+		if float(fx["ttl"]) <= 0.0:
+			_ricochet_fx.remove_at(i)
+
 	if _exploded:
 		_explode_fx_ttl -= delta
 		queue_redraw()
-		if _explode_fx_ttl <= 0.0:
+		if _explode_fx_ttl <= 0.0 and _ricochet_fx.is_empty():
 			queue_free()
 		return
 
@@ -126,10 +147,10 @@ func _process(delta: float) -> void:
 			return
 	else:
 		_homing_elapsed += delta
-		if _target == null or not is_instance_valid(_target):
+		if not _is_valid_target_enemy(_target):
 			_target = _find_nearest_enemy()
 
-		if _target != null and is_instance_valid(_target):
+		if _is_valid_target_enemy(_target):
 			var to_target := _target.global_position - global_position
 			var dist := to_target.length()
 			var hit_thresh := 20.0
@@ -163,25 +184,27 @@ func _process(delta: float) -> void:
 func _explode() -> void:
 	if _exploded:
 		return
-	_exploded = true
-	_explode_fx_ttl = 0.24
-	remove_from_group("dendro_cores")
 
 	var dmg := BASE_HYPERBLOOM_DMG * (ENHANCED_DMG_MULT if is_enhanced else 1.0)
-	var radius := ENHANCED_RADIUS if is_enhanced else BASE_RADIUS
+	var radius := get_explosion_radius()
 	var r_sq := radius * radius
 	var hit_target: Node = null
+	if _is_valid_target_enemy(_target):
+		_hit_target_ids[_target.get_instance_id()] = true
 
 	var tree := get_tree()
 	if tree != null:
 		for node in tree.get_nodes_in_group("enemies"):
+			if not _is_valid_target_enemy(node):
+				continue
 			var enemy := node as Node2D
-			if enemy == null or not is_instance_valid(enemy):
+			if enemy == null:
 				continue
 			if enemy.global_position.distance_squared_to(global_position) > r_sq:
 				continue
 			if hit_target == null:
 				hit_target = enemy
+			_hit_target_ids[enemy.get_instance_id()] = true
 			var ec := enemy.get_node_or_null("ElementalComponent") as ElementalComponent
 			if is_frost and ec != null:
 				ec.apply_freeze(FROST_FREEZE_DURATION)
@@ -214,27 +237,75 @@ func _explode() -> void:
 		hit_target
 	)
 
+	if _ricochets_left > 0:
+		var next_target := _find_nearest_enemy(_hit_target_ids, 420.0)
+		if next_target != null:
+			_ricochets_left -= 1
+			_ricochet_fx.append({
+				"world_pos": global_position,
+				"radius": radius,
+				"ttl": 0.24,
+				"max_ttl": 0.24,
+			})
+			_target = next_target
+			_homing_elapsed = 0.0
+			var delta_vec := _target.global_position - global_position
+			if delta_vec.length_squared() > 0.01:
+				_flight_dir = delta_vec.normalized()
+			return
 
-func _find_nearest_enemy() -> Node2D:
+	_exploded = true
+	_explode_fx_ttl = 0.24
+	remove_from_group("dendro_cores")
+
+
+func _find_nearest_enemy(exclude_ids: Dictionary = {}, max_radius: float = INF) -> Node2D:
 	var tree := get_tree()
 	if tree == null:
 		return null
 	var best: Node2D = null
 	var best_d_sq := INF
+	var max_r_sq := max_radius * max_radius if max_radius < INF else INF
 	for node in tree.get_nodes_in_group("enemies"):
+		if not _is_valid_target_enemy(node):
+			continue
 		var enemy := node as Node2D
-		if enemy == null or not is_instance_valid(enemy):
+		if enemy == null:
+			continue
+		if exclude_ids.has(enemy.get_instance_id()):
 			continue
 		var d_sq := enemy.global_position.distance_squared_to(global_position)
-		if d_sq < best_d_sq:
+		if d_sq <= max_r_sq and d_sq < best_d_sq:
 			best_d_sq = d_sq
 			best = enemy
 	return best
 
 
+static func _is_valid_target_enemy(node: Variant) -> bool:
+	if node == null or not is_instance_valid(node) or not (node is Node):
+		return false
+	var n := node as Node
+	return (
+		not n.is_queued_for_deletion()
+		and n.process_mode != Node.PROCESS_MODE_DISABLED
+		and n.is_in_group("enemies")
+		and n.get("_is_dying") != true
+	)
+
+
 func _draw() -> void:
+	for fx in _ricochet_fx:
+		var local_pos := to_local(fx["world_pos"] as Vector2)
+		var r := float(fx["radius"])
+		var max_ttl := float(fx["max_ttl"])
+		var ttl := float(fx["ttl"])
+		var progress := clampf(1.0 - (ttl / max_ttl), 0.0, 1.0)
+		var alpha := clampf(ttl / max_ttl, 0.0, 1.0)
+		var fx_col := Color(0.75, 2.4, 1.35, alpha * 0.9)
+		draw_arc(local_pos, lerpf(14.0, r, progress), 0.0, TAU, 32, fx_col, 2.4, true)
+
 	if _exploded:
-		var radius := ENHANCED_RADIUS if is_enhanced else BASE_RADIUS
+		var radius := get_explosion_radius()
 		var progress := clampf(1.0 - (_explode_fx_ttl / 0.24), 0.0, 1.0)
 		var alpha := clampf(_explode_fx_ttl / 0.24, 0.0, 1.0)
 		var ring_col := Color(0.65, 2.2, 2.9, alpha * 0.9) if is_frost else Color(0.75, 2.4, 1.35, alpha * 0.9)
