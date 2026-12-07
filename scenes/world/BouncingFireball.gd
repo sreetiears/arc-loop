@@ -1,0 +1,217 @@
+class_name BouncingFireball
+extends Node2D
+## 弹跳火球（火桩常规反应生成）：沿抛物线弧弹跳推进，每次落地/碰撞造成 24.0 火伤（70px）并无 ICD 附着 1U 火，支持风场牵引。
+
+const AOE_RADIUS: float = 70.0
+const AOE_DAMAGE: float = 24.0
+const BOUNCE_INTERVAL: float = 0.42
+const MAX_LIFETIME: float = 4.0
+const ARENA_BOUND_X: float = 890.0
+const ARENA_BOUND_Y: float = 590.0
+
+var _velocity: Vector2 = Vector2.RIGHT * 240.0
+var _bounces_left: int = 2
+var _bounce_timer: float = 0.0
+var _contact_cooldown: float = 0.0
+var _age: float = 0.0
+var _done: bool = false
+var _trail: Array[Vector2] = []
+var _burst_rings: Array[Dictionary] = []
+
+
+func setup(origin: Vector2, initial_vel: Vector2, bounces_left: int = 2) -> void:
+	global_position = origin
+	_velocity = initial_vel if initial_vel.length_squared() > 1.0 else Vector2.RIGHT * 240.0
+	_bounces_left = maxi(0, bounces_left)
+	_bounce_timer = 0.0
+	_contact_cooldown = 0.06
+	_age = 0.0
+	_done = false
+	_trail.clear()
+	_trail.append(origin)
+	if is_inside_tree():
+		add_to_group("fireballs")
+
+
+func _ready() -> void:
+	z_index = 9
+	add_to_group("fireballs")
+
+
+func apply_pull(target_pos: Vector2, pull_speed: float, delta: float) -> void:
+	if _done or delta <= 0.0 or pull_speed <= 0.0:
+		return
+	var to_target := target_pos - global_position
+	if to_target.length_squared() <= 1.0:
+		return
+	var desired_vel := to_target.normalized() * maxf(_velocity.length(), pull_speed)
+	_velocity = _velocity.lerp(desired_vel, minf(1.0, delta * 7.0))
+	global_position = global_position.move_toward(target_pos, pull_speed * 0.45 * delta)
+
+
+func _process(delta: float) -> void:
+	if delta <= 0.0:
+		return
+
+	for i in range(_burst_rings.size() - 1, -1, -1):
+		var ring := _burst_rings[i]
+		var ttl := float(ring["ttl"]) - delta
+		ring["ttl"] = ttl
+		if ttl <= 0.0:
+			_burst_rings.remove_at(i)
+
+	if _done:
+		queue_redraw()
+		if _burst_rings.is_empty():
+			queue_free()
+		return
+
+	_age += delta
+	if _contact_cooldown > 0.0:
+		_contact_cooldown = maxf(0.0, _contact_cooldown - delta)
+
+	global_position += _velocity * delta
+	_trail.append(global_position)
+	if _trail.size() > 8:
+		_trail.remove_at(0)
+
+	var bounced_wall := false
+	if global_position.x < -ARENA_BOUND_X:
+		global_position.x = -ARENA_BOUND_X
+		_velocity.x = absf(_velocity.x)
+		bounced_wall = true
+	elif global_position.x > ARENA_BOUND_X:
+		global_position.x = ARENA_BOUND_X
+		_velocity.x = -absf(_velocity.x)
+		bounced_wall = true
+
+	if global_position.y < -ARENA_BOUND_Y:
+		global_position.y = -ARENA_BOUND_Y
+		_velocity.y = absf(_velocity.y)
+		bounced_wall = true
+	elif global_position.y > ARENA_BOUND_Y:
+		global_position.y = ARENA_BOUND_Y
+		_velocity.y = -absf(_velocity.y)
+		bounced_wall = true
+
+	if bounced_wall and _contact_cooldown <= 0.0:
+		_trigger_bounce_impact()
+		queue_redraw()
+		return
+
+	if _contact_cooldown <= 0.0 and _touches_any_enemy():
+		_trigger_bounce_impact()
+		queue_redraw()
+		return
+
+	_bounce_timer += delta
+	if _bounce_timer >= BOUNCE_INTERVAL:
+		_bounce_timer = 0.0
+		_trigger_bounce_impact()
+		queue_redraw()
+		return
+
+	if _age >= MAX_LIFETIME:
+		_trigger_bounce_impact()
+		_finish_fireball()
+
+	queue_redraw()
+
+
+func _touches_any_enemy() -> bool:
+	var tree := get_tree()
+	if tree == null:
+		return false
+	for node in tree.get_nodes_in_group("enemies"):
+		var enemy := node as Node2D
+		if enemy == null or not is_instance_valid(enemy):
+			continue
+		var hit_r := 18.0
+		if enemy.has_method("get_hit_radius"):
+			hit_r = float(enemy.call("get_hit_radius"))
+		var thresh := hit_r + 14.0
+		if enemy.global_position.distance_squared_to(global_position) <= thresh * thresh:
+			return true
+	return false
+
+
+func _trigger_bounce_impact() -> void:
+	_contact_cooldown = 0.20
+	var r_sq := AOE_RADIUS * AOE_RADIUS
+	var tree := get_tree()
+	if tree != null:
+		for node in tree.get_nodes_in_group("enemies"):
+			var enemy := node as Node2D
+			if enemy == null or not is_instance_valid(enemy):
+				continue
+			if enemy.global_position.distance_squared_to(global_position) > r_sq:
+				continue
+			var ec := enemy.get_node_or_null("ElementalComponent") as ElementalComponent
+			if ec != null:
+				ec.apply_element(
+					ElementalComponent.Element.PYRO,
+					ElementalComponent.GAUGE_WEAK,
+					"fireball",
+					true,
+					self
+				)
+			if is_instance_valid(enemy):
+				var hc := enemy.get_node_or_null("HealthComponent") as HealthComponent
+				if hc != null:
+					hc.apply_elemental_damage(
+						AOE_DAMAGE,
+						ElementalComponent.Element.PYRO,
+						false,
+						true,
+						false,
+						false,
+						false,
+						"fireball"
+					)
+
+	_burst_rings.append({
+		"world_pos": global_position,
+		"ttl": 0.22,
+		"max_ttl": 0.22,
+	})
+
+	_bounces_left -= 1
+	_velocity *= 0.86
+	if _bounces_left < 0:
+		_finish_fireball()
+
+
+func _finish_fireball() -> void:
+	if _done:
+		return
+	_done = true
+	remove_from_group("fireballs")
+
+
+func _draw() -> void:
+	for ring in _burst_rings:
+		var local_pos := to_local(ring["world_pos"] as Vector2)
+		var max_ttl := float(ring["max_ttl"])
+		var ttl := float(ring["ttl"])
+		var progress := clampf(1.0 - (ttl / max_ttl), 0.0, 1.0)
+		var alpha := clampf(ttl / max_ttl, 0.0, 1.0)
+		draw_circle(local_pos, lerpf(10.0, AOE_RADIUS * 0.72, progress), Color(2.5, 0.72, 0.25, alpha * 0.24))
+		draw_arc(local_pos, lerpf(14.0, AOE_RADIUS, progress), 0.0, TAU, 28, Color(2.8, 0.95, 0.35, alpha * 0.92), 2.5, true)
+
+	if _done:
+		return
+
+	if _trail.size() >= 2:
+		var local_pts := PackedVector2Array()
+		for p in _trail:
+			local_pts.append(to_local(p))
+		draw_polyline(local_pts, Color(2.4, 0.65, 0.22, 0.65), 4.0, true)
+
+	var hop_phase := clampf(_bounce_timer / BOUNCE_INTERVAL, 0.0, 1.0)
+	var hop_y := -sin(hop_phase * PI) * 20.0
+	# 地面投影阴影
+	draw_circle(Vector2.ZERO, 8.0, Color(0.12, 0.04, 0.02, 0.45))
+	# 弹跳火球本体
+	var orb_pos := Vector2(0.0, hop_y)
+	draw_circle(orb_pos, 11.0, Color(2.6, 0.68, 0.20, 0.95))
+	draw_circle(orb_pos, 5.5, Color(3.2, 2.2, 0.9, 1.0))

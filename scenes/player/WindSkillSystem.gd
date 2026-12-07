@@ -1,0 +1,228 @@
+class_name WindSkillSystem
+extends Node2D
+## 全键盘风场主动技（E/L）：短按 ±30° 智能微吸附瞬发；按住慢放 + 锁定移动 + WASD/方向键调角松手发射。
+
+const WIND_FIELD_SCENE_PATH: String = "res://scenes/world/WindField.tscn"
+
+@export var cooldown: float = 4.0
+@export var travel_distance: float = 320.0
+@export var snap_angle_deg: float = 30.0
+@export var hold_threshold: float = 0.18
+@export var aim_time_scale: float = 0.35
+@export var aim_rotate_speed: float = 4.5
+
+var cooldown_timer: float = 0.0
+
+var _is_pressing: bool = false
+var _is_aiming: bool = false
+var _press_elapsed: float = 0.0
+var _aim_dir: Vector2 = Vector2.RIGHT
+
+
+func _ready() -> void:
+	z_index = 15
+	EventBus.pause_toggled.connect(_on_pause_toggled)
+
+
+func _exit_tree() -> void:
+	_cancel_aim_and_restore()
+
+
+func _on_pause_toggled(paused: bool) -> void:
+	if paused:
+		_cancel_aim_and_restore()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("wind_skill"):
+		if cooldown_timer > 0.0 or GameManager.is_paused:
+			return
+		_is_pressing = true
+		_is_aiming = false
+		_press_elapsed = 0.0
+		_aim_dir = _get_player_facing_dir()
+		get_viewport().set_input_as_handled()
+	elif event.is_action_released("wind_skill"):
+		if _is_pressing:
+			_release_and_launch()
+			get_viewport().set_input_as_handled()
+
+
+func _process(delta: float) -> void:
+	if GameManager.is_paused:
+		if _is_pressing or _is_aiming:
+			_cancel_aim_and_restore()
+		return
+
+	if cooldown_timer > 0.0:
+		cooldown_timer = maxf(0.0, cooldown_timer - delta)
+
+	if _is_pressing:
+		var unscaled_delta := delta / maxf(0.05, Engine.time_scale)
+		_press_elapsed += unscaled_delta
+		if not _is_aiming and _press_elapsed >= hold_threshold:
+			_enter_hold_aim()
+		if _is_aiming:
+			var aim_input := Input.get_vector("move_left", "move_right", "move_up", "move_down")
+			if aim_input.length_squared() > 0.01:
+				var target_angle := aim_input.angle()
+				var cur_angle := _aim_dir.angle()
+				var diff := wrapf(target_angle - cur_angle, -PI, PI)
+				var step := aim_rotate_speed * unscaled_delta
+				var new_angle := target_angle if absf(diff) <= step else cur_angle + signf(diff) * step
+				_aim_dir = Vector2.from_angle(new_angle)
+			queue_redraw()
+
+
+func _enter_hold_aim() -> void:
+	_is_aiming = true
+	GameManager.set_slow_motion(true, aim_time_scale)
+	var player := get_parent()
+	if player != null and is_instance_valid(player) and player.has_method("set_aim_lock"):
+		player.call("set_aim_lock", true)
+	queue_redraw()
+
+
+func _release_and_launch() -> void:
+	var was_aiming := _is_aiming
+	_is_pressing = false
+	_is_aiming = false
+	_press_elapsed = 0.0
+
+	GameManager.set_slow_motion(false)
+	var player := get_parent()
+	if player != null and is_instance_valid(player) and player.has_method("set_aim_lock"):
+		player.call("set_aim_lock", false)
+
+	var launch_dir := _aim_dir if was_aiming else compute_smart_snap_dir(_get_player_facing_dir())
+	launch_wind_field(launch_dir)
+	queue_redraw()
+
+
+func _cancel_aim_and_restore() -> void:
+	_is_pressing = false
+	_is_aiming = false
+	_press_elapsed = 0.0
+	var player := get_parent()
+	if player != null and is_instance_valid(player) and player.has_method("set_aim_lock"):
+		player.call("set_aim_lock", false)
+	if is_inside_tree():
+		GameManager.set_slow_motion(false)
+	queue_redraw()
+
+
+func compute_smart_snap_dir(base_dir: Vector2) -> Vector2:
+	var dir := base_dir.normalized() if base_dir.length_squared() > 0.001 else Vector2.RIGHT
+	var tree := get_tree()
+	if tree == null:
+		return dir
+
+	var player_pos := _get_player_global_position()
+	var max_dist := 400.0
+	var max_dist_sq := max_dist * max_dist
+	var max_angle_rad := deg_to_rad(snap_angle_deg)
+
+	var best_dir := dir
+	var best_dist_sq := INF
+
+	for group_name in ["enemies", "pylons"]:
+		for candidate in tree.get_nodes_in_group(group_name):
+			var node := candidate as Node2D
+			if node == null or not is_instance_valid(node):
+				continue
+			var delta_vec := node.global_position - player_pos
+			var dist_sq := delta_vec.length_squared()
+			if dist_sq < 4.0 or dist_sq > max_dist_sq:
+				continue
+			var angle_diff := absf(dir.angle_to(delta_vec.normalized()))
+			if angle_diff <= max_angle_rad and dist_sq < best_dist_sq:
+				best_dist_sq = dist_sq
+				best_dir = delta_vec.normalized()
+
+	return best_dir
+
+
+func launch_wind_field(dir: Vector2) -> WindField:
+	var launch_dir := dir.normalized() if dir.length_squared() > 0.001 else Vector2.RIGHT
+	var packed := load(WIND_FIELD_SCENE_PATH) as PackedScene
+	var wind_field: WindField = null
+	if packed != null:
+		wind_field = packed.instantiate() as WindField
+	if wind_field == null:
+		wind_field = WindField.new()
+
+	var host := _resolve_spawn_host()
+	if host == null:
+		wind_field.queue_free()
+		return null
+
+	var origin := _get_player_global_position()
+	host.add_child(wind_field)
+	wind_field.setup(origin, launch_dir, travel_distance)
+
+	cooldown_timer = cooldown
+	EventBus.wind_cast.emit(origin, launch_dir, ElementalComponent.Element.NONE)
+	return wind_field
+
+
+func get_cooldown_ratio() -> float:
+	return clampf(cooldown_timer / maxf(0.01, cooldown), 0.0, 1.0)
+
+
+func is_aiming() -> bool:
+	return _is_aiming
+
+
+func _get_player_facing_dir() -> Vector2:
+	var player := get_parent()
+	if player != null and is_instance_valid(player):
+		if player.has_method("get_facing_dir"):
+			var d: Variant = player.call("get_facing_dir")
+			if d is Vector2 and (d as Vector2).length_squared() > 0.001:
+				return (d as Vector2).normalized()
+		if "_facing_dir" in player:
+			var raw: Variant = player.get("_facing_dir")
+			if raw is Vector2 and (raw as Vector2).length_squared() > 0.001:
+				return (raw as Vector2).normalized()
+	return Vector2.RIGHT
+
+
+func _get_player_global_position() -> Vector2:
+	var player := get_parent() as Node2D
+	if player != null and is_instance_valid(player):
+		return player.global_position
+	return global_position
+
+
+func _resolve_spawn_host() -> Node:
+	var tree := get_tree()
+	if tree != null and tree.current_scene != null:
+		return tree.current_scene
+	var p := get_parent()
+	if p != null and p.get_parent() != null:
+		return p.get_parent()
+	return p
+
+
+func _draw() -> void:
+	if not _is_aiming:
+		return
+
+	var anemo_col := ElementalComponent.get_element_color(ElementalComponent.Element.ANEMO)
+	var arrow_len := 140.0
+	var tip := _aim_dir * arrow_len
+	var perp := Vector2(-_aim_dir.y, _aim_dir.x)
+
+	draw_line(Vector2.ZERO, tip, Color(anemo_col.r, anemo_col.g, anemo_col.b, 0.35), 10.0)
+	draw_line(Vector2.ZERO, tip, Color(anemo_col.r, anemo_col.g, anemo_col.b, 0.95), 3.0)
+
+	var head_pts := PackedVector2Array([
+		tip + _aim_dir * 14.0,
+		tip - _aim_dir * 10.0 + perp * 10.0,
+		tip - _aim_dir * 10.0 - perp * 10.0,
+	])
+	draw_colored_polygon(head_pts, anemo_col)
+
+	var base_ang := _aim_dir.angle()
+	var snap_rad := deg_to_rad(snap_angle_deg)
+	draw_arc(Vector2.ZERO, 95.0, base_ang - snap_rad, base_ang + snap_rad, 16, Color(anemo_col.r, anemo_col.g, anemo_col.b, 0.35), 1.5)

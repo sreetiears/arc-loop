@@ -1,0 +1,544 @@
+class_name ArcRopeSystem
+extends Node2D
+## 底层雷绳引擎：固定间距判定点持续电击 + 距离衰减叠加 + 准闭合等周商圆度落雷。
+
+@export_group("采样与线长")
+@export var visual_sample_step: float = 18.0
+@export var node_spacing: float = 40.0
+@export var max_nodes: int = 30
+@export var max_rope_length: float = 1200.0
+
+@export_group("判定点电击")
+@export var tick_interval: float = 0.20
+@export var attack_radius: float = 130.0
+@export var base_node_damage: float = 12.0
+@export var soft_cap_nodes: int = 4
+
+@export_group("准闭合与圆度判定")
+@export var min_loop_arc_length: float = 240.0
+@export var max_closure_gap: float = 90.0
+@export var max_gap_arc_ratio: float = 0.20
+@export var min_turning_deg: float = 250.0
+@export var preview_turning_deg: float = 200.0
+@export var preview_max_gap: float = 140.0
+@export var min_loop_area: float = 800.0
+
+var hold_mode: bool = true
+var is_emitting: bool = false
+
+var trail_points: Array[Vector2] = []
+var arc_nodes: Array[Vector2] = []
+var _visited_pylons: Array[ElementalPylon] = []
+
+var _tick_timer: float = 0.0
+var _preview_active: bool = false
+var _preview_from: Vector2 = Vector2.ZERO
+var _preview_to: Vector2 = Vector2.ZERO
+var _last_turning_deg: float = 0.0
+var _last_min_gap: float = -1.0
+
+# 细碎电弧视觉反馈：{ "from": Vector2, "to": Vector2, "ttl": float }
+var _active_zaps: Array[Dictionary] = []
+
+var _outer_line: Line2D
+var _core_line: Line2D
+
+
+func _ready() -> void:
+	top_level = true
+	global_position = Vector2.ZERO
+	z_index = 10
+
+	_outer_line = Line2D.new()
+	_outer_line.width = 12.0
+	_outer_line.joint_mode = Line2D.LINE_JOINT_ROUND
+	_outer_line.begin_cap_mode = Line2D.LINE_CAP_ROUND
+	_outer_line.end_cap_mode = Line2D.LINE_CAP_ROUND
+	_outer_line.default_color = Color(0.35, 0.85, 2.6, 0.45)
+	add_child(_outer_line)
+
+	_core_line = Line2D.new()
+	_core_line.width = 3.5
+	_core_line.joint_mode = Line2D.LINE_JOINT_ROUND
+	_core_line.begin_cap_mode = Line2D.LINE_CAP_ROUND
+	_core_line.end_cap_mode = Line2D.LINE_CAP_ROUND
+	_core_line.default_color = Color(1.4, 2.2, 3.4, 1.0)
+	add_child(_core_line)
+
+	EventBus.rope_mode_changed.emit(hold_mode)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("toggle_rope_mode"):
+		hold_mode = not hold_mode
+		EventBus.rope_mode_changed.emit(hold_mode)
+		if not hold_mode and not is_emitting:
+			_start_rope()
+
+
+func _physics_process(delta: float) -> void:
+	var owner_player := get_parent() as Node2D
+	if owner_player == null:
+		return
+
+	if hold_mode:
+		var want_emit := Input.is_action_pressed("rope_hold")
+		if want_emit and not is_emitting:
+			_start_rope()
+		elif not want_emit and is_emitting:
+			clear_rope()
+	else:
+		if not is_emitting:
+			_start_rope()
+
+	if is_emitting:
+		_update_trail_with_player(owner_player.global_position)
+		_tick_timer += delta
+		if _tick_timer >= tick_interval:
+			_tick_timer -= tick_interval
+			_process_node_tick()
+
+	# 更新短暂细碎电弧寿命
+	for i in range(_active_zaps.size() - 1, -1, -1):
+		_active_zaps[i]["ttl"] = float(_active_zaps[i]["ttl"]) - delta
+		if float(_active_zaps[i]["ttl"]) <= 0.0:
+			_active_zaps.remove_at(i)
+
+	queue_redraw()
+
+
+func _start_rope() -> void:
+	var owner_player := get_parent() as Node2D
+	if owner_player == null:
+		return
+	is_emitting = true
+	_tick_timer = 0.0
+	trail_points.clear()
+	_visited_pylons.clear()
+	trail_points.append(owner_player.global_position)
+	_check_pylon_magnetic_snap(owner_player.global_position)
+	_rebuild_arc_nodes()
+	_sync_visual_lines()
+	_emit_rope_debug()
+
+
+func clear_rope() -> void:
+	is_emitting = false
+	trail_points.clear()
+	arc_nodes.clear()
+	_visited_pylons.clear()
+	_preview_active = false
+	_last_turning_deg = 0.0
+	_last_min_gap = -1.0
+	_sync_visual_lines()
+	_emit_rope_debug()
+
+
+func _update_trail_with_player(player_pos: Vector2) -> void:
+	if trail_points.is_empty():
+		trail_points.append(player_pos)
+		_check_pylon_magnetic_snap(player_pos)
+		_rebuild_arc_nodes()
+		_sync_visual_lines()
+		return
+
+	_check_pylon_magnetic_snap(player_pos)
+
+	var dist_from_last := trail_points[trail_points.size() - 1].distance_to(player_pos)
+	if dist_from_last < visual_sample_step:
+		_sync_visual_lines(player_pos)
+		return
+
+	trail_points.append(player_pos)
+	_trim_excess_rope_length()
+	_rebuild_arc_nodes()
+	_sync_visual_lines()
+
+	if _check_and_trigger_closure():
+		return
+
+	_emit_rope_debug()
+
+
+func _trim_excess_rope_length() -> void:
+	var total_len := _compute_polyline_length(trail_points, 0, trail_points.size() - 1)
+	while total_len > max_rope_length and trail_points.size() > 2:
+		var seg_len := trail_points[0].distance_to(trail_points[1])
+		trail_points.remove_at(0)
+		total_len -= seg_len
+
+
+func _rebuild_arc_nodes() -> void:
+	arc_nodes.clear()
+	if trail_points.is_empty():
+		return
+
+	arc_nodes.append(trail_points[0])
+	var accumulated := 0.0
+	for i in range(trail_points.size() - 1):
+		var a := trail_points[i]
+		var b := trail_points[i + 1]
+		var seg_len := a.distance_to(b)
+		if seg_len <= 0.001:
+			continue
+		var dir := (b - a) / seg_len
+		var offset := 0.0
+		while accumulated + (seg_len - offset) >= node_spacing:
+			var step_need := node_spacing - accumulated
+			offset += step_need
+			arc_nodes.append(a + dir * offset)
+			accumulated = 0.0
+			if arc_nodes.size() >= max_nodes:
+				arc_nodes.remove_at(0)
+		accumulated += (seg_len - offset)
+
+
+func _process_node_tick() -> void:
+	if arc_nodes.is_empty():
+		return
+
+	var enemies := get_tree().get_nodes_in_group("enemies")
+	var r_sq := attack_radius * attack_radius
+
+	for node in enemies:
+		var enemy := node as Node2D
+		if enemy == null or not is_instance_valid(enemy):
+			continue
+
+		var hits: Array[Dictionary] = []
+		for arc_pos in arc_nodes:
+			var d_sq := enemy.global_position.distance_squared_to(arc_pos)
+			if d_sq < r_sq:
+				hits.append({
+					"pos": arc_pos,
+					"dist": sqrt(d_sq),
+				})
+
+		if hits.is_empty():
+			continue
+
+		# 距离越近优先级越高，超过软上限的节点按 50% 衰减
+		hits.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			return float(a["dist"]) < float(b["dist"])
+		)
+
+		var total_raw := 0.0
+		for idx in range(hits.size()):
+			var d := float(hits[idx]["dist"])
+			var falloff := maxf(0.0, 1.0 - pow(d / attack_radius, 1.8))
+			var single_dmg := base_node_damage * falloff
+			if idx >= soft_cap_nodes:
+				single_dmg *= 0.5
+			total_raw += single_dmg
+
+		if total_raw > 0.1 and enemy.has_method("apply_rope_tick"):
+			enemy.call("apply_rope_tick", total_raw, hits.size())
+
+		# 向最近 1~2 个判定点闪现细碎电弧反馈
+		var zap_count := mini(2, hits.size())
+		for z in range(zap_count):
+			_active_zaps.append({
+				"from": hits[z]["pos"],
+				"to": enemy.global_position + Vector2(randf_range(-8.0, 8.0), randf_range(-8.0, 8.0)),
+				"ttl": 0.08,
+			})
+
+	# 检查元素桩充能触发
+	for node in get_tree().get_nodes_in_group("pylons"):
+		var pylon := node as ElementalPylon
+		if pylon == null or not is_instance_valid(pylon):
+			continue
+		var closest_pos := Vector2.ZERO
+		var closest_d_sq := INF
+		var pylon_r := maxf(attack_radius, pylon.interact_radius + 42.0)
+		var pylon_r_sq := pylon_r * pylon_r
+		for arc_pos in arc_nodes:
+			var d_sq := pylon.global_position.distance_squared_to(arc_pos)
+			if d_sq <= pylon_r_sq and d_sq < closest_d_sq:
+				closest_d_sq = d_sq
+				closest_pos = arc_pos
+		if closest_d_sq < INF:
+			if pylon.receive_electro_hit("arc_rope", false):
+				_active_zaps.append({
+					"from": closest_pos,
+					"to": pylon.global_position,
+					"ttl": 0.10,
+				})
+
+	# 检查草种子超绽放引爆（80px）
+	var core_r_sq := 80.0 * 80.0
+	for node in get_tree().get_nodes_in_group("dendro_cores"):
+		var seed_node := node as Node2D
+		if seed_node == null or not is_instance_valid(seed_node):
+			continue
+		var closest_pos := Vector2.ZERO
+		var hit_core := false
+		for arc_pos in arc_nodes:
+			if seed_node.global_position.distance_squared_to(arc_pos) <= core_r_sq:
+				hit_core = true
+				closest_pos = arc_pos
+				break
+		if hit_core and seed_node.has_method("trigger_hyperbloom"):
+			seed_node.call("trigger_hyperbloom", false)
+			_active_zaps.append({
+				"from": closest_pos,
+				"to": seed_node.global_position,
+				"ttl": 0.09,
+			})
+
+
+func _check_and_trigger_closure() -> bool:
+	_preview_active = false
+	var n := trail_points.size()
+	if n < 5:
+		_last_turning_deg = 0.0
+		_last_min_gap = -1.0
+		return false
+
+	var tip_prev := trail_points[n - 2]
+	var tip_curr := trail_points[n - 1]
+
+	# 1. 优先检测严格自交（跳过最后 4 条相邻点段，避免共享端点误触发）
+	for i in range(n - 4):
+		var hit = Geometry2D.segment_intersects_segment(tip_prev, tip_curr, trail_points[i], trail_points[i + 1])
+		if hit != null:
+			var inter := hit as Vector2
+			var strict_poly := PackedVector2Array()
+			strict_poly.append(inter)
+			for j in range(i + 1, n - 1):
+				strict_poly.append(trail_points[j])
+
+			var arc_len := _compute_polyline_length(trail_points, i + 1, n - 2) + inter.distance_to(trail_points[i + 1]) + trail_points[n - 2].distance_to(inter)
+			var area := _calc_polygon_area(strict_poly)
+			if arc_len >= min_loop_arc_length * 0.85 and area >= min_loop_area:
+				_trigger_loop_with_polygon(strict_poly, 0.0, area)
+				_reset_trail_after_closure(tip_curr)
+				return true
+
+	# 2. 准闭合检测：寻找最小回环历史点（跳过最近 4 个点）
+	var best_idx := -1
+	var min_gap := INF
+	for i in range(n - 4):
+		var gap := tip_curr.distance_to(trail_points[i])
+		if gap < min_gap:
+			min_gap = gap
+			best_idx = i
+
+	if best_idx < 0:
+		return false
+
+	var sub_arc_len := _compute_polyline_length(trail_points, best_idx, n - 1)
+	var turning_deg := _compute_turning_angle_deg(trail_points, best_idx, n - 1)
+	_last_turning_deg = turning_deg
+	_last_min_gap = min_gap
+
+	# 预测封口虚线提前视觉引导
+	if turning_deg >= preview_turning_deg and min_gap <= preview_max_gap and sub_arc_len >= min_loop_arc_length * 0.8:
+		_preview_active = true
+		_preview_from = tip_curr
+		_preview_to = trail_points[best_idx]
+
+	# 准闭合三条件校验
+	if min_gap <= max_closure_gap and sub_arc_len >= min_loop_arc_length:
+		var gap_ratio := min_gap / sub_arc_len
+		if gap_ratio <= max_gap_arc_ratio and turning_deg >= min_turning_deg:
+			var quasi_poly := PackedVector2Array()
+			for j in range(best_idx, n):
+				quasi_poly.append(trail_points[j])
+			var area := _calc_polygon_area(quasi_poly)
+			if area >= min_loop_area:
+				_trigger_loop_with_polygon(quasi_poly, min_gap, area)
+				_reset_trail_after_closure(tip_curr)
+				return true
+
+	return false
+
+
+func _trigger_loop_with_polygon(loop_poly: PackedVector2Array, gap_dist: float, area: float) -> void:
+	var perimeter := _calc_closed_perimeter(loop_poly)
+	if perimeter <= 1.0:
+		return
+
+	# 等周商圆度 Q = 4πA / P^2 ∈ (0, 1]
+	var circularity := clampf((4.0 * PI * area) / (perimeter * perimeter), 0.0, 1.0)
+	var closure_ratio := clampf(1.0 - (gap_dist / perimeter), 0.0, 1.0)
+	var quality := circularity * closure_ratio
+
+	var grade := "OK"
+	var mult := 1.0
+	var dur := 0.60
+	var interval := 0.50
+
+	if quality >= 0.85:
+		grade = "PERFECT"
+		mult = 2.0
+		dur = 3.0
+		interval = 0.35
+		EventBus.hitstop_requested.emit(0.08, 0.06)
+	elif quality >= 0.65:
+		grade = "GREAT"
+		mult = 1.4
+		dur = 2.0
+		interval = 0.50
+		EventBus.hitstop_requested.emit(0.18, 0.04)
+
+	var zone := LightningZone.new()
+	zone.setup(loop_poly, quality, circularity, grade, mult, dur, interval)
+	get_tree().current_scene.add_child(zone)
+
+	# 多桩闭合大阵：收集圈内/边缘 48px 内或本次连过的桩体，>= 2 桩全员 +1 充能并释放混合元素反应波
+	_prune_visited_pylons()
+	var enclosed_pylons: Array[ElementalPylon] = []
+	for p in _visited_pylons:
+		if not enclosed_pylons.has(p):
+			enclosed_pylons.append(p)
+	for node in get_tree().get_nodes_in_group("pylons"):
+		var pylon := node as ElementalPylon
+		if pylon == null or not is_instance_valid(pylon) or pylon.is_queued_for_deletion():
+			continue
+		if enclosed_pylons.has(pylon):
+			continue
+		if _is_point_in_or_near_polygon(pylon.global_position, loop_poly, 48.0):
+			enclosed_pylons.append(pylon)
+
+	if enclosed_pylons.size() >= 2:
+		for pylon in enclosed_pylons:
+			pylon.add_charge(1)
+		ReactionResolver.trigger_mixed_polygon_wave(loop_poly, enclosed_pylons)
+
+	EventBus.loop_triggered.emit(loop_poly, quality, circularity, closure_ratio, grade, mult, dur)
+
+
+func _reset_trail_after_closure(anchor_pos: Vector2) -> void:
+	trail_points.clear()
+	_visited_pylons.clear()
+	trail_points.append(anchor_pos)
+	_preview_active = false
+	_last_turning_deg = 0.0
+	_last_min_gap = -1.0
+	_rebuild_arc_nodes()
+	_sync_visual_lines()
+	_emit_rope_debug()
+
+
+func _prune_visited_pylons() -> void:
+	var kept: Array[ElementalPylon] = []
+	for p in _visited_pylons:
+		if is_instance_valid(p) and not p.is_queued_for_deletion():
+			kept.append(p)
+	_visited_pylons = kept
+
+
+func _check_pylon_magnetic_snap(player_pos: Vector2) -> void:
+	var tree := get_tree()
+	if tree == null:
+		return
+	_prune_visited_pylons()
+
+	var closest_pylon: ElementalPylon = null
+	var closest_d_sq := INF
+	for node in tree.get_nodes_in_group("pylons"):
+		var pylon := node as ElementalPylon
+		if pylon == null or not is_instance_valid(pylon) or pylon.is_queued_for_deletion():
+			continue
+		var snap_r := pylon.interact_radius
+		var d_sq := player_pos.distance_squared_to(pylon.global_position)
+		if d_sq <= snap_r * snap_r and d_sq < closest_d_sq:
+			closest_d_sq = d_sq
+			closest_pylon = pylon
+
+	if closest_pylon == null:
+		return
+	if not _visited_pylons.is_empty() and _visited_pylons.back() == closest_pylon:
+		return
+
+	if not _visited_pylons.is_empty():
+		PylonLinkManager.link_pylons(_visited_pylons.back(), closest_pylon)
+	_visited_pylons.append(closest_pylon)
+
+
+static func _is_point_in_or_near_polygon(point: Vector2, poly: PackedVector2Array, edge_tolerance: float) -> bool:
+	if poly.size() < 3:
+		return false
+	if Geometry2D.is_point_in_polygon(point, poly):
+		return true
+	var tol_sq := edge_tolerance * edge_tolerance
+	var count := poly.size()
+	for i in range(count):
+		var a := poly[i]
+		var b := poly[(i + 1) % count]
+		var closest := Geometry2D.get_closest_point_to_segment(point, a, b)
+		if point.distance_squared_to(closest) <= tol_sq:
+			return true
+	return false
+
+
+func _sync_visual_lines(live_tip = null) -> void:
+	var pts := PackedVector2Array(trail_points)
+	if live_tip != null and not pts.is_empty():
+		pts.append(live_tip as Vector2)
+	_outer_line.points = pts
+	_core_line.points = pts
+
+
+func _emit_rope_debug() -> void:
+	EventBus.rope_updated.emit(arc_nodes.size(), max_nodes, _last_turning_deg, _last_min_gap)
+
+
+func _draw() -> void:
+	# 1. 绘制固定步长电珠判定点
+	for i in range(arc_nodes.size()):
+		var p := arc_nodes[i]
+		draw_circle(p, 4.2, Color(0.85, 1.8, 3.2, 0.95))
+
+	# 2. 绘制细碎电弧跳跃线
+	for zap in _active_zaps:
+		var a: Vector2 = zap["from"]
+		var b: Vector2 = zap["to"]
+		var mid := (a + b) * 0.5 + Vector2(randf_range(-12.0, 12.0), randf_range(-12.0, 12.0))
+		draw_polyline(PackedVector2Array([a, mid, b]), Color(1.1, 2.0, 3.5, 0.95), 2.2)
+
+	# 3. 绘制准闭合预测封口虚线
+	if _preview_active:
+		draw_dashed_line(_preview_from, _preview_to, Color(1.4, 0.9, 3.2, 0.85), 2.5, 9.0)
+
+
+static func _compute_polyline_length(pts: Array[Vector2], start_idx: int, end_idx: int) -> float:
+	var total := 0.0
+	for i in range(start_idx, end_idx):
+		total += pts[i].distance_to(pts[i + 1])
+	return total
+
+
+static func _compute_turning_angle_deg(pts: Array[Vector2], start_idx: int, end_idx: int) -> float:
+	if end_idx - start_idx < 2:
+		return 0.0
+	var total_rad := 0.0
+	for i in range(start_idx, end_idx - 1):
+		var v1 := pts[i + 1] - pts[i]
+		var v2 := pts[i + 2] - pts[i + 1]
+		if v1.length_squared() > 0.001 and v2.length_squared() > 0.001:
+			total_rad += v1.angle_to(v2)
+	return absf(rad_to_deg(total_rad))
+
+
+static func _calc_polygon_area(poly: PackedVector2Array) -> float:
+	var n := poly.size()
+	if n < 3:
+		return 0.0
+	var area := 0.0
+	for i in range(n):
+		var p1 := poly[i]
+		var p2 := poly[(i + 1) % n]
+		area += (p1.x * p2.y) - (p2.x * p1.y)
+	return absf(area) * 0.5
+
+
+static func _calc_closed_perimeter(poly: PackedVector2Array) -> float:
+	var n := poly.size()
+	if n < 2:
+		return 0.0
+	var perim := 0.0
+	for i in range(n):
+		perim += poly[i].distance_to(poly[(i + 1) % n])
+	return perim

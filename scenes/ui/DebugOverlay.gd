@@ -1,0 +1,270 @@
+class_name DebugOverlay
+extends CanvasLayer
+## Stage 1/2 调试与战术 HUD：数学调试面板（F3 显隐）、常驻技能栏（装填元素/Q/E/Shift/God/Pause）及全键位提示。
+
+var _panel: PanelContainer
+var _info_label: Label
+var _action_bar: PanelContainer
+var _action_label: Label
+var _pause_banner: PanelContainer
+var _pause_label: Label
+var _hint_label: Label
+
+var _hold_mode: bool = true
+var _node_count: int = 0
+var _max_nodes: int = 30
+var _turning_deg: float = 0.0
+var _min_gap: float = -1.0
+var _last_loop_summary: String = "尚未触发闭合落雷（绕怪画圈试试！）"
+var _kill_count: int = 0
+
+var _loaded_element: int = ElementalComponent.Element.PYRO
+var _reaction_count: int = 0
+var _last_reaction_name: String = "无"
+var _lunar_count: int = 0
+
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	layer = 20
+	_build_ui()
+
+	EventBus.rope_updated.connect(_on_rope_updated)
+	EventBus.loop_triggered.connect(_on_loop_triggered)
+	EventBus.rope_mode_changed.connect(_on_rope_mode_changed)
+	EventBus.enemy_killed.connect(_on_enemy_killed)
+	EventBus.pylon_element_changed.connect(_on_pylon_element_changed)
+	EventBus.reaction_triggered.connect(_on_reaction_triggered)
+	EventBus.lunar_bolt_struck.connect(_on_lunar_bolt_struck)
+	EventBus.pause_toggled.connect(_on_pause_toggled)
+	EventBus.god_mode_changed.connect(_on_god_mode_changed)
+	_refresh_text()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("toggle_debug"):
+		_panel.visible = not _panel.visible
+		get_viewport().set_input_as_handled()
+
+
+func _process(_delta: float) -> void:
+	_refresh_text()
+
+
+func _build_ui() -> void:
+	_panel = PanelContainer.new()
+	_panel.position = Vector2(16.0, 16.0)
+	_panel.focus_mode = Control.FOCUS_NONE
+	_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.05, 0.08, 0.14, 0.78)
+	style.border_color = Color(0.35, 0.75, 1.0, 0.6)
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(6)
+	style.set_content_margin_all(12)
+	_panel.add_theme_stylebox_override("panel", style)
+	add_child(_panel)
+
+	_info_label = Label.new()
+	_info_label.focus_mode = Control.FOCUS_NONE
+	_info_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_info_label.add_theme_font_size_override("font_size", 14)
+	_info_label.add_theme_color_override("font_color", Color(0.86, 0.95, 1.0, 1.0))
+	_panel.add_child(_info_label)
+
+	# 右上角常驻 Stage 2 技能与状态栏
+	_action_bar = PanelContainer.new()
+	_action_bar.anchor_left = 1.0
+	_action_bar.anchor_right = 1.0
+	_action_bar.offset_left = -450.0
+	_action_bar.offset_top = 16.0
+	_action_bar.offset_right = -16.0
+	_action_bar.offset_bottom = 116.0
+	_action_bar.focus_mode = Control.FOCUS_NONE
+	_action_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var bar_style := StyleBoxFlat.new()
+	bar_style.bg_color = Color(0.04, 0.07, 0.13, 0.80)
+	bar_style.border_color = Color(0.42, 0.85, 1.0, 0.55)
+	bar_style.set_border_width_all(1)
+	bar_style.set_corner_radius_all(6)
+	bar_style.set_content_margin_all(10)
+	_action_bar.add_theme_stylebox_override("panel", bar_style)
+	add_child(_action_bar)
+
+	_action_label = Label.new()
+	_action_label.focus_mode = Control.FOCUS_NONE
+	_action_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_action_label.add_theme_font_size_override("font_size", 13)
+	_action_label.add_theme_color_override("font_color", Color(0.90, 0.96, 1.0, 1.0))
+	_action_bar.add_child(_action_label)
+
+	# 居中暂停横幅
+	_pause_banner = PanelContainer.new()
+	_pause_banner.anchor_left = 0.5
+	_pause_banner.anchor_right = 0.5
+	_pause_banner.offset_left = -130.0
+	_pause_banner.offset_top = 24.0
+	_pause_banner.offset_right = 130.0
+	_pause_banner.offset_bottom = 66.0
+	_pause_banner.visible = GameManager.is_paused
+	_pause_banner.focus_mode = Control.FOCUS_NONE
+	_pause_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var pause_style := StyleBoxFlat.new()
+	pause_style.bg_color = Color(0.14, 0.06, 0.10, 0.88)
+	pause_style.border_color = Color(1.0, 0.55, 0.65, 0.85)
+	pause_style.set_border_width_all(2)
+	pause_style.set_corner_radius_all(6)
+	pause_style.set_content_margin_all(8)
+	_pause_banner.add_theme_stylebox_override("panel", pause_style)
+	add_child(_pause_banner)
+
+	_pause_label = Label.new()
+	_pause_label.focus_mode = Control.FOCUS_NONE
+	_pause_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pause_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_pause_label.text = "PAUSED [Esc]"
+	_pause_label.add_theme_font_size_override("font_size", 16)
+	_pause_label.add_theme_color_override("font_color", Color(1.0, 0.85, 0.88, 1.0))
+	_pause_banner.add_child(_pause_label)
+
+	_hint_label = Label.new()
+	_hint_label.anchor_top = 1.0
+	_hint_label.anchor_bottom = 1.0
+	_hint_label.anchor_right = 1.0
+	_hint_label.offset_left = 18.0
+	_hint_label.offset_top = -42.0
+	_hint_label.offset_right = -18.0
+	_hint_label.offset_bottom = -10.0
+	_hint_label.focus_mode = Control.FOCUS_NONE
+	_hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hint_label.add_theme_font_size_override("font_size", 13)
+	_hint_label.add_theme_color_override("font_color", Color(0.72, 0.85, 0.98, 0.92))
+	_hint_label.add_theme_color_override("font_outline_color", Color(0.02, 0.03, 0.06, 1.0))
+	_hint_label.add_theme_constant_override("outline_size", 3)
+	_hint_label.text = "[WASD/方向键] 移动  |  [Space/J] 雷绳(T切换常驻)  |  [Shift/K] 冲刺  |  [Q/U] 插桩  |  [Tab/1-4/I] 换元素  |  [E/L] 风场(短按吸附/长按调角)  |  [Esc] 暂停  |  [R] 重开  |  [F1/F2/F3] 调试"
+	add_child(_hint_label)
+
+
+func _on_rope_updated(node_count: int, max_nodes: int, turning_deg: float, min_gap: float) -> void:
+	_node_count = node_count
+	_max_nodes = max_nodes
+	_turning_deg = turning_deg
+	_min_gap = min_gap
+
+
+func _on_loop_triggered(
+	_polygon: PackedVector2Array,
+	quality: float,
+	circularity: float,
+	closure_ratio: float,
+	grade: String,
+	multiplier: float,
+	duration: float
+) -> void:
+	_last_loop_summary = "%s  |  品质 S=%.3f  |  圆度 Q=%.3f  |  封口 C=%.3f  |  倍率 ×%.1f  |  时长 %.1fs" % [
+		grade, quality, circularity, closure_ratio, multiplier, duration
+	]
+
+
+func _on_rope_mode_changed(hold_mode: bool) -> void:
+	_hold_mode = hold_mode
+
+
+func _on_enemy_killed(_pos: Vector2) -> void:
+	_kill_count += 1
+
+
+func _on_pylon_element_changed(element: int) -> void:
+	_loaded_element = element
+
+
+func _on_reaction_triggered(_pos: Vector2, _id: String, display_name: String, _color: Color, _target: Node) -> void:
+	_reaction_count += 1
+	_last_reaction_name = display_name
+
+
+func _on_lunar_bolt_struck(_pos: Vector2, _dmg: float, _is_crit: bool) -> void:
+	_lunar_count += 1
+
+
+func _on_pause_toggled(paused: bool) -> void:
+	if _pause_banner != null:
+		_pause_banner.visible = paused
+
+
+func _on_god_mode_changed(_enabled: bool) -> void:
+	_refresh_text()
+
+
+func _refresh_text() -> void:
+	if _info_label == null:
+		return
+
+	var bridge_count := PylonLinkManager.get_active_bridge_count()
+	var mode_str := "按住出线 (Hold)" if _hold_mode else "常驻拖线 (Auto)"
+	var gap_str := "%.1f px" % _min_gap if _min_gap >= 0.0 else "--"
+	var god_str := "ON" if GameManager.god_mode else "OFF"
+	var pause_str := "PAUSED" if GameManager.is_paused else "RUN"
+
+	_info_label.text = (
+		"【Stage 1/2 雷绳与元素白盒调试面板】  FPS: %d  |  击杀: %d  |  状态: %s\n" % [Engine.get_frames_per_second(), _kill_count, pause_str]
+		+ "出线模式: %s (按 T 切换)   |   判定点: %d / %d\n" % [mode_str, _node_count, _max_nodes]
+		+ "实时累计转向角: %.1f° (准闭合阈值 ≥250°)   |   最小缺口: %s (≤90px)\n" % [_turning_deg, gap_str]
+		+ "最近一次闭环: %s\n" % _last_loop_summary
+		+ "共鸣通道: %d   |   元素反应: %d (最近: %s)   |   月感电: %d   |   God Mode [F2]: %s" % [
+			bridge_count, _reaction_count, _last_reaction_name, _lunar_count, god_str
+		]
+	)
+
+	if _pause_banner != null:
+		_pause_banner.visible = GameManager.is_paused
+
+	if _action_label != null:
+		var slot_tokens: Array[String] = []
+		var slot_elems := [
+			[ElementalComponent.Element.PYRO, "[1]火"],
+			[ElementalComponent.Element.HYDRO, "[2]水"],
+			[ElementalComponent.Element.CRYO, "[3]冰"],
+			[ElementalComponent.Element.DENDRO, "[4]草"],
+		]
+		var active_elem := _loaded_element
+		var q_cd := 0.0
+		var q_active := 0
+		var q_max := 3
+		var e_cd := 0.0
+		var e_aiming := false
+		var dash_ratio := 0.0
+
+		var tree := get_tree()
+		var player := tree.get_first_node_in_group("player") if tree != null else null
+		if player != null and is_instance_valid(player):
+			var caster := player.get_node_or_null("PylonCaster") as PylonCaster
+			if caster != null:
+				active_elem = caster.get_current_element()
+				q_cd = caster.cooldown_timer
+				q_active = caster.get_active_pylon_count()
+				q_max = caster.max_player_pylons
+			var wind := player.get_node_or_null("WindSkillSystem") as WindSkillSystem
+			if wind != null:
+				e_cd = wind.cooldown_timer
+				e_aiming = wind.is_aiming()
+			if player.has_method("get_dash_cooldown_ratio"):
+				dash_ratio = float(player.call("get_dash_cooldown_ratio"))
+
+		for item in slot_elems:
+			var elem_id := int(item[0])
+			var label_txt := str(item[1])
+			if elem_id == active_elem:
+				slot_tokens.append("▶%s◀" % label_txt)
+			else:
+				slot_tokens.append(label_txt)
+
+		var q_str := "就绪" if q_cd <= 0.01 else "%.1fs" % q_cd
+		var e_str := "瞄准中" if e_aiming else ("就绪" if e_cd <= 0.01 else "%.1fs" % e_cd)
+		var dash_str := "就绪" if dash_ratio <= 0.01 else "%d%%" % int(round((1.0 - dash_ratio) * 100.0))
+
+		_action_label.text = (
+			"装填元素: %s\n" % "  ".join(slot_tokens)
+			+ "插桩 [Q/U]: %s (%d/%d)   |   风场 [E/L]: %s\n" % [q_str, q_active, q_max, e_str]
+			+ "冲刺 [Shift/K]: %s   |   God Mode [F2]: %s" % [dash_str, god_str]
+		)

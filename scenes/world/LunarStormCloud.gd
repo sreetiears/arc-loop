@@ -1,0 +1,374 @@
+class_name LunarStormCloud
+extends Node2D
+## 月感电 Layer 1 & Layer 2：双层滚动噪声雷暴云 + HDR 弯月光环 + 分形 Line2D 月雷 + 银白涟漪/4向星芒粒子。
+
+const HOVER_OFFSET: Vector2 = Vector2(0.0, -42.0)
+const BASE_DAMAGE: float = 78.0
+const CRIT_CHANCE: float = 0.35
+const CRIT_MULT: float = 1.8
+const STRIKE_SEARCH_RADIUS: float = 220.0
+const CLOUD_SHADER_PATH: String = "res://shaders/lunar_cloud.gdshader"
+
+var _target: Node2D = null
+var _anchor_pos: Vector2 = Vector2.ZERO
+var _duration: float = 6.0
+var _bolt_interval: float = 1.5
+var _elapsed: float = 0.0
+var _bolt_timer: float = 0.0
+var _is_setup: bool = false
+var _expired: bool = false
+var _fade_elapsed: float = 0.0
+var _strikes_fired: int = 0
+var _max_expected_strikes: int = 4
+
+var _cloud_rect: ColorRect
+var _cloud_material: ShaderMaterial
+var _crescent_halo: Polygon2D
+
+# { "outer": Line2D, "inner": Line2D, "ttl": float, "max_ttl": float }
+var _active_bolts: Array[Dictionary] = []
+# { "world_pos": Vector2, "ttl": float, "max_ttl": float, "is_crit": bool }
+var _active_impacts: Array[Dictionary] = []
+
+
+func setup(target: Node2D, anchor_pos: Vector2, duration: float = 6.0, bolt_interval: float = 1.5) -> void:
+	_target = target
+	_duration = maxf(0.5, duration)
+	_bolt_interval = maxf(0.2, bolt_interval)
+	_max_expected_strikes = maxi(1, int(floor(_duration / _bolt_interval + 0.001)))
+	_elapsed = 0.0
+	_bolt_timer = 0.0
+	_strikes_fired = 0
+	_expired = false
+	_fade_elapsed = 0.0
+	_is_setup = true
+
+	if _target != null and is_instance_valid(_target):
+		_anchor_pos = _target.global_position
+	else:
+		_anchor_pos = anchor_pos
+
+	global_position = _anchor_pos + HOVER_OFFSET
+	_ensure_visuals()
+
+
+func _ready() -> void:
+	z_index = 18
+	_ensure_visuals()
+	if not _is_setup:
+		_anchor_pos = global_position - HOVER_OFFSET
+
+
+func _ensure_visuals() -> void:
+	if _cloud_rect == null:
+		_cloud_rect = get_node_or_null("CloudRect") as ColorRect
+	if _cloud_rect == null:
+		_cloud_rect = ColorRect.new()
+		_cloud_rect.name = "CloudRect"
+		_cloud_rect.position = Vector2(-100.0, -65.0)
+		_cloud_rect.size = Vector2(200.0, 130.0)
+		_cloud_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_cloud_rect.focus_mode = Control.FOCUS_NONE
+		add_child(_cloud_rect)
+	else:
+		_cloud_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_cloud_rect.focus_mode = Control.FOCUS_NONE
+
+	if _cloud_material == null:
+		_cloud_material = ShaderMaterial.new()
+		if ResourceLoader.exists(CLOUD_SHADER_PATH):
+			_cloud_material.shader = load(CLOUD_SHADER_PATH) as Shader
+
+		var noise_a := FastNoiseLite.new()
+		noise_a.seed = 101
+		noise_a.noise_type = FastNoiseLite.TYPE_SIMPLEX
+		noise_a.frequency = 0.032
+		noise_a.fractal_octaves = 3
+
+		var tex_a := NoiseTexture2D.new()
+		tex_a.width = 128
+		tex_a.height = 128
+		tex_a.seamless = true
+		tex_a.noise = noise_a
+
+		var noise_b := FastNoiseLite.new()
+		noise_b.seed = 207
+		noise_b.noise_type = FastNoiseLite.TYPE_SIMPLEX
+		noise_b.frequency = 0.048
+		noise_b.fractal_octaves = 3
+
+		var tex_b := NoiseTexture2D.new()
+		tex_b.width = 128
+		tex_b.height = 128
+		tex_b.seamless = true
+		tex_b.noise = noise_b
+
+		_cloud_material.set_shader_parameter("noise_tex_a", tex_a)
+		_cloud_material.set_shader_parameter("noise_tex_b", tex_b)
+		_cloud_material.set_shader_parameter("scroll_a", Vector2(0.08, 0.03))
+		_cloud_material.set_shader_parameter("scroll_b", Vector2(-0.05, 0.06))
+		_cloud_material.set_shader_parameter("color_deep", Color(0.08, 0.11, 0.30, 0.92))
+		_cloud_material.set_shader_parameter("color_silver", Color(0.84, 0.94, 1.05, 0.95))
+		_cloud_material.set_shader_parameter("alpha_scale", 1.0)
+		_cloud_rect.material = _cloud_material
+
+	if _crescent_halo == null:
+		_crescent_halo = get_node_or_null("CrescentHalo") as Polygon2D
+	if _crescent_halo == null:
+		_crescent_halo = Polygon2D.new()
+		_crescent_halo.name = "CrescentHalo"
+		add_child(_crescent_halo)
+	_crescent_halo.polygon = _build_crescent_polygon(22.0, 18.0, 9.0)
+	_crescent_halo.color = Color(1.4, 2.2, 3.2, 0.95)
+	_crescent_halo.z_index = 1
+
+
+func _process(delta: float) -> void:
+	if delta <= 0.0:
+		return
+
+	_elapsed += delta
+
+	# 平滑跟随目标上方 42px
+	if _target != null and is_instance_valid(_target):
+		_anchor_pos = _target.global_position
+	else:
+		var replacement := _find_nearest_enemy(_anchor_pos, STRIKE_SEARCH_RADIUS)
+		if replacement != null:
+			_target = replacement
+			_anchor_pos = replacement.global_position
+
+	var desired_pos := _anchor_pos + HOVER_OFFSET
+	global_position = global_position.lerp(desired_pos, minf(1.0, delta * 8.0))
+
+	# 弯月光环旋转与呼吸
+	if _crescent_halo != null:
+		_crescent_halo.rotation += delta * 0.75
+		var pulse := 1.0 + 0.10 * sin(_elapsed * 3.2)
+		_crescent_halo.scale = Vector2(pulse, pulse)
+
+	if not _expired:
+		_bolt_timer += delta
+		while _bolt_timer >= _bolt_interval and _strikes_fired < _max_expected_strikes:
+			_bolt_timer -= _bolt_interval
+			_strikes_fired += 1
+			_execute_lunar_bolt()
+
+		if _elapsed >= _duration:
+			_expired = true
+
+	if _expired:
+		_fade_elapsed += delta
+		var fade_alpha := clampf(1.0 - (_fade_elapsed / 0.35), 0.0, 1.0)
+		if _cloud_material != null:
+			_cloud_material.set_shader_parameter("alpha_scale", fade_alpha)
+		if _crescent_halo != null:
+			_crescent_halo.modulate.a = fade_alpha
+
+	# 更新分形闪电 Line2D 生命周期
+	for i in range(_active_bolts.size() - 1, -1, -1):
+		var entry := _active_bolts[i]
+		var ttl := float(entry["ttl"]) - delta
+		entry["ttl"] = ttl
+		var alpha := clampf(ttl / float(entry["max_ttl"]), 0.0, 1.0)
+		var outer := entry["outer"] as Line2D
+		var inner := entry["inner"] as Line2D
+		if ttl <= 0.0:
+			if outer != null and is_instance_valid(outer):
+				outer.queue_free()
+			if inner != null and is_instance_valid(inner):
+				inner.queue_free()
+			_active_bolts.remove_at(i)
+		else:
+			if outer != null and is_instance_valid(outer):
+				outer.modulate.a = alpha
+			if inner != null and is_instance_valid(inner):
+				inner.modulate.a = alpha
+
+	# 更新地面银白涟漪与 4 向星芒粒子生命周期
+	for i in range(_active_impacts.size() - 1, -1, -1):
+		var impact := _active_impacts[i]
+		var ttl := float(impact["ttl"]) - delta
+		impact["ttl"] = ttl
+		if ttl <= 0.0:
+			_active_impacts.remove_at(i)
+
+	queue_redraw()
+
+	if _expired and _fade_elapsed >= 0.35 and _active_bolts.is_empty() and _active_impacts.is_empty():
+		queue_free()
+
+
+func _execute_lunar_bolt() -> void:
+	var ground_pos := global_position - HOVER_OFFSET
+	var strike_target: Node2D = null
+	if _target != null and is_instance_valid(_target) and _target.global_position.distance_to(ground_pos) <= STRIKE_SEARCH_RADIUS + 80.0:
+		strike_target = _target
+	else:
+		strike_target = _find_nearest_enemy(ground_pos, STRIKE_SEARCH_RADIUS)
+
+	var is_crit := randf() < CRIT_CHANCE
+	var raw_dmg := BASE_DAMAGE * (CRIT_MULT if is_crit else 1.0)
+	var impact_pos := ground_pos
+
+	if strike_target != null and is_instance_valid(strike_target):
+		impact_pos = strike_target.global_position
+		var hc := strike_target.get_node_or_null("HealthComponent") as HealthComponent
+		if hc != null:
+			hc.apply_elemental_damage(
+				raw_dmg,
+				ElementalComponent.Element.ELECTRO,
+				false,
+				true,
+				is_crit,
+				true,
+				false,
+				"lunar_bolt"
+			)
+		if is_instance_valid(strike_target):
+			var ec := strike_target.get_node_or_null("ElementalComponent") as ElementalComponent
+			if ec != null:
+				ec.apply_element(ElementalComponent.Element.ELECTRO, ElementalComponent.GAUGE_WEAK, "lunar_bolt", true, self)
+
+	_spawn_bolt_lines(impact_pos)
+	_active_impacts.append({
+		"world_pos": impact_pos,
+		"ttl": 0.32,
+		"max_ttl": 0.32,
+		"is_crit": is_crit,
+	})
+	EventBus.camera_shake_requested.emit(4.5 if is_crit else 2.5, 0.12)
+
+
+func _spawn_bolt_lines(impact_world_pos: Vector2) -> void:
+	var start_local := Vector2(randf_range(-10.0, 10.0), 6.0)
+	var end_local := to_local(impact_world_pos)
+	var pts := _generate_midpoint_bolt(start_local, end_local, 5, 22.0)
+
+	var outer := Line2D.new()
+	outer.width = 10.0
+	outer.default_color = Color(0.55, 0.75, 2.4, 0.65)
+	outer.begin_cap_mode = Line2D.LINE_CAP_ROUND
+	outer.end_cap_mode = Line2D.LINE_CAP_ROUND
+	outer.joint_mode = Line2D.LINE_JOINT_ROUND
+	outer.points = pts
+	outer.z_index = 2
+	add_child(outer)
+
+	var inner := Line2D.new()
+	inner.width = 3.0
+	inner.default_color = Color(1.8, 2.2, 3.5, 1.0)
+	inner.begin_cap_mode = Line2D.LINE_CAP_ROUND
+	inner.end_cap_mode = Line2D.LINE_CAP_ROUND
+	inner.joint_mode = Line2D.LINE_JOINT_ROUND
+	inner.points = pts
+	inner.z_index = 3
+	add_child(inner)
+
+	_active_bolts.append({
+		"outer": outer,
+		"inner": inner,
+		"ttl": 0.24,
+		"max_ttl": 0.24,
+	})
+
+
+func _draw() -> void:
+	for impact in _active_impacts:
+		var local_pos := to_local(impact["world_pos"] as Vector2)
+		var max_ttl := float(impact["max_ttl"])
+		var ttl := float(impact["ttl"])
+		var progress := clampf(1.0 - (ttl / max_ttl), 0.0, 1.0)
+		var alpha := clampf(ttl / max_ttl, 0.0, 1.0)
+		var is_crit := bool(impact["is_crit"])
+
+		# 1. 银白色细环涟漪 (10px -> 56px over 0.32s)
+		var ring_radius := lerpf(10.0, 56.0, progress)
+		var ring_col := Color(1.5, 2.0, 3.0, alpha * 0.9)
+		draw_arc(local_pos, ring_radius, 0.0, TAU, 36, ring_col, 2.0, true)
+
+		# 2. 4向锐利十字星芒粒子
+		var glint_dist := lerpf(4.0, 38.0 if is_crit else 30.0, progress)
+		var spike_len := lerpf(16.0, 7.0, progress) * (1.25 if is_crit else 1.0)
+		var spike_half_w := lerpf(3.5, 1.2, progress)
+		var glint_col := Color(1.4, 2.2, 3.2, alpha * 0.95)
+		var dirs: Array[Vector2] = [Vector2.RIGHT, Vector2.LEFT, Vector2.DOWN, Vector2.UP]
+		for d: Vector2 in dirs:
+			var center: Vector2 = local_pos + d * glint_dist
+			var perp: Vector2 = Vector2(-d.y, d.x)
+			var diamond := PackedVector2Array([
+				center + d * spike_len,
+				center + perp * spike_half_w,
+				center - d * (spike_len * 0.45),
+				center - perp * spike_half_w,
+			])
+			draw_colored_polygon(diamond, glint_col)
+
+
+func _find_nearest_enemy(origin: Vector2, max_radius: float) -> Node2D:
+	var tree := get_tree()
+	if tree == null:
+		return null
+	var best: Node2D = null
+	var best_score := INF
+	var r_sq := max_radius * max_radius
+	for node in tree.get_nodes_in_group("enemies"):
+		var enemy := node as Node2D
+		if enemy == null or not is_instance_valid(enemy):
+			continue
+		var d_sq := enemy.global_position.distance_squared_to(origin)
+		if d_sq > r_sq:
+			continue
+		var bonus := 0.0
+		var ec := enemy.get_node_or_null("ElementalComponent") as ElementalComponent
+		if ec != null and (ec.has_aura(ElementalComponent.Element.HYDRO) or ec.has_aura(ElementalComponent.Element.ELECTRO)):
+			bonus = -10000.0
+		var score := d_sq + bonus
+		if score < best_score:
+			best_score = score
+			best = enemy
+	return best
+
+
+static func _generate_midpoint_bolt(from_pos: Vector2, to_pos: Vector2, subdivisions: int, displace: float) -> PackedVector2Array:
+	var pts: Array[Vector2] = [from_pos, to_pos]
+	var cur_displace := displace
+	for _step in range(subdivisions):
+		var next_pts: Array[Vector2] = [pts[0]]
+		for i in range(pts.size() - 1):
+			var a := pts[i]
+			var b := pts[i + 1]
+			var mid := (a + b) * 0.5
+			var diff := b - a
+			var dir := diff.normalized() if diff.length_squared() > 0.001 else Vector2.DOWN
+			var perp := Vector2(-dir.y, dir.x)
+			mid += perp * randf_range(-cur_displace, cur_displace)
+			next_pts.append(mid)
+			next_pts.append(b)
+		pts = next_pts
+		cur_displace *= 0.52
+	return PackedVector2Array(pts)
+
+
+static func _build_crescent_polygon(r_outer: float, r_inner: float, offset_x: float) -> PackedVector2Array:
+	var x := (r_outer * r_outer - r_inner * r_inner + offset_x * offset_x) / (2.0 * offset_x)
+	var y_sq := maxf(0.0, r_outer * r_outer - x * x)
+	var y := sqrt(y_sq)
+	var outer_start := atan2(y, x)
+	var outer_end := TAU - outer_start
+	var inner_start := atan2(-y, x - offset_x)
+	if inner_start < 0.0:
+		inner_start += TAU
+	var inner_end := atan2(y, x - offset_x)
+
+	var pts := PackedVector2Array()
+	var steps := 18
+	for i in range(steps + 1):
+		var t := float(i) / float(steps)
+		var ang := lerpf(outer_start, outer_end, t)
+		pts.append(Vector2(cos(ang), sin(ang)) * r_outer)
+	for i in range(steps + 1):
+		var t := float(i) / float(steps)
+		var ang := lerpf(inner_start, inner_end, t)
+		pts.append(Vector2(offset_x, 0.0) + Vector2(cos(ang), sin(ang)) * r_inner)
+	return pts

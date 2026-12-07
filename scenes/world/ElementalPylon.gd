@@ -1,0 +1,607 @@
+class_name ElementalPylon
+extends Node2D
+## 五大元素桩（火/水/冰/草/风）：4 格充能环、0.45s 防抖、满 4 格终极爆发后 8s 重置，支持野生安全点位部署。
+
+const FIREBALL_SCENE_PATH: String = "res://scenes/world/BouncingFireball.tscn"
+const HAZARD_ZONE_SCENE_PATH: String = "res://scenes/world/ElementalHazardZone.tscn"
+const LUNAR_CLOUD_SCENE_PATH: String = "res://scenes/world/LunarStormCloud.tscn"
+const GRASS_SEED_SCENE_PATH: String = "res://scenes/world/GrassSeed.tscn"
+
+@export var element: int = ElementalComponent.Element.PYRO
+@export var is_wild: bool = true
+@export var max_charges: int = 4
+@export var charge_debounce: float = 0.45
+@export var reset_cooldown: float = 8.0
+@export var interact_radius: float = 48.0
+
+var charges: int = 0
+var _debounce_timer: float = 0.0
+var _cooldown_timer: float = 0.0
+var frost_seed_buff_timer: float = 0.0
+var lush_buff_timer: float = 0.0
+
+var _anim_time: float = 0.0
+var _pulse_timer: float = 0.0
+var _ult_flash_timer: float = 0.0
+
+
+func _ready() -> void:
+	add_to_group("pylons")
+	z_index = 6
+	queue_redraw()
+
+
+func _process(delta: float) -> void:
+	_anim_time += delta
+	if _debounce_timer > 0.0:
+		_debounce_timer = maxf(0.0, _debounce_timer - delta)
+	if _cooldown_timer > 0.0:
+		_cooldown_timer = maxf(0.0, _cooldown_timer - delta)
+	if frost_seed_buff_timer > 0.0:
+		frost_seed_buff_timer = maxf(0.0, frost_seed_buff_timer - delta)
+	if lush_buff_timer > 0.0:
+		lush_buff_timer = maxf(0.0, lush_buff_timer - delta)
+	if _pulse_timer > 0.0:
+		_pulse_timer = maxf(0.0, _pulse_timer - delta)
+	if _ult_flash_timer > 0.0:
+		_ult_flash_timer = maxf(0.0, _ult_flash_timer - delta)
+	queue_redraw()
+
+
+func setup(p_element: int, p_is_wild: bool = true) -> void:
+	element = p_element
+	is_wild = p_is_wild
+	charges = 0
+	_debounce_timer = 0.0
+	_cooldown_timer = 0.0
+	frost_seed_buff_timer = 0.0
+	lush_buff_timer = 0.0
+	_pulse_timer = 0.0
+	_ult_flash_timer = 0.0
+	queue_redraw()
+
+
+func is_on_cooldown() -> bool:
+	return _cooldown_timer > 0.0
+
+
+func receive_electro_hit(_source_id: String, _is_lightning: bool = false) -> bool:
+	if is_on_cooldown() or _debounce_timer > 0.0:
+		return false
+	_debounce_timer = charge_debounce
+	_apply_reaction_charge()
+	return true
+
+
+func receive_anemo_hit(_wind_node: Node = null) -> int:
+	if not is_on_cooldown() and _debounce_timer <= 0.0:
+		_debounce_timer = charge_debounce
+		_apply_reaction_charge()
+
+	if element in [
+		ElementalComponent.Element.PYRO,
+		ElementalComponent.Element.HYDRO,
+		ElementalComponent.Element.CRYO,
+		ElementalComponent.Element.ELECTRO,
+	]:
+		ReactionResolver.trigger_swirl_at_point(global_position, element, 140.0)
+		return element
+	return ElementalComponent.Element.NONE
+
+
+func add_charge(amount: int) -> void:
+	if amount <= 0 or is_on_cooldown():
+		return
+	charges += amount
+	_pulse_timer = 0.25
+	if charges >= max_charges:
+		_trigger_ultimate_and_reset()
+	else:
+		EventBus.pylon_charged.emit(self, charges, max_charges, false)
+	queue_redraw()
+
+
+func _apply_reaction_charge() -> void:
+	charges += 1
+	_pulse_timer = 0.30
+	if charges >= max_charges:
+		_trigger_ultimate_and_reset()
+	else:
+		EventBus.pylon_charged.emit(self, charges, max_charges, false)
+		_execute_normal()
+	queue_redraw()
+
+
+func _trigger_ultimate_and_reset() -> void:
+	EventBus.pylon_charged.emit(self, max_charges, max_charges, true)
+	_ult_flash_timer = 0.55
+	_execute_ultimate()
+	charges = 0
+	_cooldown_timer = reset_cooldown
+
+
+func _execute_normal() -> void:
+	match element:
+		ElementalComponent.Element.PYRO:
+			_pyro_normal()
+		ElementalComponent.Element.HYDRO:
+			_hydro_normal()
+		ElementalComponent.Element.CRYO:
+			_cryo_normal()
+		ElementalComponent.Element.DENDRO:
+			_dendro_normal()
+		ElementalComponent.Element.ANEMO:
+			_anemo_normal()
+		_:
+			pass
+
+
+func _execute_ultimate() -> void:
+	match element:
+		ElementalComponent.Element.PYRO:
+			_pyro_ultimate()
+		ElementalComponent.Element.HYDRO:
+			_hydro_ultimate()
+		ElementalComponent.Element.CRYO:
+			_cryo_ultimate()
+		ElementalComponent.Element.DENDRO:
+			_dendro_ultimate()
+		ElementalComponent.Element.ANEMO:
+			_anemo_ultimate()
+		_:
+			pass
+
+
+func _pyro_normal() -> void:
+	_aoe_damage_and_element(130.0, 42.0, ElementalComponent.Element.PYRO, 1.0, false, "overload", 300.0)
+	EventBus.reaction_triggered.emit(
+		global_position,
+		"pylon_pyro_normal",
+		"火桩·超载",
+		ElementalComponent.get_element_color(ElementalComponent.Element.PYRO),
+		self
+	)
+	var base_angle := randf() * TAU
+	var fireball_count := 3
+	for i in range(fireball_count):
+		var angle := base_angle + (TAU / float(fireball_count)) * float(i) + randf_range(-0.18, 0.18)
+		var dir := Vector2.from_angle(angle)
+		var fb := _spawn_m2_scene(FIREBALL_SCENE_PATH)
+		if fb != null and fb.has_method("setup"):
+			fb.call("setup", global_position + dir * 24.0, dir * 300.0, 2)
+
+
+func _pyro_ultimate() -> void:
+	_aoe_damage_and_element(240.0, 120.0, ElementalComponent.Element.PYRO, 2.0, false, "nuclear_overload", 480.0)
+	EventBus.hitstop_requested.emit(0.08, 0.06)
+	EventBus.camera_shake_requested.emit(12.0, 0.30)
+	EventBus.reaction_triggered.emit(
+		global_position,
+		"pylon_pyro_ult",
+		"核爆超载",
+		ElementalComponent.get_element_color(ElementalComponent.Element.PYRO),
+		self
+	)
+	var zone := _spawn_m2_scene(HAZARD_ZONE_SCENE_PATH)
+	if zone != null:
+		zone.global_position = global_position
+		if zone.has_method("setup"):
+			zone.call("setup", "FIRE_FIELD", 165.0, 4.0)
+
+
+func _hydro_normal() -> void:
+	_aoe_damage_and_element(145.0, 0.0, ElementalComponent.Element.HYDRO, 1.0, false, "hydro_puddle", 0.0)
+	EventBus.reaction_triggered.emit(
+		global_position,
+		"pylon_hydro_normal",
+		"水桩·导电水洼",
+		ElementalComponent.get_element_color(ElementalComponent.Element.HYDRO),
+		self
+	)
+	var zone := _spawn_m2_scene(HAZARD_ZONE_SCENE_PATH)
+	if zone != null:
+		zone.global_position = global_position
+		if zone.has_method("setup"):
+			zone.call("setup", "WATER_PUDDLE", 145.0, 4.0)
+
+
+func _hydro_ultimate() -> void:
+	var target := _find_lunar_storm_target()
+	EventBus.camera_shake_requested.emit(8.0, 0.22)
+	EventBus.reaction_triggered.emit(
+		global_position,
+		"pylon_hydro_ult",
+		"月感电·雷暴云",
+		Color(1.4, 2.2, 3.2, 1.0),
+		self
+	)
+	var cloud := _spawn_m2_scene(LUNAR_CLOUD_SCENE_PATH)
+	if cloud != null:
+		cloud.global_position = global_position + Vector2(0.0, -42.0)
+		if cloud.has_method("setup"):
+			cloud.call("setup", target, global_position, 6.0, 1.5)
+
+
+func _cryo_normal() -> void:
+	var r_sq := 160.0 * 160.0
+	for enemy in _get_enemies():
+		var enemy_node := enemy as Node2D
+		if enemy_node == null or not is_instance_valid(enemy_node):
+			continue
+		if enemy_node.global_position.distance_squared_to(global_position) > r_sq:
+			continue
+		var ec := enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
+		if ec != null:
+			ec.apply_element(ElementalComponent.Element.CRYO, 1.0, "pylon_pulse", true, self)
+			ec.apply_slow(0.40, 3.5)
+		var hc := enemy_node.get_node_or_null("HealthComponent") as HealthComponent
+		if hc != null:
+			hc.apply_superconduct_debuff(6.0)
+			hc.apply_elemental_damage(30.0, ElementalComponent.Element.CRYO, false, true, false, false, false, "pylon_cryo")
+
+	EventBus.reaction_triggered.emit(
+		global_position,
+		"pylon_cryo_normal",
+		"冰桩·超导寒雾",
+		ElementalComponent.get_element_color(ElementalComponent.Element.CRYO),
+		self
+	)
+
+
+func _cryo_ultimate() -> void:
+	var r_sq := 220.0 * 220.0
+	for enemy in _get_enemies():
+		var enemy_node := enemy as Node2D
+		if enemy_node == null or not is_instance_valid(enemy_node):
+			continue
+		if enemy_node.global_position.distance_squared_to(global_position) > r_sq:
+			continue
+		var ec := enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
+		if ec != null:
+			ec.apply_element(ElementalComponent.Element.CRYO, 2.0, "pylon_pulse", true, self)
+			ec.apply_freeze(2.5)
+		var hc := enemy_node.get_node_or_null("HealthComponent") as HealthComponent
+		if hc != null:
+			hc.next_lightning_double = true
+			hc.apply_elemental_damage(75.0, ElementalComponent.Element.CRYO, false, true, false, false, false, "absolute_zero")
+
+	EventBus.hitstop_requested.emit(0.08, 0.055)
+	EventBus.camera_shake_requested.emit(10.0, 0.25)
+	EventBus.reaction_triggered.emit(
+		global_position,
+		"pylon_cryo_ult",
+		"绝对零度",
+		ElementalComponent.get_element_color(ElementalComponent.Element.CRYO),
+		self
+	)
+
+
+func _dendro_normal() -> void:
+	var is_enhanced := lush_buff_timer > 0.0
+	var is_frost := frost_seed_buff_timer > 0.0
+	var base_angle := randf() * TAU
+	for i in range(2):
+		var angle := base_angle + float(i) * PI + randf_range(-0.35, 0.35)
+		var dist := randf_range(45.0, 65.0)
+		var spawn_pos := global_position + Vector2.from_angle(angle) * dist
+		var seed_node := _spawn_m2_scene(GRASS_SEED_SCENE_PATH)
+		if seed_node != null and seed_node.has_method("setup"):
+			seed_node.call("setup", spawn_pos, is_enhanced, is_frost, -1.0)
+
+	EventBus.reaction_triggered.emit(
+		global_position,
+		"pylon_dendro_normal",
+		"草桩·结种",
+		ElementalComponent.get_element_color(ElementalComponent.Element.DENDRO),
+		self
+	)
+
+
+func _dendro_ultimate() -> void:
+	lush_buff_timer = 6.0
+	var is_frost := frost_seed_buff_timer > 0.0
+	var seed_count := 8
+	for i in range(seed_count):
+		var angle := (TAU / float(seed_count)) * float(i)
+		var spawn_pos := global_position + Vector2.from_angle(angle) * 85.0
+		var seed_node := _spawn_m2_scene(GRASS_SEED_SCENE_PATH)
+		if seed_node != null and seed_node.has_method("setup"):
+			seed_node.call("setup", spawn_pos, true, is_frost, -1.0)
+
+	EventBus.camera_shake_requested.emit(9.0, 0.24)
+	EventBus.reaction_triggered.emit(
+		global_position,
+		"pylon_dendro_ult",
+		"繁茂喷发",
+		ElementalComponent.get_element_color(ElementalComponent.Element.DENDRO),
+		self
+	)
+
+
+func _anemo_normal() -> void:
+	var pull_r := 185.0
+	var pull_r_sq := pull_r * pull_r
+	var tree := get_tree()
+	if tree != null:
+		for enemy in tree.get_nodes_in_group("enemies"):
+			var enemy_node := enemy as Node2D
+			if enemy_node == null or not is_instance_valid(enemy_node):
+				continue
+			if enemy_node.global_position.distance_squared_to(global_position) > pull_r_sq:
+				continue
+			if not bool(enemy_node.get("is_dummy")):
+				var delta_vec := global_position - enemy_node.global_position
+				var dist := delta_vec.length()
+				if dist > 20.0:
+					enemy_node.global_position += (delta_vec / dist) * minf(dist - 16.0, 72.0)
+			var ec := enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
+			if ec != null:
+				ec.apply_element(ElementalComponent.Element.ANEMO, 1.0, "pylon_pulse", true, self)
+
+		for seed_node in tree.get_nodes_in_group("dendro_cores"):
+			var s := seed_node as Node2D
+			if s != null and is_instance_valid(s) and s.global_position.distance_squared_to(global_position) <= pull_r_sq:
+				if s.has_method("apply_pull"):
+					s.call("apply_pull", global_position, 420.0, 0.25)
+
+		for fb_node in tree.get_nodes_in_group("fireballs"):
+			var fb := fb_node as Node2D
+			if fb != null and is_instance_valid(fb) and fb.global_position.distance_squared_to(global_position) <= pull_r_sq:
+				if fb.has_method("apply_pull"):
+					fb.call("apply_pull", global_position, 420.0, 0.25)
+
+	EventBus.reaction_triggered.emit(
+		global_position,
+		"pylon_anemo_normal",
+		"风桩·聚风扩散",
+		ElementalComponent.get_element_color(ElementalComponent.Element.ANEMO),
+		self
+	)
+
+
+func _anemo_ultimate() -> void:
+	EventBus.hitstop_requested.emit(0.08, 0.055)
+	EventBus.camera_shake_requested.emit(11.0, 0.30)
+	EventBus.reaction_triggered.emit(
+		global_position,
+		"pylon_anemo_ult",
+		"染色风暴",
+		ElementalComponent.get_element_color(ElementalComponent.Element.ANEMO),
+		self
+	)
+	var zone := _spawn_m2_scene(HAZARD_ZONE_SCENE_PATH)
+	if zone != null:
+		zone.global_position = global_position
+		if zone.has_method("setup"):
+			zone.call("setup", "TORNADO", 420.0, 5.0)
+
+
+func _aoe_damage_and_element(
+	radius: float,
+	dmg: float,
+	elem: int,
+	gauge: float,
+	is_lightning: bool,
+	reaction_tag: String,
+	knockback_strength: float
+) -> void:
+	var r_sq := radius * radius
+	for enemy in _get_enemies():
+		var enemy_node := enemy as Node2D
+		if enemy_node == null or not is_instance_valid(enemy_node):
+			continue
+		if enemy_node.global_position.distance_squared_to(global_position) > r_sq:
+			continue
+		var ec := enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
+		if ec != null:
+			ec.apply_element(elem, gauge, "pylon_pulse", true, self)
+		if knockback_strength > 0.0 and enemy_node.has_method("apply_knockback"):
+			var delta_vec := enemy_node.global_position - global_position
+			var dir := delta_vec.normalized() if delta_vec.length_squared() > 0.01 else Vector2.RIGHT
+			enemy_node.call("apply_knockback", dir * knockback_strength)
+		if dmg > 0.0:
+			var hc := enemy_node.get_node_or_null("HealthComponent") as HealthComponent
+			if hc != null:
+				hc.apply_elemental_damage(dmg, elem, is_lightning, true, false, false, false, reaction_tag)
+
+
+func _find_lunar_storm_target() -> Node2D:
+	var best_ec_target: Node2D = null
+	var best_ec_dist := INF
+	var closest_target: Node2D = null
+	var closest_dist := INF
+	for enemy in _get_enemies():
+		var enemy_node := enemy as Node2D
+		if enemy_node == null or not is_instance_valid(enemy_node):
+			continue
+		var d := enemy_node.global_position.distance_squared_to(global_position)
+		if d < closest_dist:
+			closest_dist = d
+			closest_target = enemy_node
+		var ec := enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
+		if ec != null and (ec.has_aura(ElementalComponent.Element.HYDRO) or ec.has_aura(ElementalComponent.Element.ELECTRO)):
+			if d < best_ec_dist:
+				best_ec_dist = d
+				best_ec_target = enemy_node
+	return best_ec_target if best_ec_target != null else closest_target
+
+
+func _spawn_m2_scene(scene_path: String) -> Node2D:
+	if not ResourceLoader.exists(scene_path):
+		return null
+	var packed := load(scene_path) as PackedScene
+	if packed == null:
+		return null
+	var inst := packed.instantiate() as Node2D
+	if inst == null:
+		return null
+	var host := _get_spawn_host()
+	if host != null:
+		host.add_child(inst)
+	return inst
+
+
+func _get_spawn_host() -> Node:
+	var tree := get_tree()
+	if tree != null and tree.current_scene != null:
+		return tree.current_scene
+	if get_parent() != null:
+		return get_parent()
+	return self
+
+
+func _get_enemies() -> Array:
+	var tree := get_tree()
+	if tree == null:
+		return []
+	return tree.get_nodes_in_group("enemies")
+
+
+static func spawn_wild_pylons(
+	parent: Node,
+	count: int,
+	half_w: float,
+	half_h: float,
+	avoid_points: Array[Vector2]
+) -> Array[ElementalPylon]:
+	var spawned: Array[ElementalPylon] = []
+	if parent == null or count <= 0:
+		return spawned
+
+	var margin := 120.0
+	var min_x := -half_w + margin
+	var max_x := half_w - margin
+	var min_y := -half_h + margin
+	var max_y := half_h - margin
+	if min_x >= max_x:
+		min_x = -half_w * 0.5
+		max_x = half_w * 0.5
+	if min_y >= max_y:
+		min_y = -half_h * 0.5
+		max_y = half_h * 0.5
+
+	var base_pool: Array[int] = [
+		ElementalComponent.Element.PYRO,
+		ElementalComponent.Element.HYDRO,
+		ElementalComponent.Element.CRYO,
+		ElementalComponent.Element.DENDRO,
+	]
+	base_pool.shuffle()
+
+	var chosen_elements: Array[int] = []
+	if count >= 2:
+		chosen_elements.append(ElementalComponent.Element.ANEMO)
+	for i in range(count - chosen_elements.size()):
+		chosen_elements.append(base_pool[i % base_pool.size()])
+	chosen_elements.shuffle()
+
+	var pylon_packed := load("res://scenes/world/ElementalPylon.tscn") as PackedScene
+	var placed_positions: Array[Vector2] = []
+
+	for i in range(count):
+		var pos := _pick_safe_pylon_position(min_x, max_x, min_y, max_y, avoid_points, placed_positions)
+		placed_positions.append(pos)
+
+		var pylon: ElementalPylon = null
+		if pylon_packed != null:
+			pylon = pylon_packed.instantiate() as ElementalPylon
+		if pylon == null:
+			pylon = ElementalPylon.new()
+
+		parent.add_child(pylon)
+		pylon.global_position = pos
+		pylon.setup(chosen_elements[i], true)
+		spawned.append(pylon)
+
+	return spawned
+
+
+static func _pick_safe_pylon_position(
+	min_x: float,
+	max_x: float,
+	min_y: float,
+	max_y: float,
+	avoid_points: Array[Vector2],
+	placed_positions: Array[Vector2]
+) -> Vector2:
+	var best_pos := Vector2(randf_range(min_x, max_x), randf_range(min_y, max_y))
+	var best_min_score := -1.0
+
+	for _attempt in range(80):
+		var candidate := Vector2(randf_range(min_x, max_x), randf_range(min_y, max_y))
+		var valid := true
+		var min_dist := INF
+		for ap in avoid_points:
+			var d := candidate.distance_to(ap)
+			min_dist = minf(min_dist, d)
+			if d < 180.0:
+				valid = false
+		for pp in placed_positions:
+			var d := candidate.distance_to(pp)
+			min_dist = minf(min_dist, d)
+			if d < 220.0:
+				valid = false
+		if valid:
+			return candidate
+		if min_dist > best_min_score:
+			best_min_score = min_dist
+			best_pos = candidate
+
+	return best_pos
+
+
+func _draw() -> void:
+	var elem_col := ElementalComponent.get_element_color(element)
+	var on_cd := is_on_cooldown()
+	var body_col := Color(elem_col.r * 0.35, elem_col.g * 0.35, elem_col.b * 0.35, 0.75) if on_cd else elem_col
+
+	# 48px 磁吸感应外圈
+	var snap_alpha := 0.30 if not on_cd else 0.12
+	draw_arc(Vector2.ZERO, interact_radius, 0.0, TAU, 36, Color(elem_col.r, elem_col.g, elem_col.b, snap_alpha), 1.4)
+
+	# 4 格充能环
+	var ring_radius := 28.0
+	var gap := 0.16
+	var seg_span := (TAU / float(max_charges)) - gap
+	for i in range(max_charges):
+		var start_ang := -PI * 0.5 + float(i) * (TAU / float(max_charges)) + gap * 0.5
+		var end_ang := start_ang + seg_span
+		var lit := i < charges and not on_cd
+		var seg_col := body_col if lit else Color(0.22, 0.28, 0.38, 0.55)
+		var width := 4.5 if lit else 2.4
+		draw_arc(Vector2.ZERO, ring_radius, start_ang, end_ang, 12, seg_col, width)
+
+	# 冷却进度内环
+	if on_cd:
+		var cd_ratio := clampf(1.0 - (_cooldown_timer / maxf(0.01, reset_cooldown)), 0.0, 1.0)
+		draw_arc(Vector2.ZERO, 21.0, -PI * 0.5, -PI * 0.5 + TAU * cd_ratio, 24, Color(0.55, 0.85, 1.0, 0.85), 2.0)
+
+	# 脉冲 / 终极闪光环
+	if _pulse_timer > 0.0:
+		var t := 1.0 - (_pulse_timer / 0.30)
+		draw_arc(Vector2.ZERO, 28.0 + t * 30.0, 0.0, TAU, 32, Color(elem_col.r, elem_col.g, elem_col.b, (1.0 - t) * 0.8), 2.5)
+	if _ult_flash_timer > 0.0:
+		var ut := 1.0 - (_ult_flash_timer / 0.55)
+		draw_arc(Vector2.ZERO, 36.0 + ut * 85.0, 0.0, TAU, 40, Color(elem_col.r, elem_col.g, elem_col.b, (1.0 - ut) * 0.95), 4.0)
+
+	# 繁茂 buff 光环
+	if lush_buff_timer > 0.0:
+		draw_arc(Vector2.ZERO, 34.0, _anim_time * 2.5, _anim_time * 2.5 + PI * 1.4, 20, Color(0.55, 2.5, 0.9, 0.8), 2.2)
+
+	# 中心棱柱几何核心
+	var pulse := 1.0 + sin(_anim_time * 4.0) * 0.08
+	var core_r := 15.0 * pulse
+	var pts := PackedVector2Array([
+		Vector2(0.0, -core_r),
+		Vector2(core_r * 0.78, 0.0),
+		Vector2(0.0, core_r),
+		Vector2(-core_r * 0.78, 0.0),
+	])
+	draw_colored_polygon(pts, Color(body_col.r * 0.55, body_col.g * 0.55, body_col.b * 0.55, 0.9))
+	draw_polyline(PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]]), body_col, 2.5)
+
+	# 野生桩 vs 自建桩底座标识
+	if is_wild:
+		draw_circle(Vector2.ZERO, 5.0, body_col)
+	else:
+		draw_rect(Rect2(Vector2(-4.5, -4.5), Vector2(9.0, 9.0)), body_col, false, 1.8)

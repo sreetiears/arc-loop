@@ -1,0 +1,26 @@
+[gd_scene load_steps=6 format=3]
+
+[ext_resource type="Script" path="res://scenes/player/Player.gd" id="1_player"]
+[ext_resource type="Script" path="res://scenes/player/ArcRopeSystem.gd" id="2_rope"]
+[ext_resource type="Script" path="res://scenes/player/PylonCaster.gd" id="3_caster"]
+[ext_resource type="Script" path="res://scenes/player/WindSkillSystem.gd" id="4_wind"]
+
+[sub_resource type="CircleShape2D" id="CircleShape2D_player"]
+radius = 14.0
+
+[node name="Player" type="CharacterBody2D"]
+collision_layer = 2
+collision_mask = 1
+script = ExtResource("1_player")
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="."]
+shape = SubResource("CircleShape2D_player")
+
+[node name="ArcRopeSystem" type="Node2D" parent="."]
+script = ExtResource("2_rope")
+
+[node name="PylonCaster" type="Node" parent="."]
+script = ExtResource("3_caster")
+
+[node name="WindSkillSystem" type="Node2D" parent="."]
+script = ExtResource("4_wind")
