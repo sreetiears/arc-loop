@@ -6,13 +6,16 @@
 script = ExtResource("1_upg")
 id = "elem_chain_pyro"
 title = "链式爆炎"
-description = "火桩常规脉冲额外抛出 +2 颗弹跳火球（共 5 颗），且火球弹跳落地时引爆 95px 迷你超载冲击。"
+description = "火桩常规锁敌小爆炸目标上限 +2（共锁定 5 名敌人），且单次爆炸半径扩大至 95px、伤害提升。"
 portal_category = "element_wind"
 sub_branch = "element"
-accent_color = Color(2.6, 0.72, 0.25, 1)
+accent_color = Color(0.9, 0.4, 0.22, 1)
 icon_tag = "PYRO"
 stat_modifiers = {
 "bonus_fireballs": 2,
+"bonus_lock_targets": 2,
 "bounce_overload_damage": 32.0,
-"bounce_overload_radius": 95.0
+"bounce_overload_radius": 95.0,
+"lock_blast_damage": 62.0,
+"lock_blast_radius": 95.0
 }

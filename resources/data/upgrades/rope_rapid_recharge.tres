@@ -9,7 +9,7 @@ title = "极速回能"
 description = "准闭合落雷每命中 1 名敌人，立即返还 0.3s 相位冲刺（Dash）冷却时间。"
 portal_category = "rope"
 sub_branch = "rope"
-accent_color = Color(0.65, 2.3, 3.1, 1)
+accent_color = Color(0.42, 0.88, 1, 1)
 icon_tag = "DASH"
 stat_modifiers = {
 "dash_refund_per_hit": 0.3

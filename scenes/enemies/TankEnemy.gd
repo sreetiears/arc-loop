@@ -6,6 +6,11 @@ const DEFAULT_DATA_PATH: String = "res://resources/data/enemies/tank.tres"
 
 
 class AdvanceState extends State:
+	func enter(_msg: Dictionary = {}) -> void:
+		var tank := actor as TankEnemy
+		if tank != null:
+			tank._was_shield_cracked = false
+
 	func physics_update(_delta: float) -> void:
 		var tank := actor as TankEnemy
 		if tank == null:
@@ -24,6 +29,11 @@ class AdvanceState extends State:
 
 
 class ShieldBrokenState extends State:
+	func enter(_msg: Dictionary = {}) -> void:
+		var tank := actor as TankEnemy
+		if tank != null:
+			tank._notify_shield_broken("shield_cracked")
+
 	func physics_update(_delta: float) -> void:
 		var tank := actor as TankEnemy
 		if tank == null:
@@ -41,6 +51,9 @@ class ShieldBrokenState extends State:
 		tank.apply_movement_and_knockback(desired_vel)
 
 
+var _was_shield_cracked: bool = false
+
+
 func _ensure_components() -> void:
 	super._ensure_components()
 	if enemy_data == null and ResourceLoader.exists(DEFAULT_DATA_PATH):
@@ -55,25 +68,64 @@ func _ensure_components() -> void:
 		state_machine.initial_state = NodePath("Advance")
 
 
-func _draw_body() -> void:
+func _on_setup_complete() -> void:
+	_was_shield_cracked = false
+
+
+func _on_acquired() -> void:
+	_on_setup_complete()
+
+
+func crack_shield(duration: float = 4.0) -> void:
+	var was_cracked := health_comp != null and health_comp.is_shield_cracked()
+	super.crack_shield(duration)
+	if not was_cracked and health_comp != null and health_comp.is_shield_cracked():
+		_notify_shield_broken("perfect_lightning")
+
+
+func _notify_shield_broken(tag: String) -> void:
+	if _was_shield_cracked or _is_dying:
+		return
+	_was_shield_cracked = true
+	EventBus.shield_broken.emit(global_position, self, tag)
+	EventBus.hitstop_requested.emit(0.10, 0.05)
+	EventBus.camera_shake_requested.emit(8.5, 0.22)
+
+
+func _draw_body(canvas: Node2D = self) -> void:
 	var frozen := elemental_comp != null and elemental_comp.is_frozen()
 	var cracked := health_comp != null and health_comp.is_shield_cracked()
 	var r := hit_radius
+	_draw_ground_shadow(canvas, r * 1.05, r * 0.76)
 	var rect := Rect2(Vector2(-r, -r), Vector2(r * 2.0, r * 2.0))
 
 	var fill_col := body_color
-	if _hit_flash_timer > 0.0:
-		fill_col = Color(2.8, 2.8, 2.8, 1.0)
-	elif frozen:
-		fill_col = Color(0.7, 2.0, 2.9, 0.95)
+	if frozen:
+		fill_col = Color(0.48, 0.78, 0.92, 0.96)
 	elif cracked:
-		fill_col = Color(body_color.r * 0.6, body_color.g * 0.6, body_color.b * 0.6, 0.9)
+		fill_col = Color(body_color.r * 0.62, body_color.g * 0.60, body_color.b * 0.58, 0.95)
 
-	draw_rect(rect, fill_col, true)
+	canvas.draw_rect(rect, fill_col, true)
+	# 内层石甲斜角块与四角铆钉
+	var inner_rect := Rect2(Vector2(-r * 0.62, -r * 0.62), Vector2(r * 1.24, r * 1.24))
+	canvas.draw_rect(inner_rect, Color(fill_col.r * 0.82, fill_col.g * 0.80, fill_col.b * 0.76, 1.0), true)
+	var line_col := Color(0.28, 0.56, 0.72, 1.0) if frozen else outline_color
+	canvas.draw_rect(rect, line_col, false, 2.5)
+	var rivet_col := Color(0.22, 0.20, 0.25, 1.0)
+	for sx in [-1.0, 1.0]:
+		for sy in [-1.0, 1.0]:
+			canvas.draw_circle(Vector2(sx * r * 0.76, sy * r * 0.76), 2.2, rivet_col)
+
+
+func _draw_combat_overlays() -> void:
+	var cracked := health_comp != null and health_comp.is_shield_cracked()
+	var r := hit_radius
+	var rect := Rect2(Vector2(-r, -r), Vector2(r * 2.0, r * 2.0))
 	if not cracked:
-		draw_rect(rect, outline_color, false, 5.0)
-		draw_rect(Rect2(Vector2(-r - 5.0, -r - 5.0), Vector2((r + 5.0) * 2.0, (r + 5.0) * 2.0)), Color(2.9, 2.4, 0.7, 0.55), false, 2.0)
+		var shield_rect := Rect2(Vector2(-r - 3.0, -r - 3.0), Vector2((r + 3.0) * 2.0, (r + 3.0) * 2.0))
+		draw_rect(shield_rect, Color(0.07, 0.06, 0.09, 1.0), false, 4.8)
+		draw_rect(shield_rect, Color(0.90, 0.74, 0.36, 0.95), false, 2.8)
 	else:
-		draw_rect(rect, Color(1.2, 1.4, 1.8, 0.7), false, 2.0)
-		draw_line(Vector2(-r, -r), Vector2(r * 0.6, r * 0.6), Color(0.2, 0.25, 0.35, 0.9), 2.5)
-		draw_line(Vector2(r, -r * 0.6), Vector2(-r * 0.5, r), Color(0.2, 0.25, 0.35, 0.9), 2.5)
+		draw_rect(rect, Color(0.45, 0.42, 0.48, 0.75), false, 2.0)
+		draw_line(Vector2(-r, -r), Vector2(r * 0.6, r * 0.6), Color(0.14, 0.12, 0.18, 0.92), 2.5)
+		draw_line(Vector2(r, -r * 0.6), Vector2(-r * 0.5, r), Color(0.14, 0.12, 0.18, 0.92), 2.5)

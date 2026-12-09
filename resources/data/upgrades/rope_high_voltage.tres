@@ -9,7 +9,7 @@ title = "高压过载"
 description = "每层导电降抗提升至 4%（满层 -80%），准闭合缺口容差 +30% 且缺口比上限放宽至 0.25。"
 portal_category = "rope"
 sub_branch = "rope"
-accent_color = Color(0.95, 1.35, 3.2, 1)
+accent_color = Color(0.55, 0.74, 1, 1)
 icon_tag = "HV"
 stat_modifiers = {
 "max_closure_gap_mult": 1.3,

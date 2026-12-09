@@ -9,7 +9,7 @@ title = "翠绿减抗"
 description = "风扩散命中的敌人额外降低 30% 雷抗并使非雷元素伤害提升至 1.30x，持续 6.0s。"
 portal_category = "element_wind"
 sub_branch = "wind"
-accent_color = Color(0.45, 2.6, 1.35, 1)
+accent_color = Color(0.35, 0.94, 0.62, 1)
 icon_tag = "VV"
 stat_modifiers = {
 "all_res_shred": 0.3,

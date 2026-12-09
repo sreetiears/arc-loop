@@ -92,6 +92,7 @@ func _cleanup_host(host: Node) -> void:
 		host.queue_free()
 	await physics_frame
 	await process_frame
+	Input.flush_buffered_events()
 	_reset_global_state()
 
 
@@ -288,6 +289,9 @@ func _test_t1_input_map() -> void:
 		await _tap_action("toggle_rope_mode")
 		await _step_frames(1)
 		_assert(bool(rope.get("hold_mode")) == false and bool(rope.get("is_emitting")) == true, "T1: T 键切换常驻自动拖线")
+		var gm_t1 := _get_autoload("GameManager")
+		if gm_t1 != null and gm_t1.has_method("set_rope_hold_mode"):
+			gm_t1.call("set_rope_hold_mode", true)
 	await _cleanup_host(host)
 
 
@@ -552,8 +556,10 @@ func _test_t5_pylons_caster_and_7_bridges() -> void:
 
 	# 1. 0.45s 防抖、1-3 常规、4 终极爆发、8s 冷却
 	var p_pyro := _spawn_pylon(host, ELEM.PYRO, Vector2(0, 0), true)
-	var enemy_pyro := _spawn_enemy(host, Vector2(90, 0), true)
+	var enemy_pyro := _spawn_enemy(host, Vector2(180, 0), true)
 	await _step_frames(2)
+	var pyro_hc := enemy_pyro.get_node("HealthComponent")
+	var pyro_hp_before := float(pyro_hc.get("current_health"))
 
 	var eb := _get_autoload("EventBus")
 	var ult_state := {"count": 0}
@@ -570,7 +576,12 @@ func _test_t5_pylons_caster_and_7_bridges() -> void:
 	_step_subtree(p_pyro, 0.45, 0.05)
 	var h2_ok := bool(p_pyro.call("receive_electro_hit", "arc_rope", false))
 	_assert(h2_ok == true and int(p_pyro.get("charges")) == 2, "T5: 0.55s (>0.45s) 后充能至 2")
-	_assert(get_nodes_in_group("fireballs").size() >= 1, "T5: 火桩常规脉冲生成弹跳火球")
+	_assert(
+		get_nodes_in_group("fireballs").size() == 0
+		and int(p_pyro.get("_last_normal_blast_count")) >= 1
+		and float(pyro_hc.get("current_health")) < pyro_hp_before - 40.0,
+		"T5: 火桩常规脉冲改为大范围锁敌小爆炸（不再抛射火球）"
+	)
 
 	_step_subtree(p_pyro, 0.50, 0.05)
 	p_pyro.call("receive_electro_hit", "arc_rope", false) # 3

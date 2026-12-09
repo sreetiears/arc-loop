@@ -1,13 +1,17 @@
 extends Control
-## 主菜单界面：100% 全键盘操作（W/S 选单、A/D 选起始房间 1..5、Space/Enter 确认）、内置键位图例与霓虹几何动态背景。
+## 主菜单界面：100% 全键盘操作（W/S 选单、A/D 选起始房间 1..5、Space/Enter 确认）、内置键位图例与暗石地牢氛围背景。
+
+const GRID_SHADER_PATH: String = "res://shaders/grid_bg.gdshader"
+const UI := preload("res://scenes/ui/UITheme.gd")
 
 var selected_menu_idx: int = 0
 var selected_start_room: int = 1
-var _anim_time: float = 0.0
 
+var _grid_backdrop: ColorRect = null
 var _menu_panels: Array[PanelContainer] = []
 var _menu_labels: Array[Label] = []
 var _room_hint_label: Label
+var _record_badge_label: Label
 
 
 func _ready() -> void:
@@ -15,11 +19,6 @@ func _ready() -> void:
 	selected_start_room = clampi(GameManager.start_room_index, 1, 5)
 	_build_ui()
 	_refresh_menu()
-
-
-func _process(delta: float) -> void:
-	_anim_time += delta
-	queue_redraw()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -34,21 +33,25 @@ func _unhandled_input(event: InputEvent) -> void:
 		if vp != null:
 			vp.set_input_as_handled()
 		selected_menu_idx = (selected_menu_idx - 1 + _menu_panels.size()) % _menu_panels.size()
+		_play_ui_sfx("ui_move")
 		_refresh_menu()
 	elif key_ev.is_action_pressed("move_down") or key_ev.is_action_pressed("ui_down") or key_ev.keycode == KEY_S or key_ev.keycode == KEY_DOWN:
 		if vp != null:
 			vp.set_input_as_handled()
 		selected_menu_idx = (selected_menu_idx + 1) % _menu_panels.size()
+		_play_ui_sfx("ui_move")
 		_refresh_menu()
 	elif key_ev.is_action_pressed("move_left") or key_ev.is_action_pressed("ui_left") or key_ev.keycode == KEY_A or key_ev.keycode == KEY_LEFT:
 		if vp != null:
 			vp.set_input_as_handled()
 		selected_start_room = 5 if selected_start_room <= 1 else selected_start_room - 1
+		_play_ui_sfx("ui_move")
 		_refresh_menu()
 	elif key_ev.is_action_pressed("move_right") or key_ev.is_action_pressed("ui_right") or key_ev.keycode == KEY_D or key_ev.keycode == KEY_RIGHT:
 		if vp != null:
 			vp.set_input_as_handled()
 		selected_start_room = 1 if selected_start_room >= 5 else selected_start_room + 1
+		_play_ui_sfx("ui_move")
 		_refresh_menu()
 	elif key_ev.is_action_pressed("ui_confirm") or key_ev.keycode == KEY_SPACE or key_ev.keycode == KEY_ENTER or key_ev.keycode == KEY_KP_ENTER:
 		if vp != null:
@@ -57,6 +60,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func confirm_current() -> void:
+	_play_ui_sfx("ui_confirm")
 	match selected_menu_idx:
 		0:
 			GameManager.start_new_run(selected_start_room, false)
@@ -66,123 +70,167 @@ func confirm_current() -> void:
 			GameManager.enter_sandbox()
 
 
+func _play_ui_sfx(sfx_id: String) -> void:
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return
+	var am := tree.root.get_node_or_null("AudioManager")
+	if am != null and am.has_method("play_sfx"):
+		am.call("play_sfx", sfx_id)
+
+
+func _setup_grid_backdrop() -> void:
+	if _grid_backdrop != null and is_instance_valid(_grid_backdrop):
+		_grid_backdrop.queue_free()
+
+	_grid_backdrop = ColorRect.new()
+	_grid_backdrop.name = "GridBackdrop"
+	_grid_backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_grid_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_grid_backdrop.focus_mode = Control.FOCUS_NONE
+	_grid_backdrop.show_behind_parent = true
+	_grid_backdrop.color = Color(0.024, 0.036, 0.070, 1.0)
+
+	if ResourceLoader.exists(GRID_SHADER_PATH):
+		var shader := ResourceLoader.load(GRID_SHADER_PATH) as Shader
+		if shader != null:
+			var mat := ShaderMaterial.new()
+			mat.shader = shader
+			mat.set_shader_parameter("bg_color", Color(0.085, 0.078, 0.090, 1.0))
+			mat.set_shader_parameter("pulse_uv", Vector2(0.5, 0.5))
+			mat.set_shader_parameter("pulse_strength", 0.0)
+			mat.set_shader_parameter("tension_level", 0.0)
+			_grid_backdrop.material = mat
+
+	add_child(_grid_backdrop)
+	move_child(_grid_backdrop, 0)
+
+
 func _build_ui() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
+	_setup_grid_backdrop()
+	add_child(UI.make_vignette())
 
-	var main_hbox := HBoxContainer.new()
-	main_hbox.set_anchors_preset(Control.PRESET_CENTER)
-	main_hbox.offset_left = -540.0
-	main_hbox.offset_top = -270.0
-	main_hbox.offset_right = 540.0
-	main_hbox.offset_bottom = 270.0
-	main_hbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	main_hbox.add_theme_constant_override("separation", 42)
-	add_child(main_hbox)
-
-	# 左侧：标题 + 主菜单选项
+	# 左侧：标题 + 主菜单选项（无外框，哈迪斯式左侧竖排版式）
 	var left_vbox := VBoxContainer.new()
-	left_vbox.custom_minimum_size = Vector2(510.0, 0.0)
+	left_vbox.anchor_top = 0.5
+	left_vbox.anchor_bottom = 0.5
+	left_vbox.offset_left = 96.0
+	left_vbox.offset_top = -250.0
+	left_vbox.offset_right = 656.0
+	left_vbox.offset_bottom = 250.0
 	left_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	left_vbox.add_theme_constant_override("separation", 16)
-	main_hbox.add_child(left_vbox)
+	left_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	left_vbox.add_theme_constant_override("separation", 10)
+	add_child(left_vbox)
 
-	var tag_lbl := Label.new()
-	tag_lbl.text = "NEON GEOMETRIC ARC-ROGUELITE  ·  STAGE 3"
-	tag_lbl.add_theme_font_size_override("font_size", 13)
-	tag_lbl.add_theme_color_override("font_color", Color(0.55, 1.4, 2.2, 0.95))
+	var tag_lbl := UI.make_label("ARCANE DUNGEON ROGUELITE  ·  V1.0 FINAL", 12, UI.TEXT_FAINT)
 	left_vbox.add_child(tag_lbl)
 
-	var title_lbl := Label.new()
-	title_lbl.text = "电弧回路  //  ARC LOOP"
-	title_lbl.add_theme_font_size_override("font_size", 42)
-	title_lbl.add_theme_color_override("font_color", Color(0.92, 0.98, 1.0, 1.0))
-	title_lbl.add_theme_color_override("font_outline_color", Color(0.15, 0.45, 0.85, 0.9))
-	title_lbl.add_theme_constant_override("outline_size", 6)
+	var title_lbl := UI.make_label("电弧回路", 72, UI.GOLD, 8, true)
 	left_vbox.add_child(title_lbl)
 
-	var sub_lbl := Label.new()
-	sub_lbl.text = "围绕「联结」构建的 2D 俯视角电弧画圈 × 高等元素论动作肉鸽"
-	sub_lbl.add_theme_font_size_override("font_size", 15)
-	sub_lbl.add_theme_color_override("font_color", Color(0.72, 0.86, 0.98, 0.92))
+	var eng_lbl := UI.make_label("A R C   L O O P", 18, UI.TEXT_DIM)
+	left_vbox.add_child(eng_lbl)
+
+	var div_left := UI.make_divider(320.0)
+	div_left.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	left_vbox.add_child(div_left)
+
+	var sub_lbl := UI.make_label("围绕「联结」构建的 2D 俯视角电弧画圈 × 高等元素论动作肉鸽", 14, UI.TEXT_DIM)
 	left_vbox.add_child(sub_lbl)
 
 	var spacer := Control.new()
-	spacer.custom_minimum_size = Vector2(0.0, 8.0)
+	spacer.custom_minimum_size = Vector2(0.0, 20.0)
+	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	left_vbox.add_child(spacer)
 
 	for i in range(3):
 		var panel := PanelContainer.new()
-		panel.custom_minimum_size = Vector2(490.0, 56.0)
+		panel.custom_minimum_size = Vector2(440.0, 46.0)
+		panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		left_vbox.add_child(panel)
 		_menu_panels.append(panel)
 
-		var lbl := Label.new()
+		var lbl := UI.make_label("", 20, UI.TEXT_DIM, 3, true)
 		lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		lbl.add_theme_font_size_override("font_size", 18)
 		panel.add_child(lbl)
 		_menu_labels.append(lbl)
 
-	_room_hint_label = Label.new()
-	_room_hint_label.add_theme_font_size_override("font_size", 13)
-	_room_hint_label.add_theme_color_override("font_color", Color(0.65, 0.85, 0.98, 0.9))
+	_room_hint_label = UI.make_label("", 13, UI.TEXT_DIM)
 	left_vbox.add_child(_room_hint_label)
 
-	var nav_hint := Label.new()
-	nav_hint.text = "[W/S / ↑↓] 切换菜单   |   [A/D / ←→] 选择起始房间 1-5   |   [Space/Enter] 确认"
-	nav_hint.add_theme_font_size_override("font_size", 13)
-	nav_hint.add_theme_color_override("font_color", Color(0.55, 0.95, 1.0, 0.95))
+	_record_badge_label = UI.make_label("", 13, UI.OK)
+	_record_badge_label.visible = false
+	left_vbox.add_child(_record_badge_label)
+
+	var nav_hint := UI.make_hint_row([["W/S", "选择"], ["A/D", "起始房间"], ["Space", "确认"], ["M", "静音"]])
 	left_vbox.add_child(nav_hint)
 
-	# 右侧：内置全键盘操作说明面板
+	# 右侧：紧凑按键键帽对照面板
 	var legend_panel := PanelContainer.new()
-	legend_panel.custom_minimum_size = Vector2(470.0, 420.0)
-	var legend_sb := StyleBoxFlat.new()
-	legend_sb.bg_color = Color(0.04, 0.07, 0.14, 0.86)
-	legend_sb.border_color = Color(0.35, 0.78, 1.0, 0.65)
-	legend_sb.set_border_width_all(1)
-	legend_sb.set_corner_radius_all(10)
-	legend_sb.set_content_margin_all(20)
-	legend_panel.add_theme_stylebox_override("panel", legend_sb)
-	main_hbox.add_child(legend_panel)
+	legend_panel.anchor_left = 1.0
+	legend_panel.anchor_right = 1.0
+	legend_panel.anchor_top = 0.5
+	legend_panel.anchor_bottom = 0.5
+	legend_panel.offset_left = -440.0
+	legend_panel.offset_right = -80.0
+	legend_panel.offset_top = -190.0
+	legend_panel.offset_bottom = 190.0
+	legend_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	legend_panel.add_theme_stylebox_override(
+		"panel",
+		UI.panel_style(Color(0.075, 0.065, 0.080, 0.70), UI.FRAME_DIM, 1, 18.0)
+	)
+	add_child(legend_panel)
 
 	var legend_vbox := VBoxContainer.new()
+	legend_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	legend_vbox.add_theme_constant_override("separation", 10)
 	legend_panel.add_child(legend_vbox)
 
-	var legend_title := Label.new()
-	legend_title.text = "全键盘零鼠标操作指南  [KEYBOARD CONTROLS]"
-	legend_title.add_theme_font_size_override("font_size", 17)
-	legend_title.add_theme_color_override("font_color", Color(0.65, 0.95, 1.0, 1.0))
+	var legend_title := UI.make_label("操作", 16, UI.GOLD, 3, true)
 	legend_vbox.add_child(legend_title)
 
+	var div_right := UI.make_divider(300.0)
+	div_right.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	legend_vbox.add_child(div_right)
+
 	var controls := [
-		["W A S D / ↑ ↓ ← →", "八方向高响应移动"],
-		["Space / J  (按 T 切常驻)", "拖出电弧雷绳，绕闭合圈降下分形天雷"],
-		["Shift / K", "相位冲刺（无敌帧，冲刺不断线）"],
-		["Q / U", "原地插下当前装填的元素桩（上限 3 座）"],
-		["Tab / I  或  1 2 3 4", "切换元素（1火 / 2水 / 3冰 / 4草）"],
-		["E / L", "发射风场（短按±30°微吸附 / 长按慢放调角）"],
-		["Esc", "暂停菜单（继续 / 重开 / 返回标题）"],
-		["F1 / F2 / F3", "调试跳关重随 / 无敌开关 / 数学与对象池面板"],
+		[["WASD"], "移动"],
+		[["Space", "J"], "拖出雷绳，画圈落雷（T 切常驻）"],
+		[["Shift", "K"], "相位冲刺"],
+		[["Q", "U"], "插下元素桩（上限 3）"],
+		[["Tab", "1-4"], "切换元素"],
+		[["E", "L"], "风场（长按慢放调角）"],
+		[["M"], "全局静音"],
+		[["Esc"], "暂停菜单"],
+		[["F1", "F2", "F3"], "调试"],
 	]
 	for item in controls:
 		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 12)
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_theme_constant_override("separation", 10)
 		legend_vbox.add_child(row)
 
-		var k_lbl := Label.new()
-		k_lbl.text = item[0]
-		k_lbl.custom_minimum_size = Vector2(185.0, 0.0)
-		k_lbl.add_theme_font_size_override("font_size", 13)
-		k_lbl.add_theme_color_override("font_color", Color(0.55, 1.4, 2.2, 1.0))
-		row.add_child(k_lbl)
+		var keys_box := HBoxContainer.new()
+		keys_box.custom_minimum_size = Vector2(150.0, 0.0)
+		keys_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		keys_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		keys_box.add_theme_constant_override("separation", 4)
+		row.add_child(keys_box)
 
-		var d_lbl := Label.new()
-		d_lbl.text = item[1]
+		var keys: Array = item[0]
+		for k_idx in range(keys.size()):
+			if k_idx > 0:
+				keys_box.add_child(UI.make_label("/", 11, UI.TEXT_FAINT))
+			keys_box.add_child(UI.make_keycap(str(keys[k_idx]), 10))
+
+		var d_lbl := UI.make_label(str(item[1]), 12, UI.TEXT_DIM)
 		d_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		d_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		d_lbl.add_theme_font_size_override("font_size", 13)
-		d_lbl.add_theme_color_override("font_color", Color(0.86, 0.93, 0.99, 0.95))
+		d_lbl.custom_minimum_size = Vector2(170.0, 0.0)
 		row.add_child(d_lbl)
 
 
@@ -192,46 +240,28 @@ func _refresh_menu() -> void:
 	var endless_tag := "[已通关解锁]" if GameManager.endless_unlocked else "[自由挑战]"
 
 	var texts := [
-		"▶ 开始冒险  < 起始房间: Room %d / 5 >" % selected_start_room,
-		"♾ 无尽模式  (Room 6+)  %s" % endless_tag,
-		"🧪 自由训练场  (Stage 1/2 Sandbox)",
+		"开始冒险      ‹ Room %d / 5 ›" % selected_start_room,
+		"无尽模式   %s" % endless_tag,
+		"自由训练场",
 	]
 
 	for i in range(_menu_panels.size()):
 		var is_sel := (i == selected_menu_idx)
-		_menu_labels[i].text = ("► " if is_sel else "   ") + texts[i]
-		_menu_labels[i].add_theme_color_override(
-			"font_color",
-			Color(0.95, 1.0, 1.0, 1.0) if is_sel else Color(0.68, 0.78, 0.90, 0.90)
-		)
-
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color(0.10, 0.22, 0.36, 0.94) if is_sel else Color(0.04, 0.07, 0.13, 0.80)
-		sb.border_color = Color(0.55, 1.5, 2.6, 1.0) if is_sel else Color(0.24, 0.36, 0.52, 0.55)
-		sb.set_border_width_all(2 if is_sel else 1)
-		sb.set_corner_radius_all(8)
-		sb.set_content_margin_all(14)
-		_menu_panels[i].add_theme_stylebox_override("panel", sb)
+		_menu_labels[i].text = texts[i]
+		_menu_labels[i].add_theme_font_size_override("font_size", 22 if is_sel else 20)
+		_menu_labels[i].add_theme_color_override("font_color", UI.GOLD if is_sel else UI.TEXT_DIM)
+		_menu_panels[i].add_theme_stylebox_override("panel", UI.band_style(is_sel))
 
 	if _room_hint_label != null:
-		_room_hint_label.text = "当前选择起始关卡: %s" % room_title
+		_room_hint_label.text = "起始关卡: %s" % room_title
 
-
-func _draw() -> void:
-	var sz := get_viewport_rect().size
-	draw_rect(Rect2(Vector2.ZERO, sz), Color(0.025, 0.036, 0.07, 1.0), true)
-
-	var grid_step := 72.0
-	var grid_col := Color(0.08, 0.13, 0.24, 0.45)
-	var x := 0.0
-	while x <= sz.x:
-		draw_line(Vector2(x, 0.0), Vector2(x, sz.y), grid_col, 1.0)
-		x += grid_step
-	var y := 0.0
-	while y <= sz.y:
-		draw_line(Vector2(0.0, y), Vector2(sz.x, y), grid_col, 1.0)
-		y += grid_step
-
-	var center := sz * 0.5
-	draw_arc(center, 220.0, _anim_time * 0.5, _anim_time * 0.5 + PI * 1.4, 48, Color(0.35, 0.85, 1.9, 0.22), 2.5)
-	draw_arc(center, 290.0, -_anim_time * 0.35, -_anim_time * 0.35 + PI * 1.2, 48, Color(0.45, 1.7, 1.4, 0.16), 2.0)
+	if _record_badge_label != null:
+		var show_badge := (GameManager.best_room_reached > 1 or GameManager.endless_unlocked)
+		_record_badge_label.visible = show_badge
+		if show_badge:
+			if GameManager.endless_unlocked and GameManager.best_endless_room >= 6:
+				_record_badge_label.text = "会话战绩: 最高抵达 Room %d  ·  无尽模式已解锁 (无尽最高 Room %d)" % [GameManager.best_room_reached, GameManager.best_endless_room]
+			elif GameManager.endless_unlocked:
+				_record_badge_label.text = "会话战绩: 最高抵达 Room %d  ·  无尽模式已解锁" % GameManager.best_room_reached
+			else:
+				_record_badge_label.text = "会话最佳纪录: 最高抵达 Room %d / 5" % GameManager.best_room_reached

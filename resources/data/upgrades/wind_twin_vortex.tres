@@ -9,7 +9,7 @@ title = "双生风涡"
 description = "风场主动技（E/L）可储存 2 层充能，且风涡牵引与扩散半径扩大 +40%。"
 portal_category = "element_wind"
 sub_branch = "wind"
-accent_color = Color(0.45, 2.4, 1.85, 1)
+accent_color = Color(0.32, 0.92, 0.78, 1)
 icon_tag = "2xE"
 stat_modifiers = {
 "max_charges": 2,

@@ -2,6 +2,7 @@ class_name WindField
 extends Node2D
 ## 移动风场实体：推进 320px 后驻留聚怪，吸附草种子/火球，按 火>水>雷>冰 优先级染色并触发无 ICD 扩散。
 
+const INK_COLOR: Color = Color(0.07, 0.06, 0.09, 1.0)
 const INFUSION_PRIORITY: Array[int] = [
 	ElementalComponent.Element.PYRO,
 	ElementalComponent.Element.HYDRO,
@@ -10,7 +11,7 @@ const INFUSION_PRIORITY: Array[int] = [
 ]
 
 @export var travel_distance: float = 320.0
-@export var travel_speed: float = 580.0
+@export var travel_speed: float = 460.0
 @export var linger_duration: float = 0.35
 @export var vortex_radius: float = 135.0
 @export var pull_strength: float = 440.0
@@ -184,12 +185,27 @@ func _try_infuse_element(candidate: int) -> void:
 	var new_idx := INFUSION_PRIORITY.find(candidate)
 	if new_idx == -1:
 		return
+	var changed := false
 	if infused_element == ElementalComponent.Element.NONE:
 		infused_element = candidate
-		return
-	var cur_idx := INFUSION_PRIORITY.find(infused_element)
-	if cur_idx == -1 or new_idx < cur_idx:
-		infused_element = candidate
+		changed = true
+	else:
+		var cur_idx := INFUSION_PRIORITY.find(infused_element)
+		if cur_idx == -1 or new_idx < cur_idx:
+			if infused_element != candidate:
+				infused_element = candidate
+				changed = true
+	if changed and VFXManager != null:
+		VFXManager.spawn_burst_ring(
+			global_position,
+			18.0,
+			vortex_radius * 1.15,
+			ElementalComponent.get_element_color(infused_element),
+			0.30,
+			1.0,
+			12,
+			false
+		)
 
 
 func _draw() -> void:
@@ -199,17 +215,43 @@ func _draw() -> void:
 		else ElementalComponent.get_element_color(ElementalComponent.Element.ANEMO)
 	)
 	var fade := clampf(_linger_timer / maxf(0.01, linger_duration), 0.0, 1.0) if _is_lingering else 1.0
+	var hi_col := Color(0.95, 0.99, 1.0, 0.84 * fade)
 
-	draw_circle(Vector2.ZERO, vortex_radius * 0.45, Color(base_col.r, base_col.g, base_col.b, 0.14 * fade))
-	draw_arc(Vector2.ZERO, vortex_radius, 0.0, TAU, 36, Color(base_col.r, base_col.g, base_col.b, 0.48 * fade), 2.2)
+	draw_circle(Vector2.ZERO, vortex_radius * 0.40, Color(base_col.r, base_col.g, base_col.b, 0.08 * fade))
+	draw_arc(Vector2.ZERO, vortex_radius, 0.0, TAU, 36, Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, 0.34 * fade), 2.8, true)
+	draw_arc(Vector2.ZERO, vortex_radius, 0.0, TAU, 36, Color(base_col.r, base_col.g, base_col.b, 0.42 * fade), 1.5, true)
 
-	var blade_count := 4
-	for b in range(blade_count):
-		var start_ang := _anim_time * 9.0 + (TAU / float(blade_count)) * float(b)
-		var pts := PackedVector2Array()
-		for s in range(10):
-			var t := float(s) / 9.0
-			var r := lerpf(16.0, vortex_radius * 0.92, t)
-			var ang := start_ang + t * 2.2
-			pts.append(Vector2.from_angle(ang) * r)
-		draw_polyline(pts, Color(base_col.r, base_col.g, base_col.b, 0.85 * fade), 2.8)
+	# 3 层错速螺旋风刃（内/中/外不同半径区间与角速度倍率），含深墨底衬 + 主色外刃 + 浅白高光细刃
+	var layers := [
+		{"r_min": 14.0, "r_max": vortex_radius * 0.44, "speed": 13.0, "blades": 2, "sweep": 2.35, "width": 2.2, "phase": 0.0, "alpha": 0.84},
+		{"r_min": vortex_radius * 0.34, "r_max": vortex_radius * 0.72, "speed": 9.2, "blades": 3, "sweep": 2.05, "width": 2.6, "phase": 0.9, "alpha": 0.76},
+		{"r_min": vortex_radius * 0.60, "r_max": vortex_radius * 0.94, "speed": 6.4, "blades": 3, "sweep": 1.80, "width": 2.8, "phase": 1.8, "alpha": 0.70},
+	]
+	for layer_data in layers:
+		var r_min := float(layer_data["r_min"])
+		var r_max := float(layer_data["r_max"])
+		var speed := float(layer_data["speed"])
+		var blade_count := int(layer_data["blades"])
+		var sweep := float(layer_data["sweep"])
+		var stroke := float(layer_data["width"])
+		var phase := float(layer_data["phase"])
+		var layer_alpha := float(layer_data["alpha"]) * fade
+
+		var outer_col := Color(base_col.r, base_col.g, base_col.b, layer_alpha)
+		var layer_ink := Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, layer_alpha * 0.72)
+		var layer_hi := Color(hi_col.r, hi_col.g, hi_col.b, layer_alpha * 0.92)
+
+		for b in range(blade_count):
+			var start_ang := _anim_time * speed + phase + (TAU / float(blade_count)) * float(b)
+			var outer_pts := PackedVector2Array()
+			var inner_pts := PackedVector2Array()
+			for s in range(10):
+				var t := float(s) / 9.0
+				var r := lerpf(r_min, r_max, t)
+				var ang := start_ang + t * sweep
+				var dir_v := Vector2.from_angle(ang)
+				outer_pts.append(dir_v * r)
+				inner_pts.append(dir_v * maxf(8.0, r - 2.2))
+			draw_polyline(outer_pts, layer_ink, stroke + 1.8, true)
+			draw_polyline(outer_pts, outer_col, stroke, true)
+			draw_polyline(inner_pts, layer_hi, maxf(1.0, stroke * 0.44), true)

@@ -2,16 +2,26 @@ class_name BaseEnemy
 extends CharacterBody2D
 ## 敌人通用基类：封装 EnemyData 配置应用、ObjectPool 生命周期、组件重置、接触伤害与元素光环/血条绘制。
 
+const HIT_FLASH_SHADER_PATH: String = "res://shaders/hit_flash.gdshader"
+
+
+class BodyVisualNode extends Node2D:
+	func _draw() -> void:
+		var p := get_parent()
+		if p != null and p.has_method("_draw_body"):
+			p.call("_draw_body", self)
+
+
 @export var enemy_data: EnemyData
 
 var enemy_id: String = "base"
 var display_name: String = "Enemy"
-var move_speed: float = 100.0
+var move_speed: float = 78.0
 var hit_radius: float = 18.0
 var contact_damage: float = 12.0
 var knockback_resistance: float = 0.0
-var body_color: Color = Color(2.2, 0.32, 0.42, 0.95)
-var outline_color: Color = Color(2.8, 0.75, 0.85, 1.0)
+var body_color: Color = Color(0.88, 0.26, 0.34, 0.95)
+var outline_color: Color = Color(0.07, 0.06, 0.09, 1.0)
 var score_value: int = 100
 var is_boss: bool = false
 var is_dummy: bool = false
@@ -24,11 +34,17 @@ var collision_shape: CollisionShape2D
 
 var _target_player: Node2D = null
 var _hit_flash_timer: float = 0.0
+var _hit_flash_max: float = 0.14
 var _knockback_vel: Vector2 = Vector2.ZERO
 var _contact_cd_timer: float = 0.0
 var _is_dying: bool = false
 var _initialized_signals: bool = false
 var _facing_angle: float = -PI * 0.5
+var _body_visual: Node2D = null
+var _hit_flash_mat: ShaderMaterial = null
+var _spawn_bounce_tween: Tween = null
+var _visual_scale: Vector2 = Vector2.ONE
+var _breath_phase: float = randf() * TAU
 
 
 func _ready() -> void:
@@ -51,6 +67,85 @@ func _ensure_components() -> void:
 		state_machine = get_node_or_null("StateMachine") as StateMachine
 	if collision_shape == null:
 		collision_shape = get_node_or_null("CollisionShape2D") as CollisionShape2D
+	_ensure_body_visual()
+
+
+func _ensure_body_visual() -> void:
+	if _body_visual == null or not is_instance_valid(_body_visual):
+		_body_visual = get_node_or_null("BodyVisual") as Node2D
+	if _body_visual == null:
+		_body_visual = BodyVisualNode.new()
+		_body_visual.name = "BodyVisual"
+		_body_visual.show_behind_parent = true
+		add_child(_body_visual)
+	else:
+		_body_visual.show_behind_parent = true
+
+	if _body_visual.material is ShaderMaterial:
+		_hit_flash_mat = _body_visual.material as ShaderMaterial
+	else:
+		_hit_flash_mat = ShaderMaterial.new()
+		if ResourceLoader.exists(HIT_FLASH_SHADER_PATH):
+			_hit_flash_mat.shader = load(HIT_FLASH_SHADER_PATH) as Shader
+		_body_visual.material = _hit_flash_mat
+
+	if _hit_flash_mat != null:
+		_hit_flash_mat.set_shader_parameter("flash_amount", 0.0)
+		_hit_flash_mat.set_shader_parameter("rim_electric", 0.0)
+
+
+func _reset_hit_flash_visuals() -> void:
+	_hit_flash_timer = 0.0
+	_hit_flash_max = 0.14
+	if _hit_flash_mat != null:
+		_hit_flash_mat.set_shader_parameter("flash_amount", 0.0)
+		_hit_flash_mat.set_shader_parameter("rim_electric", 0.0)
+	if _body_visual != null and is_instance_valid(_body_visual):
+		_body_visual.queue_redraw()
+
+
+func _kill_spawn_bounce_tween() -> void:
+	if _spawn_bounce_tween != null and is_instance_valid(_spawn_bounce_tween):
+		_spawn_bounce_tween.kill()
+	_spawn_bounce_tween = null
+	_visual_scale = Vector2.ONE
+	if _body_visual != null and is_instance_valid(_body_visual):
+		_body_visual.scale = Vector2.ONE
+
+
+func trigger_squash_stretch(target_scale: Vector2) -> void:
+	if _is_dying:
+		return
+	_visual_scale = target_scale
+	var bounce_running := _spawn_bounce_tween != null and is_instance_valid(_spawn_bounce_tween) and _spawn_bounce_tween.is_running()
+	if not bounce_running and _body_visual != null and is_instance_valid(_body_visual):
+		_body_visual.scale = _visual_scale
+
+
+func play_spawn_bounce() -> void:
+	_ensure_body_visual()
+	_kill_spawn_bounce_tween()
+	if _body_visual == null or not is_instance_valid(_body_visual) or not is_inside_tree():
+		return
+	_body_visual.scale = Vector2(0.3, 1.4)
+	_spawn_bounce_tween = _body_visual.create_tween()
+	_spawn_bounce_tween.set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_spawn_bounce_tween.tween_property(_body_visual, "scale", Vector2.ONE, 0.28)
+
+
+func _update_hit_flash_shader() -> void:
+	if _hit_flash_mat != null:
+		var amt := clampf(_hit_flash_timer / maxf(0.01, _hit_flash_max), 0.0, 1.0) if _hit_flash_timer > 0.0 else 0.0
+		_hit_flash_mat.set_shader_parameter("flash_amount", amt)
+		var rim := 0.0
+		if not _is_dying:
+			if elemental_comp != null and elemental_comp.has_aura(ElementalComponent.Element.ELECTRO):
+				rim = 0.45
+			if health_comp != null and health_comp.shock_stacks > 0:
+				rim = maxf(rim, clampf(float(health_comp.shock_stacks) * 0.035, 0.0, 0.65))
+		_hit_flash_mat.set_shader_parameter("rim_electric", rim)
+	if _body_visual != null and is_instance_valid(_body_visual):
+		_body_visual.queue_redraw()
 
 
 func _connect_component_signals() -> void:
@@ -72,9 +167,11 @@ func setup(p_data: EnemyData = null) -> void:
 
 	_is_dying = false
 	_knockback_vel = Vector2.ZERO
-	_hit_flash_timer = 0.0
 	_contact_cd_timer = 0.0
 	velocity = Vector2.ZERO
+	_visual_scale = Vector2.ONE
+	_kill_spawn_bounce_tween()
+	_reset_hit_flash_visuals()
 
 	if health_comp != null:
 		health_comp.reset_for_pool()
@@ -116,6 +213,7 @@ func setup(p_data: EnemyData = null) -> void:
 		state_machine.reset_to_initial()
 
 	_on_setup_complete()
+	_reset_hit_flash_visuals()
 	queue_redraw()
 
 
@@ -126,20 +224,25 @@ func reset_for_pool(p_data: EnemyData = null) -> void:
 func on_pool_acquire() -> void:
 	_is_dying = false
 	_knockback_vel = Vector2.ZERO
-	_hit_flash_timer = 0.0
 	_contact_cd_timer = 0.0
 	velocity = Vector2.ZERO
+	_visual_scale = Vector2.ONE
+	_kill_spawn_bounce_tween()
 	if not is_in_group("enemies"):
 		add_to_group("enemies")
 	_on_acquired()
+	_reset_hit_flash_visuals()
 	queue_redraw()
 
 
 func on_pool_release() -> void:
+	_visual_scale = Vector2.ONE
+	_kill_spawn_bounce_tween()
 	if is_in_group("enemies"):
 		remove_from_group("enemies")
 	velocity = Vector2.ZERO
 	_knockback_vel = Vector2.ZERO
+	_reset_hit_flash_visuals()
 	if state_machine != null and state_machine.current_state != null:
 		state_machine.current_state.exit()
 		state_machine.current_state = null
@@ -169,6 +272,7 @@ func _on_health_changed(_current: float, _maximum: float) -> void:
 func _physics_process(delta: float) -> void:
 	if _hit_flash_timer > 0.0:
 		_hit_flash_timer = maxf(0.0, _hit_flash_timer - delta)
+	_update_hit_flash_shader()
 	if _contact_cd_timer > 0.0:
 		_contact_cd_timer = maxf(0.0, _contact_cd_timer - delta)
 
@@ -176,6 +280,20 @@ func _physics_process(delta: float) -> void:
 		_knockback_vel = _knockback_vel.move_toward(Vector2.ZERO, 960.0 * delta)
 	else:
 		_knockback_vel = Vector2.ZERO
+
+	var bounce_running := _spawn_bounce_tween != null and is_instance_valid(_spawn_bounce_tween) and _spawn_bounce_tween.is_running()
+	if not bounce_running:
+		_visual_scale = _visual_scale.lerp(Vector2.ONE, 1.0 - exp(-16.0 * delta))
+		if _visual_scale.distance_squared_to(Vector2.ONE) < 0.000001:
+			_visual_scale = Vector2.ONE
+		var final_scale := _visual_scale
+		var is_frozen := elemental_comp != null and elemental_comp.is_frozen()
+		if not _is_dying and not is_frozen and velocity.length_squared() > 4.0:
+			_breath_phase += delta * 7.5
+			var breath := sin(_breath_phase) * 0.04
+			final_scale = Vector2(_visual_scale.x * (1.0 + breath), _visual_scale.y * (1.0 - breath))
+		if _body_visual != null and is_instance_valid(_body_visual):
+			_body_visual.scale = final_scale
 
 	_try_deal_contact_damage()
 	queue_redraw()
@@ -227,6 +345,8 @@ func apply_knockback(impulse: Vector2) -> void:
 		return
 	var resist := clampf(knockback_resistance, 0.0, 0.98)
 	_knockback_vel += impulse * (1.0 - resist)
+	if impulse.length() >= 140.0:
+		trigger_squash_stretch(Vector2(1.24, 0.78))
 
 
 func crack_shield(duration: float = 4.0) -> void:
@@ -245,6 +365,9 @@ func apply_rope_tick(raw_dmg: float, hit_nodes: int) -> void:
 	elif icd_tracker != null:
 		icd_ok = icd_tracker.check_and_consume("arc_rope")
 	_hit_flash_timer = 0.08
+	_hit_flash_max = 0.08
+	_update_hit_flash_shader()
+	trigger_squash_stretch(Vector2(1.08, 0.93))
 	if health_comp != null and not _is_dying:
 		health_comp.apply_electro_damage(raw_dmg, mini(2, hit_nodes), false, icd_ok)
 
@@ -257,6 +380,9 @@ func apply_lightning_strike(raw_dmg: float, grade: String = "OK") -> void:
 	if elemental_comp != null:
 		elemental_comp.apply_element(ElementalComponent.Element.ELECTRO, 2.0, "lightning_zone", true, self)
 	_hit_flash_timer = 0.14
+	_hit_flash_max = 0.14
+	_update_hit_flash_shader()
+	trigger_squash_stretch(Vector2(1.24, 0.78))
 	if health_comp != null and not _is_dying:
 		health_comp.apply_electro_damage(raw_dmg, 2, true, true)
 
@@ -265,9 +391,14 @@ func _on_died() -> void:
 	if _is_dying:
 		return
 	_is_dying = true
+	_visual_scale = Vector2.ONE
+	_kill_spawn_bounce_tween()
 	if is_in_group("enemies"):
 		remove_from_group("enemies")
 	EventBus.enemy_killed.emit(global_position)
+	var vfx_mgr := get_node_or_null("/root/VFXManager")
+	if vfx_mgr != null and vfx_mgr.has_method("spawn_enemy_death"):
+		vfx_mgr.call("spawn_enemy_death", global_position, body_color, hit_radius, is_boss)
 	_on_enemy_dying()
 
 	if has_meta("_pool_owner") and has_meta("_pool_key"):
@@ -280,31 +411,133 @@ func _on_died() -> void:
 
 func _draw() -> void:
 	_draw_elemental_auras()
-	_draw_body()
+	_draw_combat_overlays()
 	_draw_health_bar()
+
+
+func _draw_combat_overlays() -> void:
+	pass
 
 
 func _draw_elemental_auras() -> void:
 	if elemental_comp == null:
 		return
 	var active_elems := elemental_comp.get_active_elements()
-	for i in range(active_elems.size()):
-		var elem := active_elems[i]
-		var col := ElementalComponent.get_element_color(elem)
-		col.a = 0.80
-		draw_arc(Vector2.ZERO, hit_radius + 7.0 + float(i) * 4.5, 0.0, TAU, 26, col, 2.0)
+	var quickened := elemental_comp.has_quicken()
+	var frozen := elemental_comp.is_frozen()
+	var burning := elemental_comp.burning_timer > 0.0
+	var electro_charged := elemental_comp.has_aura(ElementalComponent.Element.HYDRO) and elemental_comp.has_aura(ElementalComponent.Element.ELECTRO)
+	var t := float(Time.get_ticks_msec()) * 0.001 + float(get_instance_id() % 37) * 0.17
 
-	if elemental_comp.has_quicken():
-		draw_arc(Vector2.ZERO, hit_radius + 7.0 + float(active_elems.size()) * 4.5, 0.0, TAU, 20, Color(0.55, 2.4, 0.85, 0.72), 1.6)
+	if not active_elems.is_empty():
+		var primary_col := ElementalComponent.get_element_color(active_elems[0])
+		primary_col.a = 0.55
+		draw_arc(Vector2.ZERO, hit_radius + 5.0, 0.0, TAU, 24, primary_col, 1.4)
 
-	if elemental_comp.is_frozen():
-		draw_arc(Vector2.ZERO, hit_radius + 3.0, 0.0, TAU, 6, Color(0.85, 2.4, 3.2, 0.9), 2.2)
+	var dot_colors: Array[Color] = []
+	for i in range(1, active_elems.size()):
+		dot_colors.append(ElementalComponent.get_element_color(active_elems[i]))
+	if quickened:
+		dot_colors.append(Color(0.35, 0.92, 0.48, 0.95))
+
+	if not dot_colors.is_empty():
+		var spacing := 9.0
+		var start_x := -0.5 * float(dot_colors.size() - 1) * spacing
+		var dot_y := hit_radius + 7.5
+		for i in range(dot_colors.size()):
+			draw_circle(Vector2(start_x + float(i) * spacing, dot_y), 3.2, dot_colors[i])
+
+	# 1. 冻结多面体冰晶罩（半透明冰蓝多边形 + 内部高光斜线 + 深墨/冰青外轮廓）
+	if frozen:
+		var shell_r := hit_radius + 4.5
+		var sides := 7
+		var ice_pts := PackedVector2Array()
+		for i in range(sides):
+			var ang := -PI * 0.5 + (TAU / float(sides)) * float(i)
+			var r_mod := shell_r * (1.06 if (i % 2 == 0) else 0.94)
+			ice_pts.append(Vector2.from_angle(ang) * r_mod)
+		draw_colored_polygon(ice_pts, Color(0.56, 0.90, 1.0, 0.28))
+		draw_line(ice_pts[0] * 0.72, ice_pts[2] * 0.62, Color(0.90, 0.98, 1.0, 0.72), 1.3)
+		draw_line(ice_pts[5] * 0.68, ice_pts[3] * 0.58, Color(0.86, 0.96, 1.0, 0.56), 1.1)
+		var ice_loop := PackedVector2Array(ice_pts)
+		ice_loop.append(ice_pts[0])
+		draw_polyline(ice_loop, Color(0.07, 0.06, 0.09, 0.85), 2.8)
+		draw_polyline(ice_loop, Color(0.65, 0.94, 1.0, 0.92), 1.6)
+
+	# 2. 燃烧：头顶上方周期摆动 1~2 个带深墨描边的炽橙红/暖金火舌
+	if burning:
+		var flame_offsets := [-hit_radius * 0.38, hit_radius * 0.34]
+		for i in range(flame_offsets.size()):
+			var fx := float(flame_offsets[i])
+			var base_y := -hit_radius + 1.0
+			var sway := sin(t * 10.5 + float(i) * 2.2) * 2.8
+			var height := (9.5 if i == 0 else 7.5) + cos(t * 12.0 + float(i) * 1.7) * 1.8
+			var half_w := 3.6 if i == 0 else 3.0
+			var flame_pts := PackedVector2Array([
+				Vector2(fx - half_w, base_y),
+				Vector2(fx + sway, base_y - height),
+				Vector2(fx + half_w, base_y),
+			])
+			var core_pts := PackedVector2Array([
+				Vector2(fx - half_w * 0.5, base_y - 0.5),
+				Vector2(fx + sway * 0.8, base_y - height * 0.58),
+				Vector2(fx + half_w * 0.5, base_y - 0.5),
+			])
+			draw_colored_polygon(flame_pts, Color(0.98, 0.38, 0.14, 0.94))
+			draw_colored_polygon(core_pts, Color(1.0, 0.86, 0.30, 0.96))
+			draw_polyline(PackedVector2Array([flame_pts[0], flame_pts[1], flame_pts[2], flame_pts[0]]), Color(0.07, 0.06, 0.09, 0.95), 1.4)
+
+	# 3. 原激化：周身闪烁 2 条翠绿 Y 字分支小电弧
+	if quickened:
+		for i in range(2):
+			var flicker := 0.45 + 0.55 * absf(sin(t * 7.5 + float(i) * 1.57))
+			var base_ang := t * 1.4 + float(i) * PI + sin(t * 5.0 + float(i)) * 0.25
+			var p0 := Vector2.from_angle(base_ang) * (hit_radius + 2.0)
+			var p_fork := Vector2.from_angle(base_ang + 0.12 * sin(t * 13.0 + float(i))) * (hit_radius + 8.5)
+			var p_left := Vector2.from_angle(base_ang - 0.38) * (hit_radius + 14.5)
+			var p_right := Vector2.from_angle(base_ang + 0.38) * (hit_radius + 14.5)
+			var ink_q := Color(0.07, 0.06, 0.09, flicker * 0.85)
+			var em_q := Color(0.32, 0.92, 0.48, flicker)
+			var core_q := Color(0.76, 1.0, 0.62, flicker * 0.95)
+			draw_line(p0, p_fork, ink_q, 2.8, true)
+			draw_line(p_fork, p_left, ink_q, 2.8, true)
+			draw_line(p_fork, p_right, ink_q, 2.8, true)
+			draw_line(p0, p_fork, em_q, 1.7, true)
+			draw_line(p_fork, p_left, em_q, 1.7, true)
+			draw_line(p_fork, p_right, em_q, 1.7, true)
+			draw_line(p0, p_fork, core_q, 0.85, true)
+			draw_line(p_fork, p_left, core_q, 0.85, true)
+			draw_line(p_fork, p_right, core_q, 0.85, true)
+
+	# 4. 水雷共存感电：外圈间歇跳动 2 条微型紫电丝折线（雷紫 + 亮白芯）
+	if electro_charged:
+		var step_idx := int(Time.get_ticks_msec() / 90)
+		for i in range(2):
+			var phase_a := 0.48 + 0.52 * absf(sin(t * 9.0 + float(i) * 1.8))
+			var seed_ang := float(step_idx + i * 7 + (get_instance_id() % 19)) * 1.93
+			var a0 := fmod(seed_ang, TAU)
+			var a3 := a0 + (0.65 if i == 0 else -0.65)
+			var r_base := hit_radius + 5.5
+			var p0 := Vector2.from_angle(a0) * r_base
+			var p1 := Vector2.from_angle(lerpf(a0, a3, 0.33)) * (r_base + 4.5 * sin(seed_ang * 2.1))
+			var p2 := Vector2.from_angle(lerpf(a0, a3, 0.67)) * (r_base - 3.5 * cos(seed_ang * 3.3))
+			var p3 := Vector2.from_angle(a3) * r_base
+			var arc_pts := PackedVector2Array([p0, p1, p2, p3])
+			draw_polyline(arc_pts, Color(0.07, 0.06, 0.09, phase_a * 0.85), 3.0, true)
+			draw_polyline(arc_pts, Color(0.74, 0.48, 1.0, phase_a), 1.8, true)
+			draw_polyline(arc_pts, Color(0.96, 0.94, 1.0, phase_a * 0.95), 0.9, true)
 
 
-func _draw_body() -> void:
-	var fill_col := Color(2.8, 2.8, 2.8, 1.0) if _hit_flash_timer > 0.0 else body_color
-	draw_circle(Vector2.ZERO, hit_radius, fill_col)
-	draw_arc(Vector2.ZERO, hit_radius, 0.0, TAU, 20, outline_color, 2.0)
+func _draw_ground_shadow(canvas: Node2D, radius: float, y_offset: float) -> void:
+	canvas.draw_set_transform(Vector2(0.0, y_offset), 0.0, Vector2(1.0, 0.52))
+	canvas.draw_circle(Vector2.ZERO, radius, Color(0.03, 0.02, 0.04, 0.36))
+	canvas.draw_set_transform(Vector2.ZERO)
+
+
+func _draw_body(canvas: Node2D = self) -> void:
+	_draw_ground_shadow(canvas, hit_radius * 0.92, hit_radius * 0.72)
+	canvas.draw_circle(Vector2.ZERO, hit_radius, body_color)
+	canvas.draw_arc(Vector2.ZERO, hit_radius, 0.0, TAU, 20, outline_color, 2.2)
 
 
 func _draw_health_bar() -> void:
@@ -313,6 +546,8 @@ func _draw_health_bar() -> void:
 	var bar_w := maxf(36.0, hit_radius * 2.0)
 	var bar_h := 5.0
 	var bar_pos := Vector2(-bar_w * 0.5, -hit_radius - 14.0)
-	draw_rect(Rect2(bar_pos, Vector2(bar_w, bar_h)), Color(0.1, 0.12, 0.18, 0.9), true)
+	var bg_rect := Rect2(bar_pos, Vector2(bar_w, bar_h))
+	draw_rect(bg_rect, Color(0.08, 0.07, 0.10, 0.92), true)
 	var hp_ratio := clampf(health_comp.current_health / maxf(1.0, health_comp.max_health), 0.0, 1.0)
 	draw_rect(Rect2(bar_pos, Vector2(bar_w * hp_ratio, bar_h)), Color(body_color.r, body_color.g, body_color.b, 1.0), true)
+	draw_rect(bg_rect, Color(0.03, 0.02, 0.04, 1.0), false, 1.2)

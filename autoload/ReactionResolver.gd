@@ -136,7 +136,7 @@ func apply_and_resolve(
 			target_pos,
 			"vaporize",
 			"蒸发",
-			Color(2.6, 1.15, 0.45, 1.0),
+			Color(1.0, 0.58, 0.28, 1.0),
 			target
 		)
 		reactions.append("vaporize")
@@ -156,7 +156,7 @@ func apply_and_resolve(
 			target_pos,
 			"melt",
 			"融化",
-			Color(2.6, 0.9, 0.55, 1.0),
+			Color(1.0, 0.48, 0.35, 1.0),
 			target
 		)
 		reactions.append("melt")
@@ -190,7 +190,7 @@ func apply_and_resolve(
 			target_pos,
 			"aggravate",
 			"激化",
-			Color(0.55, 2.4, 0.95, 1.0),
+			Color(0.45, 0.95, 0.60, 1.0),
 			target
 		)
 		reactions.append("aggravate")
@@ -202,7 +202,7 @@ func apply_and_resolve(
 			target_pos,
 			"aggravate",
 			"超激化",
-			Color(0.65, 2.4, 1.15, 1.0),
+			Color(0.55, 0.98, 0.68, 1.0),
 			target
 		)
 		reactions.append("aggravate")
@@ -266,7 +266,7 @@ func process_electro_charged_tick(target: Node, elem_comp: ElementalComponent) -
 		pos,
 		"electro_charged",
 		"感电",
-		Color(1.0, 0.75, 2.8, 1.0),
+		Color(0.72, 0.56, 1.0, 1.0),
 		target
 	)
 

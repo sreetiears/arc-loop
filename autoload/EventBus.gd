@@ -41,3 +41,9 @@ signal boss_spawned(boss: Node, display_name: String, max_hp: float)
 signal boss_health_changed(current: float, maximum: float, shield_element: int)
 signal boss_defeated
 signal game_state_changed(new_state: int)
+
+# Stage 4 新增信号契约
+signal rope_tick_hit(world_pos: Vector2, hit_count: int)
+signal player_dashed(world_pos: Vector2, dir: Vector2)
+signal audio_mute_changed(muted: bool)
+signal shield_broken(world_pos: Vector2, enemy_node: Node, source_tag: String)

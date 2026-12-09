@@ -4,12 +4,18 @@ extends Area2D
 
 signal portal_entered(portal_type: String)
 
+const UNLOCK_WAVE_DURATION: float = 0.45
+const UNLOCK_MOTE_COUNT: int = 7
+
 @export var portal_type: String = "rope"
 @export var portal_radius: float = 44.0
 
 var is_unlocked: bool = false
 var _triggered: bool = false
 var _anim_time: float = 0.0
+var _unlock_wave_elapsed: float = -1.0
+var _use_local_ring_fallback: bool = false
+var _unlock_motes: Array[Dictionary] = []
 
 var _col_shape: CollisionShape2D
 var _title_label: Label
@@ -31,7 +37,30 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	if GameManager != null and (GameManager.is_paused or GameManager.current_state != GameManager.GameState.PLAYING):
+		return
+
 	_anim_time += delta
+
+	if _unlock_wave_elapsed >= 0.0:
+		_unlock_wave_elapsed += delta
+		if _unlock_wave_elapsed >= UNLOCK_WAVE_DURATION:
+			_unlock_wave_elapsed = -1.0
+
+	for i in range(_unlock_motes.size() - 1, -1, -1):
+		var mote: Dictionary = _unlock_motes[i]
+		var elapsed := float(mote.get("elapsed", 0.0)) + delta
+		var dur := maxf(0.05, float(mote.get("duration", 1.0)))
+		if elapsed >= dur:
+			_unlock_motes.remove_at(i)
+			continue
+		mote["elapsed"] = elapsed
+		var pos := mote.get("pos", Vector2.ZERO) as Vector2
+		var vel := mote.get("vel", Vector2.ZERO) as Vector2
+		var sway := sin(elapsed * float(mote.get("sway_freq", 3.5)) + float(mote.get("phase", 0.0))) * float(mote.get("sway_amp", 12.0))
+		pos += Vector2(vel.x + sway, vel.y) * delta
+		mote["pos"] = pos
+
 	queue_redraw()
 
 
@@ -44,6 +73,7 @@ func setup(p_portal_type: String, p_pos: Vector2) -> void:
 
 
 func unlock() -> void:
+	var was_unlocked := is_unlocked
 	is_unlocked = true
 	_triggered = false
 	_ensure_children()
@@ -51,12 +81,17 @@ func unlock() -> void:
 	if _col_shape != null:
 		_col_shape.set_deferred("disabled", false)
 	_refresh_visuals()
+	if not was_unlocked:
+		_trigger_unlock_ceremony()
 	queue_redraw()
 
 
 func lock() -> void:
 	is_unlocked = false
 	_triggered = false
+	_unlock_wave_elapsed = -1.0
+	_use_local_ring_fallback = false
+	_unlock_motes.clear()
 	_ensure_children()
 	set_deferred("monitoring", false)
 	if _col_shape != null:
@@ -65,10 +100,49 @@ func lock() -> void:
 	queue_redraw()
 
 
+func _trigger_unlock_ceremony() -> void:
+	_unlock_wave_elapsed = 0.0
+	_unlock_motes.clear()
+	for i in range(UNLOCK_MOTE_COUNT):
+		var ang := (TAU / float(UNLOCK_MOTE_COUNT)) * float(i) + randf_range(-0.28, 0.28)
+		var radial := randf_range(portal_radius * 0.24, portal_radius * 0.82)
+		_unlock_motes.append({
+			"pos": Vector2.from_angle(ang) * radial,
+			"vel": Vector2(randf_range(-8.0, 8.0), randf_range(-56.0, -34.0)),
+			"elapsed": 0.0,
+			"duration": randf_range(0.95, 1.35),
+			"size": randf_range(3.0, 4.8),
+			"phase": randf_range(0.0, TAU),
+			"sway_amp": randf_range(10.0, 18.0),
+			"sway_freq": randf_range(3.2, 4.8),
+		})
+
+	_use_local_ring_fallback = false
+	if visible:
+		var spawned_vfx := false
+		if is_inside_tree():
+			var vfx_mgr := get_node_or_null("/root/VFXManager")
+			if vfx_mgr != null and vfx_mgr.has_method("spawn_burst_ring"):
+				vfx_mgr.call(
+					"spawn_burst_ring",
+					global_position,
+					portal_radius * 0.20,
+					portal_radius * 1.4,
+					get_accent_color(),
+					0.42,
+					1.0,
+					z_index + 1,
+					true
+				)
+				spawned_vfx = true
+		if not spawned_vfx:
+			_use_local_ring_fallback = true
+
+
 func get_accent_color() -> Color:
 	if portal_type == "rope":
-		return Color(0.55, 1.85, 3.0, 1.0)
-	return Color(0.45, 2.4, 1.85, 1.0)
+		return Color(0.88, 0.72, 0.36, 1.0)
+	return Color(0.36, 0.78, 0.62, 1.0)
 
 
 func _ensure_children() -> void:
@@ -89,7 +163,7 @@ func _ensure_children() -> void:
 		_title_label.position = Vector2(-120.0, -82.0)
 		_title_label.size = Vector2(240.0, 26.0)
 		_title_label.add_theme_font_size_override("font_size", 15)
-		_title_label.add_theme_color_override("font_outline_color", Color(0.02, 0.03, 0.06, 0.95))
+		_title_label.add_theme_color_override("font_outline_color", Color(0.05, 0.04, 0.06, 0.95))
 		_title_label.add_theme_constant_override("outline_size", 4)
 		add_child(_title_label)
 
@@ -101,7 +175,7 @@ func _ensure_children() -> void:
 		_sub_label.position = Vector2(-130.0, 54.0)
 		_sub_label.size = Vector2(260.0, 22.0)
 		_sub_label.add_theme_font_size_override("font_size", 12)
-		_sub_label.add_theme_color_override("font_outline_color", Color(0.02, 0.03, 0.06, 0.95))
+		_sub_label.add_theme_color_override("font_outline_color", Color(0.05, 0.04, 0.06, 0.95))
 		_sub_label.add_theme_constant_override("outline_size", 3)
 		add_child(_sub_label)
 
@@ -110,19 +184,19 @@ func _refresh_visuals() -> void:
 	var accent := get_accent_color()
 	if _title_label != null:
 		if portal_type == "rope":
-			_title_label.text = "⚡ 雷绳分支门"
+			_title_label.text = "雷绳分支门"
 		else:
-			_title_label.text = "🌀 元素/风场分支门"
-		var title_col := accent if is_unlocked else Color(0.45, 0.55, 0.70, 0.65)
+			_title_label.text = "元素 · 风场分支门"
+		var title_col := accent if is_unlocked else Color(0.58, 0.54, 0.48, 0.72)
 		_title_label.add_theme_color_override("font_color", title_col)
 
 	if _sub_label != null:
 		if is_unlocked:
 			_sub_label.text = "步入开启强化三选一"
-			_sub_label.add_theme_color_override("font_color", Color(0.92, 0.98, 1.0, 0.95))
+			_sub_label.add_theme_color_override("font_color", Color(0.94, 0.90, 0.82, 0.95))
 		else:
 			_sub_label.text = "[锁定] 击败本室敌人后解锁"
-			_sub_label.add_theme_color_override("font_color", Color(0.55, 0.62, 0.72, 0.70))
+			_sub_label.add_theme_color_override("font_color", Color(0.58, 0.54, 0.48, 0.72))
 
 
 func _on_body_entered(body: Node) -> void:
@@ -136,36 +210,75 @@ func _on_body_entered(body: Node) -> void:
 
 func _draw() -> void:
 	var accent := get_accent_color()
-	var dim := Color(0.28, 0.36, 0.48, 0.35)
+	var dim := Color(0.36, 0.33, 0.30, 0.50)
+	var ink_col := Color(0.07, 0.06, 0.09, 1.0)
 	var col := accent if is_unlocked else dim
 
-	if is_unlocked:
-		var pulse := 1.0 + sin(_anim_time * 4.2) * 0.08
-		# 外发光圆环
-		draw_circle(Vector2.ZERO, portal_radius * 0.92 * pulse, Color(accent.r * 0.25, accent.g * 0.25, accent.b * 0.25, 0.38))
-		draw_arc(Vector2.ZERO, portal_radius * pulse, 0.0, TAU, 36, Color(accent.r, accent.g, accent.b, 0.95), 3.2)
+	# 嵌入地面的石雕符文圆盘底座
+	draw_circle(Vector2.ZERO, portal_radius * 0.96, Color(0.18, 0.16, 0.22, 0.88))
+	draw_arc(Vector2.ZERO, portal_radius * 0.96, 0.0, TAU, 36, ink_col, 2.6)
 
-		# 双旋转八边形/菱形门框
+	if is_unlocked:
+		var pulse := 1.0 + sin(_anim_time * 3.6) * 0.04
+		# 温和符文光池与石环边框
+		draw_circle(Vector2.ZERO, portal_radius * 0.76 * pulse, Color(accent.r, accent.g, accent.b, 0.18))
+		draw_arc(Vector2.ZERO, portal_radius * 0.80 * pulse, 0.0, TAU, 36, Color(accent.r, accent.g, accent.b, 0.86), 2.4)
+
+		# 旋转符文六边形
 		var outer_pts := PackedVector2Array()
-		var inner_pts := PackedVector2Array()
 		var sides := 6
 		for i in range(sides):
-			var a1 := _anim_time * 1.1 + (TAU / float(sides)) * float(i)
-			var a2 := -_anim_time * 1.6 + (TAU / float(sides)) * float(i)
-			outer_pts.append(Vector2.from_angle(a1) * (portal_radius * 0.76))
-			inner_pts.append(Vector2.from_angle(a2) * (portal_radius * 0.46))
+			var a1 := _anim_time * 0.9 + (TAU / float(sides)) * float(i)
+			outer_pts.append(Vector2.from_angle(a1) * (portal_radius * 0.64))
 		outer_pts.append(outer_pts[0])
-		inner_pts.append(inner_pts[0])
-		draw_polyline(outer_pts, Color(accent.r, accent.g, accent.b, 0.85), 2.2)
-		draw_polyline(inner_pts, Color(1.5, 2.2, 2.8, 0.9), 2.0)
+		draw_polyline(outer_pts, Color(accent.r, accent.g, accent.b, 0.76), 1.8)
 
-		# 门芯核心图标
-		draw_circle(Vector2.ZERO, 9.0 + sin(_anim_time * 6.0) * 2.0, accent)
+		# 门芯宝石图标
+		draw_circle(Vector2.ZERO, 6.5, accent)
+		draw_arc(Vector2.ZERO, 6.5, 0.0, TAU, 16, ink_col, 1.6)
 	else:
-		draw_arc(Vector2.ZERO, portal_radius * 0.85, 0.0, TAU, 28, col, 1.8)
+		draw_arc(Vector2.ZERO, portal_radius * 0.78, 0.0, TAU, 28, col, 1.8)
 		var lock_pts := PackedVector2Array()
 		for i in range(6):
 			var ang := (TAU / 6.0) * float(i)
-			lock_pts.append(Vector2.from_angle(ang) * (portal_radius * 0.55))
+			lock_pts.append(Vector2.from_angle(ang) * (portal_radius * 0.52))
 		lock_pts.append(lock_pts[0])
-		draw_polyline(lock_pts, col, 1.5)
+		draw_polyline(lock_pts, col, 1.6)
+
+	if _unlock_wave_elapsed >= 0.0:
+		var t := clampf(_unlock_wave_elapsed / UNLOCK_WAVE_DURATION, 0.0, 1.0)
+		var ease_out := 1.0 - pow(1.0 - t, 2.2)
+		var wave_alpha := clampf(1.0 - t, 0.0, 1.0)
+		var tick_inner := lerpf(portal_radius * 0.62, portal_radius * 1.18, ease_out)
+		var tick_outer := lerpf(portal_radius * 0.88, portal_radius * 1.40, ease_out)
+		var tick_ink := Color(ink_col.r, ink_col.g, ink_col.b, wave_alpha * 0.90)
+		var tick_fill := Color(accent.r, accent.g, accent.b, wave_alpha)
+		for dir_idx in range(4):
+			var dir := Vector2.from_angle(float(dir_idx) * (PI * 0.5))
+			draw_line(dir * tick_inner, dir * tick_outer, tick_ink, 4.6, true)
+			draw_line(dir * tick_inner, dir * tick_outer, tick_fill, 2.4, true)
+
+		if _use_local_ring_fallback:
+			var ring_r := lerpf(portal_radius * 0.15, portal_radius * 1.4, ease_out)
+			draw_arc(Vector2.ZERO, ring_r, 0.0, TAU, 36, Color(ink_col.r, ink_col.g, ink_col.b, wave_alpha * 0.85), 4.4)
+			draw_arc(Vector2.ZERO, ring_r, 0.0, TAU, 36, Color(accent.r, accent.g, accent.b, wave_alpha), 2.2)
+
+	for mote in _unlock_motes:
+		var m_elapsed := float(mote.get("elapsed", 0.0))
+		var m_dur := maxf(0.05, float(mote.get("duration", 1.0)))
+		var m_t := clampf(m_elapsed / m_dur, 0.0, 1.0)
+		var m_fade := 1.0 if m_t < 0.35 else clampf(1.0 - (m_t - 0.35) / 0.65, 0.0, 1.0)
+		if m_fade <= 0.01:
+			continue
+		var m_pos := mote.get("pos", Vector2.ZERO) as Vector2
+		var sz := float(mote.get("size", 3.8)) * (1.0 - m_t * 0.22)
+		var diamond := PackedVector2Array([
+			m_pos + Vector2(0.0, -sz * 1.25),
+			m_pos + Vector2(sz * 0.85, 0.0),
+			m_pos + Vector2(0.0, sz * 1.25),
+			m_pos + Vector2(-sz * 0.85, 0.0),
+		])
+		var diamond_loop := PackedVector2Array([diamond[0], diamond[1], diamond[2], diamond[3], diamond[0]])
+		draw_colored_polygon(diamond, Color(accent.r, accent.g, accent.b, m_fade * 0.94))
+		draw_polyline(diamond_loop, Color(ink_col.r, ink_col.g, ink_col.b, m_fade * 0.95), 1.6)
+		draw_circle(m_pos, maxf(1.0, sz * 0.36), Color(0.96, 0.94, 0.86, m_fade * 0.95))

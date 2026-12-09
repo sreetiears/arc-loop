@@ -4,16 +4,24 @@ extends Node2D
 const ARENA_HALF_W: float = 900.0
 const ARENA_HALF_H: float = 600.0
 const ENEMY_SCENE: PackedScene = preload("res://scenes/enemies/TestEnemy.tscn")
+const GRID_SHADER_PATH: String = "res://shaders/grid_bg.gdshader"
 
 @onready var player: Player = $Player
 @onready var camera: Camera2D = $Camera2D
 
 var _shake_intensity: float = 0.0
 var _shake_timer: float = 0.0
+var _shake_duration: float = 0.0
+var _shake_phase: float = 0.0
+
+var _grid_backdrop: ColorRect = null
+var _grid_material: ShaderMaterial = null
+var _pulse_strength: float = 0.0
 
 
 func _ready() -> void:
 	player.add_to_group("player")
+	_setup_grid_backdrop()
 	_build_arena_walls()
 	_spawn_initial_targets()
 	_spawn_wild_pylons()
@@ -23,6 +31,14 @@ func _ready() -> void:
 	EventBus.lunar_bolt_struck.connect(_on_lunar_bolt_struck)
 	EventBus.camera_shake_requested.connect(_on_camera_shake_requested)
 	EventBus.debug_skip_requested.connect(_on_debug_skip_requested)
+	EventBus.loop_triggered.connect(_on_loop_triggered)
+	EventBus.pylon_charged.connect(_on_pylon_charged)
+	EventBus.pause_toggled.connect(_on_pause_toggled)
+	queue_redraw()
+
+
+func _exit_tree() -> void:
+	_reset_visual_feedback()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -31,17 +47,35 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _process(delta: float) -> void:
+	if GameManager.is_paused or GameManager.current_state != GameManager.GameState.PLAYING:
+		if camera != null:
+			camera.offset = Vector2.ZERO
+		return
+
+	if _pulse_strength > 0.0:
+		_pulse_strength = maxf(0.0, _pulse_strength - delta * 2.2)
+		if _grid_material != null:
+			_grid_material.set_shader_parameter("pulse_strength", _pulse_strength)
+
 	if player != null and is_instance_valid(player):
 		camera.global_position = camera.global_position.lerp(player.global_position, minf(1.0, delta * 9.0))
 
-	if _shake_timer > 0.0:
-		_shake_timer = maxf(0.0, _shake_timer - delta)
-		camera.offset = Vector2(
-			randf_range(-_shake_intensity, _shake_intensity),
-			randf_range(-_shake_intensity, _shake_intensity)
-		)
-	else:
-		camera.offset = Vector2.ZERO
+	if camera != null:
+		if _shake_timer > 0.0:
+			_shake_timer = maxf(0.0, _shake_timer - delta)
+			_shake_phase += delta * 62.0
+			var decay := clampf(_shake_timer / maxf(0.001, _shake_duration), 0.0, 1.0)
+			var amp := _shake_intensity * decay * decay
+			camera.offset = Vector2(
+				(sin(_shake_phase * 1.13) * 0.65 + sin(_shake_phase * 2.47) * 0.35) * amp,
+				(cos(_shake_phase * 1.37) * 0.65 + sin(_shake_phase * 2.91) * 0.35) * amp
+			)
+			if _shake_timer <= 0.0:
+				_shake_intensity = 0.0
+				_shake_duration = 0.0
+				camera.offset = Vector2.ZERO
+		else:
+			camera.offset = Vector2.ZERO
 
 
 func _build_arena_walls() -> void:
@@ -130,25 +164,116 @@ func _on_lunar_bolt_struck(world_pos: Vector2, damage: float, is_crit: bool) -> 
 func _on_camera_shake_requested(intensity: float, duration: float) -> void:
 	_shake_intensity = maxf(_shake_intensity, intensity)
 	_shake_timer = maxf(_shake_timer, duration)
+	_shake_duration = maxf(_shake_duration, maxf(0.01, duration))
+
+
+func _on_pause_toggled(paused: bool) -> void:
+	if paused and camera != null:
+		camera.offset = Vector2.ZERO
+
+
+func _setup_grid_backdrop() -> void:
+	if _grid_backdrop != null and is_instance_valid(_grid_backdrop):
+		_grid_backdrop.queue_free()
+
+	_grid_backdrop = ColorRect.new()
+	_grid_backdrop.name = "GridBackdrop"
+	_grid_backdrop.z_index = -10
+	_grid_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_grid_backdrop.focus_mode = Control.FOCUS_NONE
+	_grid_backdrop.position = Vector2(-ARENA_HALF_W, -ARENA_HALF_H)
+	_grid_backdrop.size = Vector2(ARENA_HALF_W * 2.0, ARENA_HALF_H * 2.0)
+	_grid_backdrop.color = Color(0.024, 0.036, 0.070, 1.0)
+
+	_grid_material = null
+	if ResourceLoader.exists(GRID_SHADER_PATH):
+		var shader := ResourceLoader.load(GRID_SHADER_PATH) as Shader
+		if shader != null:
+			_grid_material = ShaderMaterial.new()
+			_grid_material.shader = shader
+			_grid_backdrop.material = _grid_material
+
+	add_child(_grid_backdrop)
+	move_child(_grid_backdrop, 0)
+	_pulse_strength = 0.0
+	if _grid_material != null:
+		_grid_material.set_shader_parameter("pulse_uv", Vector2(0.5, 0.5))
+		_grid_material.set_shader_parameter("pulse_strength", 0.0)
+		_grid_material.set_shader_parameter("tension_level", 0.0)
+
+
+func _world_to_pulse_uv(world_pos: Vector2) -> Vector2:
+	return Vector2(
+		clampf((world_pos.x + ARENA_HALF_W) / (2.0 * ARENA_HALF_W), 0.0, 1.0),
+		clampf((world_pos.y + ARENA_HALF_H) / (2.0 * ARENA_HALF_H), 0.0, 1.0)
+	)
+
+
+func _trigger_grid_pulse(world_pos: Vector2, strength: float = 1.0) -> void:
+	_pulse_strength = clampf(strength, 0.0, 1.0)
+	if _grid_material != null:
+		_grid_material.set_shader_parameter("pulse_uv", _world_to_pulse_uv(world_pos))
+		_grid_material.set_shader_parameter("pulse_strength", _pulse_strength)
+
+
+func _reset_visual_feedback() -> void:
+	_shake_intensity = 0.0
+	_shake_timer = 0.0
+	_shake_duration = 0.0
+	_pulse_strength = 0.0
+	if camera != null and is_instance_valid(camera):
+		camera.offset = Vector2.ZERO
+	if _grid_material != null:
+		_grid_material.set_shader_parameter("pulse_strength", 0.0)
+		_grid_material.set_shader_parameter("tension_level", 0.0)
+
+
+func _on_loop_triggered(
+	polygon: PackedVector2Array,
+	_quality: float,
+	_circularity: float,
+	_closure_ratio: float,
+	_grade: String,
+	_multiplier: float,
+	_duration: float
+) -> void:
+	var centroid := Vector2.ZERO
+	if not polygon.is_empty():
+		for pt in polygon:
+			centroid += pt
+		centroid /= float(polygon.size())
+	elif player != null and is_instance_valid(player):
+		centroid = player.global_position
+	_trigger_grid_pulse(centroid, 1.0)
+
+
+func _on_pylon_charged(pylon: Node, _charges: int, _max_charges: int, is_ultimate: bool) -> void:
+	if is_ultimate and pylon is Node2D and is_instance_valid(pylon):
+		_trigger_grid_pulse((pylon as Node2D).global_position, 1.0)
 
 
 func _draw() -> void:
-	# 深空网格底图 + 霓虹边界框
-	var grid_step := 80.0
-	var grid_col := Color(0.08, 0.14, 0.24, 0.65)
-	var x := -ARENA_HALF_W
-	while x <= ARENA_HALF_W:
-		draw_line(Vector2(x, -ARENA_HALF_H), Vector2(x, ARENA_HALF_H), grid_col, 1.0)
-		x += grid_step
-
-	var y := -ARENA_HALF_H
-	while y <= ARENA_HALF_H:
-		draw_line(Vector2(-ARENA_HALF_W, y), Vector2(ARENA_HALF_W, y), grid_col, 1.0)
-		y += grid_step
-
-	draw_rect(
-		Rect2(Vector2(-ARENA_HALF_W, -ARENA_HALF_H), Vector2(ARENA_HALF_W * 2.0, ARENA_HALF_H * 2.0)),
-		Color(0.35, 0.95, 2.2, 0.85),
-		false,
-		3.0
-	)
+	# 2.5D 地牢石墙围栏（内墙地面投影 + 等距砖缝 + 顶墙亮沿）
+	var hw := ARENA_HALF_W
+	var hh := ARENA_HALF_H
+	draw_rect(Rect2(Vector2(-hw, -hh), Vector2(hw * 2.0, 12.0)), Color(0.03, 0.02, 0.04, 0.34), true)
+	var wall_t := 22.0
+	var arena_rect := Rect2(Vector2(-hw, -hh), Vector2(hw * 2.0, hh * 2.0))
+	var wall_col := Color(0.19, 0.17, 0.22, 1.0)
+	var seam_col := Color(0.08, 0.07, 0.10, 0.65)
+	draw_rect(Rect2(Vector2(-hw - wall_t, -hh - wall_t), Vector2(hw * 2.0 + wall_t * 2.0, wall_t)), Color(0.27, 0.24, 0.31, 1.0), true)
+	draw_rect(Rect2(Vector2(-hw - wall_t, hh), Vector2(hw * 2.0 + wall_t * 2.0, wall_t)), wall_col, true)
+	draw_rect(Rect2(Vector2(-hw - wall_t, -hh), Vector2(wall_t, hh * 2.0)), wall_col, true)
+	draw_rect(Rect2(Vector2(hw, -hh), Vector2(wall_t, hh * 2.0)), wall_col, true)
+	draw_line(Vector2(-hw - wall_t, -hh - wall_t + 1.5), Vector2(hw + wall_t, -hh - wall_t + 1.5), Color(0.35, 0.31, 0.39, 1.0), 2.0)
+	var x_seam := -hw
+	while x_seam < hw:
+		draw_line(Vector2(x_seam, -hh - wall_t), Vector2(x_seam, -hh), seam_col, 1.5)
+		draw_line(Vector2(x_seam, hh), Vector2(x_seam, hh + wall_t), seam_col, 1.5)
+		x_seam += 48.0
+	var y_seam := -hh
+	while y_seam < hh:
+		draw_line(Vector2(-hw - wall_t, y_seam), Vector2(-hw, y_seam), seam_col, 1.5)
+		draw_line(Vector2(hw, y_seam), Vector2(hw + wall_t, y_seam), seam_col, 1.5)
+		y_seam += 48.0
+	draw_rect(arena_rect, Color(0.07, 0.06, 0.09, 1.0), false, 3.0)

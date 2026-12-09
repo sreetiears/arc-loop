@@ -5,6 +5,7 @@ const TITLE_SCENE_PATH: String = "res://scenes/main/TitleScreen.tscn"
 const DUNGEON_SCENE_PATH: String = "res://scenes/main/DungeonRoom.tscn"
 const RESULT_SCENE_PATH: String = "res://scenes/main/ResultScreen.tscn"
 const SANDBOX_SCENE_PATH: String = "res://scenes/main/Stage1Arena.tscn"
+const SETTINGS_PATH: String = "user://settings.cfg"
 
 const ROOM_CONFIG_PATHS: Dictionary = {
 	1: "res://resources/data/rooms/room_1.tres",
@@ -63,10 +64,14 @@ var run_victory: bool = false
 var run_elapsed_sec: float = 0.0
 var run_kills: int = 0
 var run_reactions: int = 0
+var run_loops: int = 0
+var best_room_reached: int = 1
+var best_endless_room: int = 0
 var active_upgrades: Dictionary = {}
 var acquired_upgrade_list: Array[UpgradeData] = []
 var run_player_hp: float = -1.0
 var suppress_next_room_heal: bool = false
+var rope_hold_mode: bool = true
 
 var _hitstop_token: int = 0
 var _slowmo_active: bool = false
@@ -76,10 +81,12 @@ var _hitstop_active: bool = false
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	_load_user_settings()
 	_register_input_actions()
 	EventBus.hitstop_requested.connect(_on_hitstop_requested)
 	EventBus.enemy_killed.connect(_on_enemy_killed)
 	EventBus.reaction_triggered.connect(_on_reaction_triggered)
+	EventBus.loop_triggered.connect(_on_loop_triggered)
 
 
 func _process(delta: float) -> void:
@@ -94,7 +101,12 @@ func _exit_tree() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action_pressed("pause_game"):
+	if event.is_action_pressed("mute_audio"):
+		var am := _get_audio_manager()
+		if am != null and am.has_method("toggle_mute"):
+			am.call("toggle_mute")
+		get_viewport().set_input_as_handled()
+	elif event.is_action_pressed("pause_game"):
 		if current_state == GameState.PLAYING or current_state == GameState.PAUSED:
 			toggle_pause()
 			get_viewport().set_input_as_handled()
@@ -127,11 +139,16 @@ func start_new_run(start_room: int = 1, endless: bool = false) -> void:
 	start_room_index = maxi(1, start_room)
 	current_room_index = start_room_index
 	is_endless_mode = endless or current_room_index > 5
+	best_room_reached = maxi(best_room_reached, current_room_index)
+	if is_endless_mode:
+		best_endless_room = maxi(best_endless_room, current_room_index)
 	run_victory = false
 	run_elapsed_sec = 0.0
 	run_kills = 0
 	run_reactions = 0
+	run_loops = 0
 	run_player_hp = -1.0
+	_reset_audio_run_state()
 	set_game_state(GameState.PLAYING)
 	_change_scene(DUNGEON_SCENE_PATH)
 
@@ -143,6 +160,9 @@ func advance_to_next_room() -> void:
 	if not is_endless_mode and current_room_index > 5:
 		finish_run(true)
 		return
+	best_room_reached = maxi(best_room_reached, current_room_index)
+	if is_endless_mode:
+		best_endless_room = maxi(best_endless_room, current_room_index)
 	set_game_state(GameState.PLAYING)
 	_change_scene(DUNGEON_SCENE_PATH)
 
@@ -154,8 +174,10 @@ func enter_endless_mode() -> void:
 func enter_sandbox() -> void:
 	_reset_runtime_flags()
 	reset_run_upgrades()
+	run_loops = 0
 	run_player_hp = -1.0
 	suppress_next_room_heal = false
+	_reset_audio_run_state()
 	set_game_state(GameState.PLAYING)
 	_change_scene(SANDBOX_SCENE_PATH)
 
@@ -173,8 +195,10 @@ func finish_run(victory: bool) -> void:
 func return_to_title() -> void:
 	_reset_runtime_flags()
 	reset_run_upgrades()
+	run_loops = 0
 	run_player_hp = -1.0
 	suppress_next_room_heal = false
+	_reset_audio_run_state()
 	set_game_state(GameState.TITLE)
 	_change_scene(TITLE_SCENE_PATH)
 
@@ -290,6 +314,32 @@ func _on_reaction_triggered(_world_pos: Vector2, _reaction_id: String, _display_
 		run_reactions += 1
 
 
+func _on_loop_triggered(
+	_polygon: PackedVector2Array,
+	_quality: float,
+	_circularity: float,
+	_closure_ratio: float,
+	_grade: String,
+	_multiplier: float,
+	_duration: float
+) -> void:
+	if current_state == GameState.PLAYING and not is_paused:
+		run_loops += 1
+
+
+func _get_audio_manager() -> Node:
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return null
+	return tree.root.get_node_or_null("AudioManager")
+
+
+func _reset_audio_run_state() -> void:
+	var am := _get_audio_manager()
+	if am != null and am.has_method("reset_run_audio"):
+		am.call("reset_run_audio")
+
+
 func _register_input_actions() -> void:
 	_ensure_key_action("move_up", [KEY_W, KEY_UP])
 	_ensure_key_action("move_down", [KEY_S, KEY_DOWN])
@@ -310,6 +360,7 @@ func _register_input_actions() -> void:
 	_ensure_key_action("debug_skip_room", [KEY_F1])
 	_ensure_key_action("debug_god_mode", [KEY_F2])
 	_ensure_key_action("toggle_debug", [KEY_F3])
+	_ensure_key_action("mute_audio", [KEY_M])
 	_ensure_key_action("ui_confirm", [KEY_ENTER, KEY_KP_ENTER, KEY_SPACE])
 
 	if not InputMap.has_action("rope_hold"):
@@ -353,3 +404,21 @@ func _on_hitstop_requested(time_scale: float, duration: float) -> void:
 	if my_token == _hitstop_token:
 		_hitstop_active = false
 		Engine.time_scale = _slowmo_scale if _slowmo_active else 1.0
+
+
+func _load_user_settings() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var cfg := ConfigFile.new()
+	if cfg.load(SETTINGS_PATH) == OK:
+		rope_hold_mode = bool(cfg.get_value("controls", "rope_hold_mode", true))
+
+
+func set_rope_hold_mode(hold: bool) -> void:
+	rope_hold_mode = hold
+	if DisplayServer.get_name() == "headless":
+		return
+	var cfg := ConfigFile.new()
+	cfg.load(SETTINGS_PATH)
+	cfg.set_value("controls", "rope_hold_mode", hold)
+	cfg.save(SETTINGS_PATH)

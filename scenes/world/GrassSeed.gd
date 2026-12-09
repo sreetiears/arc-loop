@@ -9,7 +9,9 @@ const BASE_RADIUS: float = 75.0
 const ENHANCED_DMG_MULT: float = 1.35
 const ENHANCED_RADIUS: float = 110.0
 const FROST_FREEZE_DURATION: float = 1.2
-const HOMING_SPEED: float = 560.0
+const HOMING_SPEED: float = 450.0
+const INK_COLOR: Color = Color(0.07, 0.06, 0.09, 1.0)
+const VFXManagerScript := preload("res://autoload/VFXManager.gd")
 
 static var _next_seq: int = 0
 
@@ -27,6 +29,7 @@ var _homing_elapsed: float = 0.0
 var _target: Node2D = null
 var _flight_dir: Vector2 = Vector2.UP
 var _trail_points: Array[Vector2] = []
+var _trail_spark_timer: float = 0.0
 var _ricochets_left: int = 0
 var _hit_target_ids: Dictionary = {}
 var _ricochet_fx: Array[Dictionary] = []
@@ -46,7 +49,11 @@ func setup(origin: Vector2, p_is_enhanced: bool = false, p_is_frost: bool = fals
 	_age = 0.0
 	_is_homing = false
 	_exploded = false
+	_explode_fx_ttl = 0.0
 	_homing_elapsed = 0.0
+	_target = null
+	_flight_dir = Vector2.UP
+	_trail_spark_timer = 0.0
 	_ricochets_left = 1 if (GameManager != null and GameManager.has_upgrade("elem_lush_frenzy")) else 0
 	_hit_target_ids.clear()
 	_ricochet_fx.clear()
@@ -105,6 +112,7 @@ func trigger_hyperbloom(is_frost_override: bool = false) -> void:
 		return
 	_is_homing = true
 	_homing_elapsed = 0.0
+	_trail_spark_timer = 0.0
 	_ricochets_left = 1 if (GameManager != null and GameManager.has_upgrade("elem_lush_frenzy")) else 0
 	_hit_target_ids.clear()
 	_target = _find_nearest_enemy()
@@ -170,8 +178,13 @@ func _process(delta: float) -> void:
 				return
 
 		_trail_points.append(global_position)
-		if _trail_points.size() > 10:
+		if _trail_points.size() > 8:
 			_trail_points.remove_at(0)
+
+		_trail_spark_timer -= delta
+		if _trail_spark_timer <= 0.0:
+			_trail_spark_timer = 0.08
+			_spawn_homing_spark()
 
 		if _homing_elapsed >= 3.0:
 			_explode()
@@ -229,11 +242,12 @@ func _explode() -> void:
 					self
 				)
 
+	var reaction_col := Color(0.48, 0.88, 1.0, 1.0) if is_frost else Color(0.38, 0.95, 0.56, 1.0)
 	EventBus.reaction_triggered.emit(
 		global_position,
 		"hyperbloom",
 		"超绽放",
-		Color(0.55, 2.5, 1.15, 1.0),
+		reaction_col,
 		hit_target
 	)
 
@@ -293,6 +307,28 @@ static func _is_valid_target_enemy(node: Variant) -> bool:
 	)
 
 
+func _spawn_homing_spark() -> void:
+	if VFXManager == null or not is_inside_tree():
+		return
+	var spark_col := (
+		Color(0.54, 0.90, 1.0, 0.94)
+		if is_frost
+		else (Color(0.76, 0.50, 1.0, 0.94) if randf() < 0.65 else Color(0.42, 0.96, 0.58, 0.94))
+	)
+	var back_dir := (-_flight_dir).rotated(randf_range(-0.55, 0.55))
+	VFXManager.spawn_shard(
+		global_position - _flight_dir * 6.0,
+		back_dir * randf_range(55.0, 115.0),
+		randf_range(2.6, 3.8),
+		spark_col,
+		0.22,
+		VFXManagerScript.VfxShardNode.Shape.SPARK,
+		6.5,
+		0.0,
+		6
+	)
+
+
 func _draw() -> void:
 	for fx in _ricochet_fx:
 		var local_pos := to_local(fx["world_pos"] as Vector2)
@@ -301,39 +337,111 @@ func _draw() -> void:
 		var ttl := float(fx["ttl"])
 		var progress := clampf(1.0 - (ttl / max_ttl), 0.0, 1.0)
 		var alpha := clampf(ttl / max_ttl, 0.0, 1.0)
-		var fx_col := Color(0.75, 2.4, 1.35, alpha * 0.9)
-		draw_arc(local_pos, lerpf(14.0, r, progress), 0.0, TAU, 32, fx_col, 2.4, true)
+		var fx_col := Color(0.48, 0.88, 1.0, alpha * 0.65) if is_frost else Color(0.45, 0.95, 0.62, alpha * 0.65)
+		var fx_r := lerpf(14.0, r, progress)
+		draw_arc(local_pos, fx_r, 0.0, TAU, 28, Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, alpha * 0.55), 3.2, true)
+		draw_arc(local_pos, fx_r, 0.0, TAU, 28, fx_col, 1.8, true)
 
 	if _exploded:
 		var radius := get_explosion_radius()
 		var progress := clampf(1.0 - (_explode_fx_ttl / 0.24), 0.0, 1.0)
 		var alpha := clampf(_explode_fx_ttl / 0.24, 0.0, 1.0)
-		var ring_col := Color(0.65, 2.2, 2.9, alpha * 0.9) if is_frost else Color(0.75, 2.4, 1.35, alpha * 0.9)
-		draw_circle(Vector2.ZERO, lerpf(10.0, radius * 0.65, progress), Color(ring_col.r, ring_col.g, ring_col.b, alpha * 0.22))
-		draw_arc(Vector2.ZERO, lerpf(14.0, radius, progress), 0.0, TAU, 32, ring_col, 2.6, true)
+		var ring_col := Color(0.48, 0.88, 1.0, alpha * 0.65) if is_frost else Color(0.45, 0.95, 0.62, alpha * 0.65)
+		var exp_r := lerpf(14.0, radius, progress)
+		draw_arc(Vector2.ZERO, exp_r, 0.0, TAU, 28, Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, alpha * 0.55), 3.2, true)
+		draw_arc(Vector2.ZERO, exp_r, 0.0, TAU, 28, ring_col, 1.8, true)
 		return
 
 	if _is_homing:
-		if _trail_points.size() >= 2:
-			var local_pts := PackedVector2Array()
-			for p in _trail_points:
-				local_pts.append(to_local(p))
-			var trail_col := Color(0.7, 2.0, 3.0, 0.85) if is_frost else Color(0.8, 2.2, 1.4, 0.85)
-			draw_polyline(local_pts, trail_col, 4.5 if is_enhanced else 3.0, true)
-		var core_col := Color(0.95, 2.3, 3.2, 1.0) if is_frost else Color(1.1, 2.6, 1.6, 1.0)
-		draw_circle(Vector2.ZERO, 9.0 if is_enhanced else 6.5, core_col)
-		draw_arc(Vector2.ZERO, 13.0 if is_enhanced else 9.5, 0.0, TAU, 16, Color(1.2, 0.75, 2.9, 0.95), 2.0)
+		var pt_count := _trail_points.size()
+		if pt_count >= 2:
+			var tail_col := Color(0.32, 0.72, 0.98, 0.25) if is_frost else Color(0.68, 0.42, 0.96, 0.28)
+			var head_col := Color(0.64, 0.94, 1.0, 0.95) if is_frost else Color(0.44, 0.98, 0.58, 0.95)
+			var base_w := 5.8 if is_enhanced else 4.2
+			for i in range(pt_count - 1):
+				var frac := float(i + 1) / float(pt_count - 1)
+				var p0 := to_local(_trail_points[i])
+				var p1 := to_local(_trail_points[i + 1])
+				var seg_w := lerpf(1.4, base_w, frac)
+				var ink_seg := Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, lerpf(0.28, 0.88, frac))
+				draw_line(p0, p1, ink_seg, seg_w + 2.4, true)
+			for i in range(pt_count - 1):
+				var frac := float(i + 1) / float(pt_count - 1)
+				var p0 := to_local(_trail_points[i])
+				var p1 := to_local(_trail_points[i + 1])
+				var seg_w := lerpf(1.4, base_w, frac)
+				draw_line(p0, p1, tail_col.lerp(head_col, frac), seg_w, true)
+				var core_seg_col := Color(0.90, 0.98, 1.0, frac * 0.85) if is_frost else Color(0.84, 1.0, 0.88, frac * 0.85)
+				draw_line(p0, p1, core_seg_col, maxf(1.0, seg_w * 0.36), true)
+
+		var fwd := _flight_dir.normalized() if _flight_dir.length_squared() > 0.001 else Vector2.UP
+		var side := Vector2(-fwd.y, fwd.x)
+		var head_r := 7.2 if is_enhanced else 5.4
+		var body_col := Color(0.50, 0.88, 1.0, 1.0) if is_frost else Color(0.42, 0.96, 0.56, 1.0)
+		var bright_core := Color(0.92, 0.99, 1.0, 1.0) if is_frost else Color(0.84, 1.0, 0.88, 1.0)
+		var fin_col := Color(0.72, 0.95, 1.0, 0.96) if is_frost else Color(0.78, 0.52, 1.0, 0.96)
+
+		var fin_dirs := [
+			(-fwd * 0.85 + side * 0.72).normalized(),
+			(-fwd * 0.85 - side * 0.72).normalized(),
+			fwd,
+			-fwd,
+		]
+		for f_idx in range(4):
+			var f_dir: Vector2 = fin_dirs[f_idx]
+			var f_len := (head_r * 1.95) if f_idx < 2 else (head_r * 1.55)
+			var tip := f_dir * f_len
+			draw_line(Vector2.ZERO, tip, INK_COLOR, 3.2, true)
+			draw_line(Vector2.ZERO, tip, fin_col if f_idx < 2 else bright_core, 1.6, true)
+
+		draw_circle(Vector2.ZERO, head_r + 1.6, INK_COLOR)
+		draw_circle(Vector2.ZERO, head_r, body_col)
+		draw_circle(Vector2.ZERO, head_r * 0.52, bright_core)
 		return
 
-	var pulse := 1.0 + 0.14 * sin(_age * 5.5)
-	var base_r := (15.0 if is_enhanced else 10.0) * pulse
-	var fill_col := Color(0.55, 2.3, 2.6, 0.9) if is_frost else (Color(0.85, 2.7, 0.85, 0.92) if is_enhanced else Color(0.45, 2.2, 0.75, 0.88))
-	var rim_col := Color(1.1, 2.7, 3.1, 1.0) if is_frost else Color(1.1, 2.8, 1.2, 1.0)
-	draw_circle(Vector2.ZERO, base_r, fill_col)
-	draw_arc(Vector2.ZERO, base_r + 3.0, 0.0, TAU, 20, rim_col, 1.8, true)
+	var pulse := 1.0 + 0.06 * sin(_age * 4.5)
+	var base_r := (9.5 if is_enhanced else 7.0) * pulse
+	var fill_col := (
+		Color(0.38, 0.85, 0.96, 0.94)
+		if is_frost
+		else (Color(0.42, 0.95, 0.52, 0.95) if is_enhanced else Color(0.30, 0.82, 0.45, 0.92))
+	)
+	var rim_col := (
+		Color(0.78, 0.97, 1.0, 0.96)
+		if is_frost
+		else (Color(0.84, 1.0, 0.56, 0.98) if is_enhanced else Color(0.62, 1.0, 0.68, 0.94))
+	)
+	var leaf_col := (
+		Color(0.62, 0.92, 1.0, 0.96)
+		if is_frost
+		else (Color(0.66, 1.0, 0.46, 0.96) if is_enhanced else Color(0.40, 0.90, 0.48, 0.95))
+	)
 
-	# 小草芽/冰晶装饰点
-	for k in range(3):
-		var ang := _age * 2.2 + float(k) * (TAU / 3.0)
-		var orbit := Vector2(cos(ang), sin(ang)) * (base_r + 5.5)
-		draw_circle(orbit, 2.4, rim_col)
+	var leaf_angles := [-0.55, 0.55]
+	if is_enhanced:
+		leaf_angles = [-0.72, 0.0, 0.72]
+	for l_ang in leaf_angles:
+		var dir_l := Vector2(sin(l_ang), -cos(l_ang))
+		var perp_l := Vector2(-dir_l.y, dir_l.x)
+		var stem := Vector2(0.0, -base_r * 0.55)
+		var leaf_len := base_r * (1.25 if (is_enhanced and absf(l_ang) < 0.01) else 0.98)
+		var leaf_w := base_r * (0.34 if is_frost else 0.42)
+		var poly_leaf := PackedVector2Array([
+			stem,
+			stem + dir_l * (leaf_len * 0.55) + perp_l * leaf_w,
+			stem + dir_l * leaf_len,
+			stem + dir_l * (leaf_len * 0.55) - perp_l * leaf_w,
+		])
+		var leaf_loop := PackedVector2Array([poly_leaf[0], poly_leaf[1], poly_leaf[2], poly_leaf[3], poly_leaf[0]])
+		draw_colored_polygon(poly_leaf, leaf_col)
+		draw_polyline(leaf_loop, INK_COLOR, 1.6, true)
+
+	draw_circle(Vector2.ZERO, base_r + 1.8, INK_COLOR)
+	draw_circle(Vector2.ZERO, base_r, fill_col)
+	draw_arc(Vector2.ZERO, base_r * 0.72, 0.0, TAU, 16, rim_col, 1.4, true)
+	if is_frost:
+		var c_sz := base_r * 0.42
+		draw_line(Vector2(-c_sz, 0.0), Vector2(c_sz, 0.0), Color(0.92, 0.99, 1.0, 0.95), 1.4, true)
+		draw_line(Vector2(0.0, -c_sz), Vector2(0.0, c_sz), Color(0.92, 0.99, 1.0, 0.95), 1.4, true)
+	elif is_enhanced:
+		draw_circle(Vector2(-base_r * 0.25, -base_r * 0.25), base_r * 0.24, Color(0.92, 1.0, 0.72, 0.95))

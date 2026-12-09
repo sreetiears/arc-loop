@@ -9,7 +9,7 @@ title = "余烬电网"
 description = "完美/稳定回路（PERFECT/GREAT）落雷结束后，闭合区域保留 2.5s 余烬电域持续电击敌人。"
 portal_category = "rope"
 sub_branch = "rope"
-accent_color = Color(1.5, 0.9, 3.2, 1)
+accent_color = Color(0.82, 0.56, 1, 1)
 icon_tag = "GRID"
 stat_modifiers = {
 "ember_duration": 2.5,

@@ -1,6 +1,8 @@
 class_name UpgradeDraftUI
 extends CanvasLayer
-## 肉鸽三选一强化界面：100% 全键盘操作（A/D/方向键/1-3 切换高亮，Space/Enter 确认），永不卡死（全满词条可叠层兜底）。
+## 肉鸽三选一强化界面：哈迪斯祝福式竖排卡片，100% 全键盘操作（W/S/A/D/方向键/1-3 切换高亮，Space/Enter 确认）。
+
+const UI := preload("res://scenes/ui/UITheme.gd")
 
 signal upgrade_selected(upgrade: UpgradeData)
 
@@ -11,14 +13,17 @@ var selected_index: int = 0
 var current_portal_category: String = "rope"
 
 var _backdrop: ColorRect
+var _root_vbox: VBoxContainer
 var _title_label: Label
 var _subtitle_label: Label
-var _hint_label: Label
 var _card_panels: Array[PanelContainer] = []
+var _card_icon_panels: Array[PanelContainer] = []
+var _card_icon_labels: Array[Label] = []
 var _card_tag_labels: Array[Label] = []
 var _card_title_labels: Array[Label] = []
 var _card_desc_labels: Array[Label] = []
 var _card_meta_labels: Array[Label] = []
+var _fade_tween: Tween = null
 
 
 func _ready() -> void:
@@ -38,16 +43,16 @@ func _input(event: InputEvent) -> void:
 		return
 
 	var vp := get_viewport()
-	if key_ev.is_action_pressed("move_left") or key_ev.is_action_pressed("ui_left") or key_ev.keycode == KEY_A or key_ev.keycode == KEY_LEFT:
+	if key_ev.is_action_pressed("move_up") or key_ev.is_action_pressed("ui_up") or key_ev.keycode == KEY_W or key_ev.keycode == KEY_UP \
+		or key_ev.is_action_pressed("move_left") or key_ev.is_action_pressed("ui_left") or key_ev.keycode == KEY_A or key_ev.keycode == KEY_LEFT:
 		if vp != null:
 			vp.set_input_as_handled()
-		selected_index = (selected_index - 1 + current_cards.size()) % current_cards.size()
-		_refresh_card_highlights()
-	elif key_ev.is_action_pressed("move_right") or key_ev.is_action_pressed("ui_right") or key_ev.keycode == KEY_D or key_ev.keycode == KEY_RIGHT:
+		select_card((selected_index - 1 + current_cards.size()) % current_cards.size())
+	elif key_ev.is_action_pressed("move_down") or key_ev.is_action_pressed("ui_down") or key_ev.keycode == KEY_S or key_ev.keycode == KEY_DOWN \
+		or key_ev.is_action_pressed("move_right") or key_ev.is_action_pressed("ui_right") or key_ev.keycode == KEY_D or key_ev.keycode == KEY_RIGHT:
 		if vp != null:
 			vp.set_input_as_handled()
-		selected_index = (selected_index + 1) % current_cards.size()
-		_refresh_card_highlights()
+		select_card((selected_index + 1) % current_cards.size())
 	elif key_ev.keycode == KEY_1:
 		if vp != null:
 			vp.set_input_as_handled()
@@ -90,11 +95,19 @@ func open_draft(portal_category: String = "rope") -> void:
 	_refresh_card_highlights()
 	visible = true
 
+	if _root_vbox != null:
+		if _fade_tween != null and _fade_tween.is_valid():
+			_fade_tween.kill()
+		_root_vbox.modulate.a = 0.0
+		_fade_tween = create_tween()
+		_fade_tween.tween_property(_root_vbox, "modulate:a", 1.0, 0.18).set_ease(Tween.EASE_OUT)
+
 
 func select_card(idx: int) -> void:
 	if current_cards.is_empty():
 		return
 	selected_index = clampi(idx, 0, current_cards.size() - 1)
+	_play_ui_sfx("ui_move")
 	_refresh_card_highlights()
 
 
@@ -106,6 +119,7 @@ func select_and_confirm_index(idx: int) -> UpgradeData:
 
 
 func confirm_selection() -> UpgradeData:
+	_play_ui_sfx("ui_confirm")
 	if current_cards.is_empty():
 		visible = false
 		var tree_empty := get_tree()
@@ -167,7 +181,6 @@ func _build_candidate_cards(portal_category: String) -> Array[UpgradeData]:
 		if picked.size() >= 3:
 			break
 
-	# 兜底：若总词条少于 3 个（理论不会发生），可重复补足
 	if picked.is_empty() and not all_upgrades.is_empty():
 		picked.append(all_upgrades[0])
 	while picked.size() < 3 and not all_upgrades.is_empty():
@@ -179,108 +192,149 @@ func _build_candidate_cards(portal_category: String) -> Array[UpgradeData]:
 func _build_ui() -> void:
 	_backdrop = ColorRect.new()
 	_backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_backdrop.color = Color(0.02, 0.03, 0.07, 0.84)
+	_backdrop.color = UI.DIM_BACKDROP
 	_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_backdrop)
 
-	var root_vbox := VBoxContainer.new()
-	root_vbox.set_anchors_preset(Control.PRESET_CENTER)
-	root_vbox.offset_left = -520.0
-	root_vbox.offset_top = -250.0
-	root_vbox.offset_right = 520.0
-	root_vbox.offset_bottom = 250.0
-	root_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	root_vbox.add_theme_constant_override("separation", 18)
-	add_child(root_vbox)
+	add_child(UI.make_vignette())
 
-	_title_label = Label.new()
+	_root_vbox = VBoxContainer.new()
+	_root_vbox.set_anchors_preset(Control.PRESET_CENTER)
+	_root_vbox.offset_left = 0.0
+	_root_vbox.offset_top = 0.0
+	_root_vbox.offset_right = 0.0
+	_root_vbox.offset_bottom = 0.0
+	_root_vbox.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_root_vbox.grow_vertical = Control.GROW_DIRECTION_BOTH
+	_root_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	_root_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root_vbox.add_theme_constant_override("separation", 12)
+	add_child(_root_vbox)
+
+	_title_label = UI.make_label("", 30, UI.GOLD, 6, true)
 	_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_title_label.add_theme_font_size_override("font_size", 28)
-	_title_label.add_theme_color_override("font_color", Color(0.85, 0.96, 1.0, 1.0))
-	root_vbox.add_child(_title_label)
+	_root_vbox.add_child(_title_label)
 
-	_subtitle_label = Label.new()
+	_subtitle_label = UI.make_label("", 14, UI.TEXT_DIM)
 	_subtitle_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_subtitle_label.add_theme_font_size_override("font_size", 15)
-	_subtitle_label.add_theme_color_override("font_color", Color(0.65, 0.82, 0.95, 0.92))
-	root_vbox.add_child(_subtitle_label)
+	_root_vbox.add_child(_subtitle_label)
 
-	var cards_hbox := HBoxContainer.new()
-	cards_hbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	cards_hbox.add_theme_constant_override("separation", 22)
-	cards_hbox.custom_minimum_size = Vector2(1020.0, 320.0)
-	root_vbox.add_child(cards_hbox)
+	_root_vbox.add_child(UI.make_divider(420.0))
+
+	var cards_vbox := VBoxContainer.new()
+	cards_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cards_vbox.add_theme_constant_override("separation", 10)
+	_root_vbox.add_child(cards_vbox)
 
 	for i in range(3):
 		var panel := PanelContainer.new()
-		panel.custom_minimum_size = Vector2(315.0, 300.0)
+		panel.custom_minimum_size = Vector2(720.0, 96.0)
 		panel.focus_mode = Control.FOCUS_NONE
 		panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		cards_hbox.add_child(panel)
+		cards_vbox.add_child(panel)
 		_card_panels.append(panel)
 
-		var vbox := VBoxContainer.new()
-		vbox.add_theme_constant_override("separation", 10)
-		panel.add_child(vbox)
+		var card_hbox := HBoxContainer.new()
+		card_hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		card_hbox.add_theme_constant_override("separation", 16)
+		panel.add_child(card_hbox)
 
-		var tag_lbl := Label.new()
-		tag_lbl.add_theme_font_size_override("font_size", 14)
-		vbox.add_child(tag_lbl)
-		_card_tag_labels.append(tag_lbl)
+		var icon_panel := PanelContainer.new()
+		icon_panel.custom_minimum_size = Vector2(64.0, 64.0)
+		icon_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		icon_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		card_hbox.add_child(icon_panel)
+		_card_icon_panels.append(icon_panel)
 
-		var title_lbl := Label.new()
-		title_lbl.add_theme_font_size_override("font_size", 22)
-		title_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		vbox.add_child(title_lbl)
+		var icon_lbl := UI.make_label("", 20, UI.TEXT, 3, true)
+		icon_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		icon_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		icon_panel.add_child(icon_lbl)
+		_card_icon_labels.append(icon_lbl)
+
+		var text_vbox := VBoxContainer.new()
+		text_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		text_vbox.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		text_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		text_vbox.add_theme_constant_override("separation", 4)
+		card_hbox.add_child(text_vbox)
+
+		var top_row := HBoxContainer.new()
+		top_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		top_row.add_theme_constant_override("separation", 10)
+		text_vbox.add_child(top_row)
+
+		var title_lbl := UI.make_label("", 20, UI.TEXT, 3, true)
+		top_row.add_child(title_lbl)
 		_card_title_labels.append(title_lbl)
 
-		var desc_lbl := Label.new()
-		desc_lbl.add_theme_font_size_override("font_size", 14)
-		desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		desc_lbl.size_flags_vertical = Control.SIZE_EXPAND_FILL
-		desc_lbl.add_theme_color_override("font_color", Color(0.84, 0.91, 0.98, 0.95))
-		vbox.add_child(desc_lbl)
-		_card_desc_labels.append(desc_lbl)
+		var top_spacer := Control.new()
+		top_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		top_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		top_row.add_child(top_spacer)
 
-		var meta_lbl := Label.new()
-		meta_lbl.add_theme_font_size_override("font_size", 13)
-		vbox.add_child(meta_lbl)
+		var meta_lbl := UI.make_label("", 12, UI.OK)
+		meta_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		top_row.add_child(meta_lbl)
 		_card_meta_labels.append(meta_lbl)
 
-	_hint_label = Label.new()
-	_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_hint_label.add_theme_font_size_override("font_size", 14)
-	_hint_label.add_theme_color_override("font_color", Color(0.72, 0.88, 1.0, 0.92))
-	_hint_label.text = "[A / D] 或 [← / →] 或 [1 / 2 / 3] 选择强化   |   [Space / Enter] 确认并进入下一房间"
-	root_vbox.add_child(_hint_label)
+		var tag_lbl := UI.make_label("", 12, UI.TEXT_FAINT)
+		text_vbox.add_child(tag_lbl)
+		_card_tag_labels.append(tag_lbl)
+
+		var desc_lbl := UI.make_label("", 13, UI.TEXT_DIM)
+		desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		desc_lbl.custom_minimum_size = Vector2(520.0, 0.0)
+		text_vbox.add_child(desc_lbl)
+		_card_desc_labels.append(desc_lbl)
+
+		var keycap := UI.make_keycap(str(i + 1), 11)
+		keycap.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		card_hbox.add_child(keycap)
+
+	var hint_row := UI.make_hint_row([["W/S", "选择"], ["1-3", "快选"], ["Space", "确认"]])
+	hint_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_root_vbox.add_child(hint_row)
+
+
+func _play_ui_sfx(sfx_id: String) -> void:
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return
+	var am := tree.root.get_node_or_null("AudioManager")
+	if am != null and am.has_method("play_sfx"):
+		am.call("play_sfx", sfx_id)
 
 
 func _populate_cards() -> void:
 	if current_portal_category == "rope":
-		_title_label.text = "⚡ 雷绳分支共鸣 · 强化三选一"
-		_subtitle_label.text = "当前房间已净化 · 选择 1 项核心强化进入第 %d 室" % (GameManager.current_room_index + 1)
+		_title_label.text = "雷绳共鸣"
 	else:
-		_title_label.text = "🌀 元素与风场分支 · 强化三选一"
-		_subtitle_label.text = "当前房间已净化 · 选择 1 项元素或风场强化进入第 %d 室" % (GameManager.current_room_index + 1)
+		_title_label.text = "元素与风场"
+	_subtitle_label.text = "选择一项强化 · 前往第 %d 室" % (GameManager.current_room_index + 1)
 
 	for i in range(3):
 		if i < current_cards.size():
 			_card_panels[i].visible = true
 			var upg := current_cards[i]
 			var stacks := GameManager.get_upgrade_stacks(upg.id)
-			var stack_suffix := "  [已叠加 ×%d -> ×%d]" % [stacks, stacks + 1] if stacks > 0 else "  [新词条]"
 			var branch_name := "雷绳分支" if upg.sub_branch == "rope" else ("风场分支" if upg.sub_branch == "wind" else "元素分支")
 
-			_card_tag_labels[i].text = "[%d]  %s  ·  %s" % [i + 1, upg.icon_tag, branch_name]
-			_card_tag_labels[i].add_theme_color_override("font_color", upg.accent_color)
+			var icon_sb := StyleBoxFlat.new()
+			icon_sb.bg_color = upg.accent_color.darkened(0.72)
+			icon_sb.border_color = upg.accent_color.darkened(0.20)
+			icon_sb.set_border_width_all(2)
+			icon_sb.set_corner_radius_all(2)
+			_card_icon_panels[i].add_theme_stylebox_override("panel", icon_sb)
+
+			_card_icon_labels[i].text = upg.icon_tag
+			_card_icon_labels[i].add_theme_color_override("font_color", upg.accent_color.lerp(UI.TEXT, 0.20))
+
+			_card_tag_labels[i].text = branch_name
 			_card_title_labels[i].text = upg.title
-			_card_title_labels[i].add_theme_color_override("font_color", Color(0.95, 0.99, 1.0, 1.0))
 			_card_desc_labels[i].text = upg.description
-			_card_meta_labels[i].text = stack_suffix
-			_card_meta_labels[i].add_theme_color_override(
-				"font_color",
-				Color(1.0, 0.82, 0.42, 1.0) if stacks > 0 else Color(0.55, 0.95, 0.85, 0.95)
-			)
+			_card_meta_labels[i].text = "Lv %d → %d" % [stacks, stacks + 1] if stacks > 0 else "新"
+			_card_meta_labels[i].add_theme_color_override("font_color", UI.GOLD if stacks > 0 else UI.OK)
 		else:
 			_card_panels[i].visible = false
 
@@ -291,11 +345,9 @@ func _refresh_card_highlights() -> void:
 			continue
 		var upg := current_cards[i]
 		var is_sel := (i == selected_index)
-		var style := StyleBoxFlat.new()
-		style.bg_color = Color(0.08, 0.14, 0.24, 0.96) if is_sel else Color(0.04, 0.07, 0.13, 0.85)
-		style.border_color = upg.accent_color if is_sel else Color(0.28, 0.38, 0.52, 0.6)
-		style.set_border_width_all(3 if is_sel else 1)
-		style.set_corner_radius_all(10)
-		style.set_content_margin_all(18)
-		_card_panels[i].add_theme_stylebox_override("panel", style)
-		_card_panels[i].scale = Vector2(1.04, 1.04) if is_sel else Vector2.ONE
+		_card_panels[i].add_theme_stylebox_override("panel", UI.card_style(is_sel, upg.accent_color))
+		_card_title_labels[i].add_theme_color_override(
+			"font_color",
+			upg.accent_color.lerp(UI.TEXT, 0.35) if is_sel else UI.TEXT
+		)
+		_card_panels[i].modulate = Color.WHITE if is_sel else Color(1.0, 1.0, 1.0, 0.72)

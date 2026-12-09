@@ -2,6 +2,8 @@ class_name DebugOverlay
 extends CanvasLayer
 ## Stage 1/2 调试与战术 HUD：数学调试面板（F3 显隐）、常驻技能栏（装填元素/Q/E/Shift/God/Pause）及全键位提示。
 
+const UI := preload("res://scenes/ui/UITheme.gd")
+
 var _panel: PanelContainer
 var _info_label: Label
 var _action_bar: PanelContainer
@@ -38,12 +40,16 @@ func _ready() -> void:
 	EventBus.lunar_bolt_struck.connect(_on_lunar_bolt_struck)
 	EventBus.pause_toggled.connect(_on_pause_toggled)
 	EventBus.god_mode_changed.connect(_on_god_mode_changed)
+	if GameManager != null:
+		_hold_mode = GameManager.rope_hold_mode
 	_refresh_text()
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("toggle_debug"):
 		_panel.visible = not _panel.visible
+		if _panel.visible:
+			_refresh_text()
 		get_viewport().set_input_as_handled()
 
 
@@ -56,20 +62,14 @@ func _build_ui() -> void:
 	_panel.position = Vector2(16.0, 16.0)
 	_panel.focus_mode = Control.FOCUS_NONE
 	_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.05, 0.08, 0.14, 0.78)
-	style.border_color = Color(0.35, 0.75, 1.0, 0.6)
-	style.set_border_width_all(1)
-	style.set_corner_radius_all(6)
-	style.set_content_margin_all(12)
-	_panel.add_theme_stylebox_override("panel", style)
+	_panel.add_theme_stylebox_override("panel", UI.panel_style())
 	add_child(_panel)
 
 	_info_label = Label.new()
 	_info_label.focus_mode = Control.FOCUS_NONE
 	_info_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_info_label.add_theme_font_size_override("font_size", 14)
-	_info_label.add_theme_color_override("font_color", Color(0.86, 0.95, 1.0, 1.0))
+	_info_label.add_theme_color_override("font_color", UI.TEXT)
 	_panel.add_child(_info_label)
 
 	# 右上角常驻 Stage 2 技能与状态栏
@@ -82,20 +82,14 @@ func _build_ui() -> void:
 	_action_bar.offset_bottom = 116.0
 	_action_bar.focus_mode = Control.FOCUS_NONE
 	_action_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var bar_style := StyleBoxFlat.new()
-	bar_style.bg_color = Color(0.04, 0.07, 0.13, 0.80)
-	bar_style.border_color = Color(0.42, 0.85, 1.0, 0.55)
-	bar_style.set_border_width_all(1)
-	bar_style.set_corner_radius_all(6)
-	bar_style.set_content_margin_all(10)
-	_action_bar.add_theme_stylebox_override("panel", bar_style)
+	_action_bar.add_theme_stylebox_override("panel", UI.panel_style(UI.PANEL, UI.FRAME_DIM, 1, 10.0))
 	add_child(_action_bar)
 
 	_action_label = Label.new()
 	_action_label.focus_mode = Control.FOCUS_NONE
 	_action_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_action_label.add_theme_font_size_override("font_size", 13)
-	_action_label.add_theme_color_override("font_color", Color(0.90, 0.96, 1.0, 1.0))
+	_action_label.add_theme_color_override("font_color", UI.TEXT)
 	_action_bar.add_child(_action_label)
 
 	# 居中暂停横幅
@@ -109,13 +103,7 @@ func _build_ui() -> void:
 	_pause_banner.visible = GameManager.is_paused
 	_pause_banner.focus_mode = Control.FOCUS_NONE
 	_pause_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var pause_style := StyleBoxFlat.new()
-	pause_style.bg_color = Color(0.14, 0.06, 0.10, 0.88)
-	pause_style.border_color = Color(1.0, 0.55, 0.65, 0.85)
-	pause_style.set_border_width_all(2)
-	pause_style.set_corner_radius_all(6)
-	pause_style.set_content_margin_all(8)
-	_pause_banner.add_theme_stylebox_override("panel", pause_style)
+	_pause_banner.add_theme_stylebox_override("panel", UI.panel_style(UI.PANEL_SOLID, UI.GOLD, 2, 8.0))
 	add_child(_pause_banner)
 
 	_pause_label = Label.new()
@@ -124,7 +112,7 @@ func _build_ui() -> void:
 	_pause_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_pause_label.text = "PAUSED [Esc]"
 	_pause_label.add_theme_font_size_override("font_size", 16)
-	_pause_label.add_theme_color_override("font_color", Color(1.0, 0.85, 0.88, 1.0))
+	_pause_label.add_theme_color_override("font_color", UI.GOLD)
 	_pause_banner.add_child(_pause_label)
 
 	_hint_label = Label.new()
@@ -138,8 +126,8 @@ func _build_ui() -> void:
 	_hint_label.focus_mode = Control.FOCUS_NONE
 	_hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hint_label.add_theme_font_size_override("font_size", 13)
-	_hint_label.add_theme_color_override("font_color", Color(0.72, 0.85, 0.98, 0.92))
-	_hint_label.add_theme_color_override("font_outline_color", Color(0.02, 0.03, 0.06, 1.0))
+	_hint_label.add_theme_color_override("font_color", UI.TEXT_DIM)
+	_hint_label.add_theme_color_override("font_outline_color", UI.INK)
 	_hint_label.add_theme_constant_override("outline_size", 3)
 	_hint_label.text = "[WASD/方向键] 移动  |  [Space/J] 雷绳(T切换常驻)  |  [Shift/K] 冲刺  |  [Q/U] 插桩  |  [Tab/1-4/I] 换元素  |  [E/L] 风场(短按吸附/长按调角)  |  [Esc] 暂停  |  [R] 重开  |  [F1/F2/F3] 调试"
 	add_child(_hint_label)
@@ -205,15 +193,30 @@ func _refresh_text() -> void:
 	var gap_str := "%.1f px" % _min_gap if _min_gap >= 0.0 else "--"
 	var god_str := "ON" if GameManager.god_mode else "OFF"
 	var pause_str := "PAUSED" if GameManager.is_paused else "RUN"
+	var tree := get_tree()
+	var vfx_line := "VFX池 -> 未挂载 VFXManager"
+	var vfx_mgr: Node = tree.root.get_node_or_null("VFXManager") if (tree != null and tree.root != null) else null
+	if vfx_mgr != null and vfx_mgr.has_method("get_debug_stats"):
+		var vfx_stats: Dictionary = vfx_mgr.call("get_debug_stats")
+		vfx_line = "VFX池 -> FX: %d (峰值 %d) | Decal: %d/24 (峰值 %d) | Shard: %d/96 (峰值 %d) | Ring: %d/18" % [
+			int(vfx_stats.get("active_fx", 0)),
+			int(vfx_stats.get("peak_fx", 0)),
+			int(vfx_stats.get("active_decals", 0)),
+			int(vfx_stats.get("peak_decals", 0)),
+			int(vfx_stats.get("active_shards", 0)),
+			int(vfx_stats.get("peak_shards", 0)),
+			int(vfx_stats.get("active_burst_rings", 0)),
+		]
 
 	_info_label.text = (
 		"【Stage 1/2 雷绳与元素白盒调试面板】  FPS: %d  |  击杀: %d  |  状态: %s\n" % [Engine.get_frames_per_second(), _kill_count, pause_str]
 		+ "出线模式: %s (按 T 切换)   |   判定点: %d / %d\n" % [mode_str, _node_count, _max_nodes]
 		+ "实时累计转向角: %.1f° (准闭合阈值 ≥250°)   |   最小缺口: %s (≤90px)\n" % [_turning_deg, gap_str]
 		+ "最近一次闭环: %s\n" % _last_loop_summary
-		+ "共鸣通道: %d   |   元素反应: %d (最近: %s)   |   月感电: %d   |   God Mode [F2]: %s" % [
+		+ "共鸣通道: %d   |   元素反应: %d (最近: %s)   |   月感电: %d   |   God Mode [F2]: %s\n" % [
 			bridge_count, _reaction_count, _last_reaction_name, _lunar_count, god_str
 		]
+		+ vfx_line
 	)
 
 	if _pause_banner != null:
@@ -235,7 +238,6 @@ func _refresh_text() -> void:
 		var e_aiming := false
 		var dash_ratio := 0.0
 
-		var tree := get_tree()
 		var player := tree.get_first_node_in_group("player") if tree != null else null
 		if player != null and is_instance_valid(player):
 			var caster := player.get_node_or_null("PylonCaster") as PylonCaster

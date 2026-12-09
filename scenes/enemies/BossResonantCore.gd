@@ -5,6 +5,7 @@ extends BaseEnemy
 const DEFAULT_DATA_PATH: String = "res://resources/data/enemies/boss_resonant_core.tres"
 const PROJECTILE_SCENE_PATH: String = "res://scenes/enemies/EnemyProjectile.tscn"
 const SWARMER_SCENE_PATH: String = "res://scenes/enemies/SwarmerEnemy.tscn"
+const SHARD_SHAPE_SPARK: int = 1
 
 const SHIELD_ELEMENTS: Array[int] = [
 	ElementalComponent.Element.PYRO,
@@ -43,9 +44,9 @@ class OrbitBarrageState extends State:
 
 		_fire_timer -= delta
 		if _fire_timer <= 0.0:
-			_fire_timer = 0.85 if p2 else 1.15
+			_fire_timer = 1.05 if p2 else 1.38
 			var count := 10 if p2 else 8
-			var spd := 215.0 if p2 else 180.0
+			var spd := 170.0 if p2 else 142.0
 			boss.fire_radial_barrage(count, spd, _spiral_angle, 14.0)
 			_spiral_angle += 0.35 if p2 else 0.22
 
@@ -87,8 +88,8 @@ class ElementalShieldState extends State:
 
 		_fire_timer -= delta
 		if _fire_timer <= 0.0:
-			_fire_timer = 1.35 if not boss.is_phase_2() else 1.05
-			boss.fire_aimed_burst(3 if not boss.is_phase_2() else 5, 210.0, 14.0)
+			_fire_timer = 1.60 if not boss.is_phase_2() else 1.25
+			boss.fire_aimed_burst(3 if not boss.is_phase_2() else 5, 165.0, 14.0)
 
 		_timer -= delta
 		if _timer <= 0.0:
@@ -127,13 +128,16 @@ class StaggeredState extends State:
 		_timer = float(msg.get("duration", 2.2))
 		var boss := actor as BossResonantCore
 		if boss != null:
+			boss.notify_shield_shattered("boss_elemental_shield")
 			boss.set_shield_state(0.0, ElementalComponent.Element.NONE)
 			boss.is_staggered = true
+			boss._stagger_arc_timer = 0.0
 
 	func exit() -> void:
 		var boss := actor as BossResonantCore
 		if boss != null:
 			boss.is_staggered = false
+			boss._stagger_arc_timer = 0.0
 
 	func physics_update(delta: float) -> void:
 		var boss := actor as BossResonantCore
@@ -151,11 +155,16 @@ var summon_cooldown_timer: float = 3.0
 
 var _shield_index: int = 0
 var _shield_broken_flag: bool = false
+var _shield_shatter_emitted: bool = false
+var _phase2_announced: bool = false
 var _base_shield_dr: float = 0.65
 var _outer_rot: float = 0.0
 var _inner_rot: float = 0.0
 var _sat_rot: float = 0.0
 var _boss_spawned_emitted: bool = false
+var _p2_flash_timer: float = 0.0
+var _stagger_arc_timer: float = 0.0
+var _sat_trails: Array = [[], [], [], []]
 
 
 func _ready() -> void:
@@ -198,6 +207,11 @@ func _on_setup_complete() -> void:
 	is_staggered = false
 	summon_cooldown_timer = 3.0
 	_shield_broken_flag = false
+	_shield_shatter_emitted = false
+	_phase2_announced = false
+	_p2_flash_timer = 0.0
+	_stagger_arc_timer = 0.0
+	_clear_satellite_trails()
 	if is_inside_tree() and not has_meta("_pool_prewarming"):
 		_emit_boss_spawned_once()
 
@@ -208,6 +222,17 @@ func _on_acquired() -> void:
 
 func _on_released() -> void:
 	_boss_spawned_emitted = false
+	_p2_flash_timer = 0.0
+	_stagger_arc_timer = 0.0
+	_clear_satellite_trails()
+
+
+func _clear_satellite_trails() -> void:
+	if _sat_trails.size() != 4:
+		_sat_trails = [[], [], [], []]
+		return
+	for t in _sat_trails:
+		t.clear()
 
 
 func _emit_boss_spawned_once() -> void:
@@ -222,6 +247,39 @@ func _on_health_changed(current: float, maximum: float) -> void:
 	super._on_health_changed(current, maximum)
 	if not has_meta("_pool_prewarming"):
 		EventBus.boss_health_changed.emit(current, maximum, shield_element)
+		if not _phase2_announced and not _is_dying and current > 0.0 and maximum > 0.0 and current <= maximum * 0.5:
+			_phase2_announced = true
+			_trigger_phase_2_announcement()
+
+
+func _trigger_phase_2_announcement() -> void:
+	_p2_flash_timer = 0.65
+	EventBus.hitstop_requested.emit(0.08, 0.07)
+	EventBus.camera_shake_requested.emit(11.0, 0.30)
+	var vfx_mgr := get_node_or_null("/root/VFXManager")
+	if vfx_mgr != null and vfx_mgr.has_method("spawn_burst_ring"):
+		vfx_mgr.call("spawn_burst_ring", global_position, hit_radius * 0.8, 380.0, Color(0.76, 0.16, 0.28, 0.88), 0.42, 1.0, 8, false)
+	var audio_mgr := get_node_or_null("/root/AudioManager")
+	if audio_mgr != null and audio_mgr.has_method("play_sfx"):
+		audio_mgr.call("play_sfx", "boss_spawn", 1.18)
+	_spawn_phase_2_popup()
+
+
+func _spawn_phase_2_popup() -> void:
+	var tree := get_tree()
+	var scene := tree.current_scene if tree != null else null
+	var popup: DamagePopup = null
+	if scene != null and scene.has_method("_acquire_popup"):
+		popup = scene.call("_acquire_popup") as DamagePopup
+	if popup == null:
+		popup = DamagePopup.new()
+		var host := scene if scene != null else get_parent()
+		if host != null:
+			host.add_child(popup)
+		else:
+			popup.queue_free()
+			return
+	popup.setup_reaction(global_position + Vector2(0.0, -32.0), "相位过载 · II", Color(0.92, 0.45, 1.0, 1.0))
 
 
 func _on_enemy_dying() -> void:
@@ -242,6 +300,7 @@ func set_shield_state(dr: float, elem: int) -> void:
 
 func activate_elemental_shield() -> void:
 	_shield_broken_flag = false
+	_shield_shatter_emitted = false
 	var elem := SHIELD_ELEMENTS[_shield_index % SHIELD_ELEMENTS.size()]
 	_shield_index += 1
 	if health_comp != null:
@@ -261,9 +320,26 @@ func check_shield_broken() -> bool:
 	return false
 
 
+func notify_shield_shattered(tag: String = "boss_elemental_shield") -> void:
+	if _shield_shatter_emitted or _is_dying:
+		return
+	_shield_shatter_emitted = true
+	EventBus.shield_broken.emit(global_position, self, tag)
+	EventBus.hitstop_requested.emit(0.10, 0.05)
+	EventBus.camera_shake_requested.emit(8.5, 0.22)
+
+
+func crack_shield(duration: float = 4.0) -> void:
+	super.crack_shield(duration)
+	if shield_element != ElementalComponent.Element.NONE:
+		_shield_broken_flag = true
+		notify_shield_shattered("crack_shield")
+
+
 func apply_lightning_strike(raw_dmg: float, grade: String = "OK") -> void:
 	if grade == "PERFECT" and shield_element != ElementalComponent.Element.NONE:
 		_shield_broken_flag = true
+		notify_shield_shattered("perfect_lightning")
 	super.apply_lightning_strike(raw_dmg, grade)
 
 
@@ -272,22 +348,74 @@ func _on_reaction_triggered(world_pos: Vector2, _reaction_id: String, _disp: Str
 		return
 	if target == self or world_pos.distance_to(global_position) <= hit_radius + 48.0:
 		_shield_broken_flag = true
+		notify_shield_shattered("elemental_reaction")
 
 
 func _physics_process(delta: float) -> void:
 	if summon_cooldown_timer > 0.0:
 		summon_cooldown_timer = maxf(0.0, summon_cooldown_timer - delta)
+	if _p2_flash_timer > 0.0:
+		_p2_flash_timer = maxf(0.0, _p2_flash_timer - delta)
+
 	var rot_mult := 1.6 if is_phase_2() else 1.0
 	if is_staggered:
 		rot_mult = 0.2
 	_outer_rot += delta * 0.7 * rot_mult
 	_inner_rot -= delta * 1.15 * rot_mult
 	_sat_rot += delta * 1.8 * rot_mult
+
+	if _sat_trails.size() != 4:
+		_sat_trails = [[], [], [], []]
+	for i in range(4):
+		var ang := _sat_rot + float(i) * (PI * 0.5)
+		var sat_pos := Vector2.from_angle(ang) * (hit_radius + 18.0)
+		var trail: Array = _sat_trails[i]
+		trail.append(sat_pos)
+		while trail.size() > 4:
+			trail.pop_front()
+
+	if is_staggered and not _is_dying:
+		_stagger_arc_timer -= delta
+		if _stagger_arc_timer <= 0.0:
+			_stagger_arc_timer = 0.18
+			_emit_stagger_shatter_arcs()
+	else:
+		_stagger_arc_timer = 0.0
+
 	super._physics_process(delta)
 
 
+func _emit_stagger_shatter_arcs() -> void:
+	var vfx_mgr := get_node_or_null("/root/VFXManager")
+	if vfx_mgr == null:
+		return
+	var base_ang := randf_range(0.0, TAU)
+	for i in range(2):
+		var ang := base_ang + float(i) * PI + randf_range(-0.45, 0.45)
+		var from_p := global_position + Vector2.from_angle(ang) * (hit_radius * 0.45)
+		var to_p := global_position + Vector2.from_angle(ang + randf_range(-0.35, 0.35)) * (hit_radius + randf_range(14.0, 30.0))
+		var arc_col := Color(0.95, 0.78, 0.36, 0.96) if (i % 2 == 0) else Color(0.76, 0.50, 1.0, 0.95)
+		if vfx_mgr.has_method("spawn_fractal_arc"):
+			vfx_mgr.call("spawn_fractal_arc", from_p, to_p, arc_col, 0.16, 1.9, 9.0, 8)
+	if vfx_mgr.has_method("spawn_shard"):
+		var sp_ang := randf_range(0.0, TAU)
+		var sp_col := Color(0.96, 0.80, 0.38, 0.95) if randf() < 0.5 else Color(0.78, 0.54, 1.0, 0.94)
+		vfx_mgr.call(
+			"spawn_shard",
+			global_position + Vector2.from_angle(sp_ang) * (hit_radius * 0.65),
+			Vector2.from_angle(sp_ang) * randf_range(90.0, 155.0),
+			randf_range(3.6, 5.2),
+			sp_col,
+			0.24,
+			SHARD_SHAPE_SPARK,
+			6.0,
+			0.0,
+			8
+		)
+
+
 func fire_radial_barrage(count: int, speed: float, angle_offset: float, dmg: float) -> void:
-	var col := Color(2.5, 0.75, 2.8, 1.0) if is_phase_2() else Color(2.2, 0.55, 2.4, 1.0)
+	var col := Color(0.96, 0.42, 0.96, 1.0) if is_phase_2() else Color(0.90, 0.34, 0.88, 1.0)
 	for i in range(count):
 		var ang := angle_offset + (TAU / float(count)) * float(i)
 		var dir := Vector2.from_angle(ang)
@@ -299,7 +427,7 @@ func fire_aimed_burst(count: int, speed: float, dmg: float) -> void:
 	var base_ang := 0.0
 	if player != null and is_instance_valid(player):
 		base_ang = (player.global_position - global_position).angle()
-	var col := ElementalComponent.get_element_color(shield_element) if shield_element != ElementalComponent.Element.NONE else Color(2.4, 0.65, 2.4, 1.0)
+	var col := ElementalComponent.get_element_color(shield_element) if shield_element != ElementalComponent.Element.NONE else Color(0.92, 0.38, 0.90, 1.0)
 	var half := float(count - 1) * 0.5
 	for i in range(count):
 		var ang := base_ang + (float(i) - half) * 0.24
@@ -375,39 +503,68 @@ func summon_swarmer_adds(max_spawn: int = 2) -> void:
 					add.setup(swarmer_data)
 
 
-func _draw_body() -> void:
+func _draw_body(canvas: Node2D = self) -> void:
 	var frozen := elemental_comp != null and elemental_comp.is_frozen()
 	var p2 := is_phase_2()
+	_draw_ground_shadow(canvas, hit_radius * 0.92, hit_radius * 0.62)
 
-	# 外层旋转八边形
+	# 外层黑曜紫晶旋转八边形
 	var outer_pts := _make_octagon_points(hit_radius, _outer_rot)
 	var fill_col := body_color
-	if _hit_flash_timer > 0.0:
-		fill_col = Color(2.8, 2.8, 2.8, 1.0)
-	elif frozen:
-		fill_col = Color(0.7, 2.0, 2.9, 0.95)
+	if frozen:
+		fill_col = Color(0.48, 0.78, 0.92, 0.96)
 	elif is_staggered:
-		fill_col = Color(0.8, 0.65, 1.2, 0.85)
+		fill_col = Color(0.56, 0.48, 0.70, 0.90)
 	elif p2:
-		fill_col = Color(2.1, 0.35, 2.8, 0.95)
+		fill_col = Color(0.70, 0.24, 0.68, 0.96)
 
-	draw_colored_polygon(outer_pts, fill_col)
+	var line_col := Color(0.28, 0.56, 0.72, 1.0) if frozen else outline_color
+	var inner_frame_col := Color(0.88, 0.72, 0.38, 0.90)
+	var pupil_col := Color(0.92, 0.78, 0.42, 1.0) if not p2 else Color(0.94, 0.42, 0.52, 1.0)
+	if _p2_flash_timer > 0.0:
+		var flash_pulse := 0.5 + 0.5 * sin(_p2_flash_timer * 42.0)
+		var flash_t := clampf(_p2_flash_timer / 0.65, 0.0, 1.0)
+		fill_col = fill_col.lerp(Color(0.92, 0.24, 0.38, 0.98), flash_pulse * flash_t * 0.65)
+		if not frozen:
+			line_col = line_col.lerp(Color(0.98, 0.32, 0.46, 1.0), flash_pulse * flash_t * 0.75)
+		inner_frame_col = inner_frame_col.lerp(Color(1.0, 0.88, 0.78, 1.0), flash_pulse * flash_t)
+		pupil_col = pupil_col.lerp(Color(1.0, 0.92, 0.86, 1.0), flash_pulse * flash_t)
+
+	canvas.draw_colored_polygon(outer_pts, fill_col)
 	var outer_loop := PackedVector2Array(outer_pts)
 	outer_loop.append(outer_pts[0])
-	draw_polyline(outer_loop, outline_color, 3.0)
+	canvas.draw_polyline(outer_loop, line_col, 3.0)
 
-	# 内层反向旋转八边形
+	# 内层反向旋转古铜金八角符文框 + 中心核心瞳孔
 	var inner_pts := _make_octagon_points(hit_radius * 0.56, _inner_rot)
 	var inner_loop := PackedVector2Array(inner_pts)
 	inner_loop.append(inner_pts[0])
-	draw_polyline(inner_loop, Color(2.4, 1.9, 3.5, 0.95), 2.2)
+	canvas.draw_polyline(inner_loop, inner_frame_col, 2.0)
+	canvas.draw_circle(Vector2.ZERO, hit_radius * 0.22, Color(0.10, 0.08, 0.14, 1.0))
+	canvas.draw_circle(Vector2.ZERO, hit_radius * 0.12, pupil_col)
 
-	# 4 颗公转卫星
+
+func _draw_combat_overlays() -> void:
+	# 4 颗公转卫星渐隐短弧尾迹（带深墨衬边）
+	for i in range(mini(4, _sat_trails.size())):
+		var trail: Array = _sat_trails[i]
+		if trail.size() >= 2:
+			var seg_count := trail.size() - 1
+			for j in range(seg_count):
+				var p0: Vector2 = trail[j]
+				var p1: Vector2 = trail[j + 1]
+				var frac := float(j + 1) / float(seg_count)
+				var w := lerpf(1.4, 4.2, frac)
+				var a := lerpf(0.18, 0.68, frac)
+				draw_line(p0, p1, Color(0.07, 0.06, 0.09, a * 0.85), w + 1.8, true)
+				draw_line(p0, p1, Color(0.76, 0.50, 0.92, a), w, true)
+
+	# 4 颗公转卫星（带深墨描边）
 	for i in range(4):
 		var ang := _sat_rot + float(i) * (PI * 0.5)
 		var sat_pos := Vector2.from_angle(ang) * (hit_radius + 18.0)
-		draw_circle(sat_pos, 7.0, Color(1.8, 1.1, 3.2, 0.95))
-		draw_arc(sat_pos, 9.5, 0.0, TAU, 16, outline_color, 1.5)
+		draw_circle(sat_pos, 5.5, Color(0.72, 0.48, 0.86, 0.95))
+		draw_arc(sat_pos, 5.5, 0.0, TAU, 14, Color(0.07, 0.06, 0.09, 1.0), 1.8)
 
 	# 元素护盾外环
 	if shield_element != ElementalComponent.Element.NONE:
@@ -415,11 +572,11 @@ func _draw_body() -> void:
 		var shield_pts := _make_octagon_points(hit_radius + 13.0, -_outer_rot * 0.5)
 		var shield_loop := PackedVector2Array(shield_pts)
 		shield_loop.append(shield_pts[0])
-		draw_polyline(shield_loop, Color(s_col.r, s_col.g, s_col.b, 0.95), 4.0)
+		draw_polyline(shield_loop, Color(s_col.r, s_col.g, s_col.b, 0.90), 3.0)
 
 	# 虚弱提示裂纹
 	if is_staggered:
-		draw_arc(Vector2.ZERO, hit_radius + 10.0, 0.0, TAU, 16, Color(2.8, 2.8, 1.1, 0.8), 2.0)
+		draw_arc(Vector2.ZERO, hit_radius + 10.0, 0.0, TAU, 16, Color(0.92, 0.78, 0.38, 0.80), 2.0)
 
 
 static func _make_octagon_points(radius: float, rot: float) -> PackedVector2Array:

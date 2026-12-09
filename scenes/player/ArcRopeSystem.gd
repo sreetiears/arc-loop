@@ -43,11 +43,22 @@ var _last_min_gap: float = -1.0
 var _last_cut_pos: Vector2 = Vector2.ZERO
 var _cut_fx_timer: float = 0.0
 
+const MAX_LOCAL_ZAPS: int = 10
+const HIT_NODE_PULSE_TTL: float = 0.14
+const HIT_NODE_MATCH_RADIUS_SQ: float = 64.0
+const MAX_HIT_NODE_PULSES: int = 64
+
 # 细碎电弧视觉反馈：{ "from": Vector2, "to": Vector2, "ttl": float }
 var _active_zaps: Array[Dictionary] = []
+# 判定点命中膨胀反馈：{ "pos": Vector2, "ttl": float, "max_ttl": float }
+var _node_hit_pulses: Array[Dictionary] = []
 
 var _outer_line: Line2D
 var _core_line: Line2D
+var _rope_texture: ImageTexture
+var _outer_mat: ShaderMaterial
+var _core_mat: ShaderMaterial
+var _cached_vfx_manager: Node
 
 
 func _ready() -> void:
@@ -55,28 +66,72 @@ func _ready() -> void:
 	global_position = Vector2.ZERO
 	z_index = 10
 
+	var tex_img := Image.create(16, 4, false, Image.FORMAT_RGBA8)
+	tex_img.fill(Color.WHITE)
+	_rope_texture = ImageTexture.create_from_image(tex_img)
+
+	var rope_shader: Shader = null
+	if ResourceLoader.exists("res://shaders/arc_rope.gdshader"):
+		rope_shader = load("res://shaders/arc_rope.gdshader") as Shader
+
 	_outer_line = Line2D.new()
-	_outer_line.width = 12.0
+	_outer_line.width = 6.5
 	_outer_line.joint_mode = Line2D.LINE_JOINT_ROUND
 	_outer_line.begin_cap_mode = Line2D.LINE_CAP_ROUND
 	_outer_line.end_cap_mode = Line2D.LINE_CAP_ROUND
-	_outer_line.default_color = Color(0.35, 0.85, 2.6, 0.45)
+	_outer_line.default_color = Color(0.28, 0.62, 0.92, 0.16)
+	_outer_line.texture = _rope_texture
+	_outer_line.texture_mode = Line2D.LINE_TEXTURE_TILE
+	_outer_line.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
+	if rope_shader != null:
+		_outer_mat = ShaderMaterial.new()
+		_outer_mat.shader = rope_shader
+		_outer_mat.set_shader_parameter("is_core", 0.0)
+		_outer_mat.set_shader_parameter("flow_speed", 3.8)
+		_outer_mat.set_shader_parameter("pulse_freq", 0.14)
+		_outer_mat.set_shader_parameter("jitter_amp", 0.10)
+		_outer_mat.set_shader_parameter("conduit_boost", 0.0)
+		_outer_line.material = _outer_mat
 	add_child(_outer_line)
 
 	_core_line = Line2D.new()
-	_core_line.width = 3.5
+	_core_line.width = 2.5
 	_core_line.joint_mode = Line2D.LINE_JOINT_ROUND
 	_core_line.begin_cap_mode = Line2D.LINE_CAP_ROUND
 	_core_line.end_cap_mode = Line2D.LINE_CAP_ROUND
-	_core_line.default_color = Color(1.4, 2.2, 3.4, 1.0)
+	_core_line.default_color = Color(0.55, 0.88, 1.0, 0.96)
+	_core_line.texture = _rope_texture
+	_core_line.texture_mode = Line2D.LINE_TEXTURE_TILE
+	_core_line.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
+	if rope_shader != null:
+		_core_mat = ShaderMaterial.new()
+		_core_mat.shader = rope_shader
+		_core_mat.set_shader_parameter("is_core", 1.0)
+		_core_mat.set_shader_parameter("flow_speed", 4.2)
+		_core_mat.set_shader_parameter("pulse_freq", 0.14)
+		_core_mat.set_shader_parameter("jitter_amp", 0.08)
+		_core_mat.set_shader_parameter("conduit_boost", 0.0)
+		_core_line.material = _core_mat
 	add_child(_core_line)
 
+	_refresh_conduit_shader_params()
+
+	if GameManager != null:
+		hold_mode = GameManager.rope_hold_mode
 	EventBus.rope_mode_changed.emit(hold_mode)
+
+
+func _exit_tree() -> void:
+	_active_zaps.clear()
+	_node_hit_pulses.clear()
+	_sync_vfx_fractal_budget(0)
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("toggle_rope_mode"):
 		hold_mode = not hold_mode
+		if GameManager != null:
+			GameManager.set_rope_hold_mode(hold_mode)
 		EventBus.rope_mode_changed.emit(hold_mode)
 		if not hold_mode and not is_emitting and _overheat_timer <= 0.0:
 			_start_rope()
@@ -93,6 +148,21 @@ func _physics_process(delta: float) -> void:
 		_cut_fx_timer = maxf(0.0, _cut_fx_timer - delta)
 	if _conduit_timer > 0.0:
 		_conduit_timer = maxf(0.0, _conduit_timer - delta)
+
+	# 先衰减既有电弧与命中脉冲寿命，确保本帧 _process_node_tick() 新生成的特效必能存活至 _draw()
+	var zaps_changed := false
+	for i in range(_active_zaps.size() - 1, -1, -1):
+		_active_zaps[i]["ttl"] = float(_active_zaps[i]["ttl"]) - delta
+		if float(_active_zaps[i]["ttl"]) <= 0.0:
+			_active_zaps.remove_at(i)
+			zaps_changed = true
+	if zaps_changed:
+		_sync_vfx_fractal_budget()
+
+	for i in range(_node_hit_pulses.size() - 1, -1, -1):
+		_node_hit_pulses[i]["ttl"] = float(_node_hit_pulses[i]["ttl"]) - delta
+		if float(_node_hit_pulses[i]["ttl"]) <= 0.0:
+			_node_hit_pulses.remove_at(i)
 
 	if _overheat_timer > 0.0:
 		if is_emitting:
@@ -114,12 +184,7 @@ func _physics_process(delta: float) -> void:
 			_tick_timer -= tick_interval
 			_process_node_tick()
 
-	# 更新短暂细碎电弧寿命
-	for i in range(_active_zaps.size() - 1, -1, -1):
-		_active_zaps[i]["ttl"] = float(_active_zaps[i]["ttl"]) - delta
-		if float(_active_zaps[i]["ttl"]) <= 0.0:
-			_active_zaps.remove_at(i)
-
+	_refresh_conduit_shader_params()
 	queue_redraw()
 
 
@@ -138,7 +203,8 @@ func is_rope_active() -> bool:
 func activate_thunder_conduit(duration: float = 4.0) -> void:
 	_conduit_timer = maxf(_conduit_timer, duration)
 	if _outer_line != null:
-		_outer_line.default_color = Color(0.55, 1.35, 3.2, 0.65)
+		_outer_line.default_color = Color(0.38, 0.78, 0.96, 0.24)
+	_refresh_conduit_shader_params()
 	_emit_rope_debug()
 
 
@@ -217,6 +283,9 @@ func clear_rope() -> void:
 	trail_points.clear()
 	arc_nodes.clear()
 	_visited_pylons.clear()
+	_active_zaps.clear()
+	_node_hit_pulses.clear()
+	_sync_vfx_fractal_budget(0)
 	_preview_active = false
 	_last_turning_deg = 0.0
 	_last_min_gap = -1.0
@@ -287,10 +356,13 @@ func _rebuild_arc_nodes() -> void:
 
 
 func _process_node_tick() -> void:
-	if arc_nodes.is_empty():
+	if arc_nodes.is_empty() or not is_inside_tree():
+		return
+	var tree := get_tree()
+	if tree == null:
 		return
 
-	var enemies := get_tree().get_nodes_in_group("enemies")
+	var enemies := tree.get_nodes_in_group("enemies")
 	var r_sq := attack_radius * attack_radius
 
 	for node in enemies:
@@ -324,22 +396,37 @@ func _process_node_tick() -> void:
 				single_dmg *= 0.5
 			total_raw += single_dmg
 
-		if total_raw > 0.1 and enemy.has_method("apply_rope_tick"):
-			enemy.call("apply_rope_tick", total_raw, hits.size())
+		if total_raw > 0.1 and enemy.has_method("apply_rope_tick") and enemy.get("_is_dying") != true:
+			var hit_pos := enemy.global_position
+			var hit_points := hits.size()
+			for h in hits:
+				_record_hit_node_pulse(h["pos"] as Vector2, HIT_NODE_PULSE_TTL)
+			enemy.call("apply_rope_tick", total_raw, hit_points)
+			if not is_inside_tree():
+				return
+			EventBus.rope_tick_hit.emit(hit_pos, hit_points)
 
-		# 向最近 1~2 个判定点闪现细碎电弧反馈
-		var zap_count := mini(2, hits.size())
+		# 向最近 1 个判定点闪现细碎电弧反馈，受本地 <= 10 与 VFXManager <= 24 预算约束
+		var zap_count := mini(1, hits.size())
 		for z in range(zap_count):
+			if not _can_spawn_zap():
+				break
 			_active_zaps.append({
 				"from": hits[z]["pos"],
-				"to": enemy.global_position + Vector2(randf_range(-8.0, 8.0), randf_range(-8.0, 8.0)),
-				"ttl": 0.08,
+				"to": enemy.global_position + Vector2(randf_range(-6.0, 6.0), randf_range(-6.0, 6.0)),
+				"ttl": 0.09,
 			})
+			_sync_vfx_fractal_budget()
 
 	# 检查元素桩充能触发
-	for node in get_tree().get_nodes_in_group("pylons"):
+	if not is_inside_tree():
+		return
+	tree = get_tree()
+	if tree == null:
+		return
+	for node in tree.get_nodes_in_group("pylons"):
 		var pylon := node as ElementalPylon
-		if pylon == null or not is_instance_valid(pylon):
+		if pylon == null or not is_instance_valid(pylon) or not pylon.is_inside_tree():
 			continue
 		var closest_pos := Vector2.ZERO
 		var closest_d_sq := INF
@@ -351,16 +438,27 @@ func _process_node_tick() -> void:
 				closest_d_sq = d_sq
 				closest_pos = arc_pos
 		if closest_d_sq < INF:
-			if pylon.receive_electro_hit("arc_rope", false):
-				_active_zaps.append({
-					"from": closest_pos,
-					"to": pylon.global_position,
-					"ttl": 0.10,
-				})
+			var triggered := pylon.receive_electro_hit("arc_rope", false)
+			if not is_inside_tree():
+				return
+			if triggered:
+				_record_hit_node_pulse(closest_pos, HIT_NODE_PULSE_TTL)
+				if _can_spawn_zap():
+					_active_zaps.append({
+						"from": closest_pos,
+						"to": pylon.global_position,
+						"ttl": 0.10,
+					})
+					_sync_vfx_fractal_budget()
 
 	# 检查草种子超绽放引爆（80px）
+	if not is_inside_tree():
+		return
+	tree = get_tree()
+	if tree == null:
+		return
 	var core_r_sq := 80.0 * 80.0
-	for node in get_tree().get_nodes_in_group("dendro_cores"):
+	for node in tree.get_nodes_in_group("dendro_cores"):
 		var seed_node := node as Node2D
 		if seed_node == null or not is_instance_valid(seed_node):
 			continue
@@ -372,12 +470,17 @@ func _process_node_tick() -> void:
 				closest_pos = arc_pos
 				break
 		if hit_core and seed_node.has_method("trigger_hyperbloom"):
+			_record_hit_node_pulse(closest_pos, HIT_NODE_PULSE_TTL)
 			seed_node.call("trigger_hyperbloom", false)
-			_active_zaps.append({
-				"from": closest_pos,
-				"to": seed_node.global_position,
-				"ttl": 0.09,
-			})
+			if not is_inside_tree():
+				return
+			if _can_spawn_zap():
+				_active_zaps.append({
+					"from": closest_pos,
+					"to": seed_node.global_position,
+					"ttl": 0.09,
+				})
+				_sync_vfx_fractal_budget()
 
 
 func _check_and_trigger_closure() -> bool:
@@ -507,6 +610,7 @@ func _trigger_loop_with_polygon(loop_poly: PackedVector2Array, gap_dist: float, 
 func _reset_trail_after_closure(anchor_pos: Vector2) -> void:
 	trail_points.clear()
 	_visited_pylons.clear()
+	_node_hit_pulses.clear()
 	trail_points.append(anchor_pos)
 	_preview_active = false
 	_last_turning_deg = 0.0
@@ -572,14 +676,107 @@ func _sync_visual_lines(live_tip = null) -> void:
 	var pts := PackedVector2Array(trail_points)
 	if live_tip != null and not pts.is_empty():
 		pts.append(live_tip as Vector2)
+	var is_conduit := _conduit_timer > 0.0
 	if _outer_line != null:
 		_outer_line.default_color = (
-			Color(0.55, 1.35, 3.2, 0.65)
-			if _conduit_timer > 0.0
-			else Color(0.35, 0.85, 2.6, 0.45)
+			Color(0.38, 0.78, 0.96, 0.24)
+			if is_conduit
+			else Color(0.28, 0.62, 0.92, 0.16)
 		)
-	_outer_line.points = pts
-	_core_line.points = pts
+		_outer_line.points = pts
+	if _core_line != null:
+		_core_line.default_color = (
+			Color(0.68, 0.94, 1.0, 0.98)
+			if is_conduit
+			else Color(0.55, 0.88, 1.0, 0.96)
+		)
+		_core_line.points = pts
+	_refresh_conduit_shader_params()
+
+
+func _refresh_conduit_shader_params() -> void:
+	var is_conduit := _conduit_timer > 0.0
+	var boost := 1.0 if is_conduit else 0.0
+	if _outer_mat != null:
+		_outer_mat.set_shader_parameter("flow_speed", 6.8 if is_conduit else 3.8)
+		_outer_mat.set_shader_parameter("conduit_boost", boost)
+	if _core_mat != null:
+		_core_mat.set_shader_parameter("flow_speed", 7.6 if is_conduit else 4.2)
+		_core_mat.set_shader_parameter("conduit_boost", boost)
+
+
+func _get_vfx_manager() -> Node:
+	if _cached_vfx_manager != null and is_instance_valid(_cached_vfx_manager):
+		return _cached_vfx_manager
+	if is_inside_tree():
+		var tree := get_tree()
+		if tree != null and tree.root != null:
+			_cached_vfx_manager = tree.root.get_node_or_null("VFXManager")
+			return _cached_vfx_manager
+	return null
+
+
+func _can_spawn_zap() -> bool:
+	if _active_zaps.size() >= MAX_LOCAL_ZAPS:
+		return false
+	var vfx := _get_vfx_manager()
+	if vfx != null and vfx.has_method("can_spawn_fractal_arc"):
+		return bool(vfx.call("can_spawn_fractal_arc"))
+	return true
+
+
+func _sync_vfx_fractal_budget(override_count: int = -1) -> void:
+	var vfx := _get_vfx_manager()
+	if vfx != null and vfx.has_method("set_external_fractal_arc_count"):
+		var count := override_count if override_count >= 0 else _active_zaps.size()
+		vfx.call("set_external_fractal_arc_count", "arc_rope_" + str(get_instance_id()), count)
+
+
+func _record_hit_node_pulse(world_pos: Vector2, duration: float) -> void:
+	for i in range(_node_hit_pulses.size()):
+		var p: Vector2 = _node_hit_pulses[i]["pos"]
+		if p.distance_squared_to(world_pos) <= 16.0:
+			_node_hit_pulses[i]["pos"] = world_pos
+			_node_hit_pulses[i]["ttl"] = maxf(float(_node_hit_pulses[i]["ttl"]), duration)
+			_node_hit_pulses[i]["max_ttl"] = maxf(float(_node_hit_pulses[i]["max_ttl"]), duration)
+			return
+	if _node_hit_pulses.size() >= MAX_HIT_NODE_PULSES:
+		_node_hit_pulses.remove_at(0)
+	_node_hit_pulses.append({
+		"pos": world_pos,
+		"ttl": duration,
+		"max_ttl": duration,
+	})
+
+
+func _get_hit_pulse_strength_at(node_pos: Vector2) -> float:
+	var best_t := 0.0
+	for pulse in _node_hit_pulses:
+		var p: Vector2 = pulse["pos"]
+		if node_pos.distance_squared_to(p) <= HIT_NODE_MATCH_RADIUS_SQ:
+			var max_ttl := maxf(0.01, float(pulse["max_ttl"]))
+			var t := clampf(float(pulse["ttl"]) / max_ttl, 0.0, 1.0)
+			if t > best_t:
+				best_t = t
+	return best_t
+
+
+static func _build_jittered_zap_points(a: Vector2, b: Vector2, segs: int = 4) -> PackedVector2Array:
+	var diff := b - a
+	var dist := diff.length()
+	if dist < 4.0:
+		return PackedVector2Array([a, b])
+	var perp := Vector2(-diff.y, diff.x) / dist
+	var jitter_scale := clampf(dist * 0.14, 4.0, 11.0)
+	var pts := PackedVector2Array()
+	pts.append(a)
+	for s in range(1, segs):
+		var frac := float(s) / float(segs)
+		var env := sin(frac * PI)
+		var pt := a.lerp(b, frac) + perp * randf_range(-jitter_scale, jitter_scale) * env
+		pts.append(pt)
+	pts.append(b)
+	return pts
 
 
 func _emit_rope_debug() -> void:
@@ -587,30 +784,52 @@ func _emit_rope_debug() -> void:
 
 
 func _draw() -> void:
-	# 1. 绘制固定步长电珠判定点
-	var node_col := Color(1.1, 2.2, 3.5, 0.95) if _conduit_timer > 0.0 else Color(0.85, 1.8, 3.2, 0.95)
+	# 1. 绘制固定步长电珠判定点（近期命中目标时膨胀至 4.2px 并点亮纯白内芯）
+	var is_conduit := _conduit_timer > 0.0
+	var node_col := Color(0.75, 0.98, 1.0, 0.60) if is_conduit else Color(0.62, 0.90, 1.0, 0.45)
 	for i in range(arc_nodes.size()):
 		var p := arc_nodes[i]
-		draw_circle(p, 4.2, node_col)
+		var pulse_t := _get_hit_pulse_strength_at(p)
+		var radius := lerpf(2.2, 4.2, pulse_t)
+		var draw_col := node_col.lerp(Color(0.84, 0.97, 1.0, 0.92), pulse_t)
+		draw_circle(p, radius, draw_col)
+		if pulse_t > 0.02:
+			draw_circle(p, lerpf(1.0, 2.1, pulse_t), Color(0.97, 0.99, 1.0, 0.95 * pulse_t))
 
-	# 2. 绘制细碎电弧跳跃线
+	# 2. 绘制 4~5 点分形细碎电弧跳跃线
 	for zap in _active_zaps:
 		var a: Vector2 = zap["from"]
 		var b: Vector2 = zap["to"]
-		var mid := (a + b) * 0.5 + Vector2(randf_range(-12.0, 12.0), randf_range(-12.0, 12.0))
-		draw_polyline(PackedVector2Array([a, mid, b]), Color(1.1, 2.0, 3.5, 0.95), 2.2)
+		var ttl_ratio := clampf(float(zap["ttl"]) / 0.10, 0.25, 1.0)
+		var zap_pts := _build_jittered_zap_points(a, b, 4)
+		draw_polyline(zap_pts, Color(0.64, 0.91, 1.0, 0.72 * ttl_ratio), 1.4, true)
 
-	# 3. 绘制准闭合预测封口虚线
+	# 3. 绘制准闭合张力预告虚线与收缩磁吸靶点环
 	if _preview_active:
-		draw_dashed_line(_preview_from, _preview_to, Color(1.4, 0.9, 3.2, 0.85), 2.5, 9.0)
+		var angle_denom := maxf(1.0, min_turning_deg - preview_turning_deg)
+		var angle_factor := clampf((_last_turning_deg - preview_turning_deg) / angle_denom, 0.0, 1.0)
+		var eff_max_gap := get_effective_max_closure_gap()
+		var gap_factor := 1.0
+		if eff_max_gap < preview_max_gap:
+			gap_factor = clampf((preview_max_gap - _last_min_gap) / maxf(1.0, preview_max_gap - eff_max_gap), 0.0, 1.0)
+		var closure_progress := clampf(angle_factor * 0.45 + gap_factor * 0.55, 0.0, 1.0)
+		var dash_spacing := lerpf(12.0, 4.5, closure_progress)
+		var line_w := lerpf(2.0, 3.0, closure_progress)
+		var preview_alpha := lerpf(0.45, 0.95, closure_progress)
+		var preview_col := Color(0.68, 0.52, 1.0, preview_alpha).lerp(Color(0.76, 0.97, 1.0, preview_alpha), closure_progress)
+		draw_dashed_line(_preview_from, _preview_to, preview_col, line_w, dash_spacing)
+		var pulse_wave := 0.5 + 0.5 * sin(float(Time.get_ticks_msec()) * 0.016)
+		var ring_r := lerpf(14.0, 5.5, closure_progress) + (1.0 - closure_progress) * 2.0 * pulse_wave
+		draw_arc(_preview_to, ring_r, 0.0, TAU, 20, preview_col, lerpf(1.4, 2.2, closure_progress))
+		draw_circle(_preview_to, lerpf(2.0, 3.6, closure_progress), Color(0.92, 0.98, 1.0, preview_alpha))
 
 	# 4. 断线过热警报提示
 	if _cut_fx_timer > 0.0:
 		var t := clampf(_cut_fx_timer / 0.45, 0.0, 1.0)
-		draw_arc(_last_cut_pos, lerpf(12.0, 56.0, 1.0 - t), 0.0, TAU, 24, Color(3.0, 0.45, 0.55, t), 3.0)
+		draw_arc(_last_cut_pos, lerpf(12.0, 48.0, 1.0 - t), 0.0, TAU, 24, Color(1.0, 0.36, 0.42, t * 0.75), 2.0)
 	if _overheat_timer > 0.0 and get_parent() is Node2D:
 		var p_pos := (get_parent() as Node2D).global_position
-		draw_arc(p_pos, 30.0, -PI * 0.5, -PI * 0.5 + TAU * clampf(_overheat_timer, 0.0, 1.0), 20, Color(2.8, 0.35, 0.45, 0.9), 2.8)
+		draw_arc(p_pos, 28.0, -PI * 0.5, -PI * 0.5 + TAU * clampf(_overheat_timer, 0.0, 1.0), 20, Color(1.0, 0.34, 0.40, 0.80), 2.2)
 
 
 static func _compute_polyline_length(pts: Array[Vector2], start_idx: int, end_idx: int) -> float:

@@ -1,9 +1,116 @@
 extends Node2D
-## Stage 3 单屏地下城房间：加载 RoomConfig、构建墙体/几何柱体、部署野生元素桩、对象池管理、波次刷怪、传送门与 Draft 流程。
+## 单屏地下城房间：加载 RoomConfig、动态网格脉冲背景、柱体掩体、野生元素桩、对象池管理、波次刷怪、双传送门与 Draft 流程。
 
 const PLAYER_SCENE_PATH: String = "res://scenes/player/Player.tscn"
 const ENEMY_PROJECTILE_PATH: String = "res://scenes/enemies/EnemyProjectile.tscn"
 const DAMAGE_POPUP_SCRIPT_PATH: String = "res://scenes/world/DamagePopup.gd"
+const GRID_SHADER_PATH: String = "res://shaders/grid_bg.gdshader"
+const TORCH_INK_COLOR: Color = Color(0.07, 0.06, 0.09, 1.0)
+const AMBIENT_DUST_COUNT: int = 18
+
+
+class TorchGlowLayer extends Node2D:
+	var room: Node2D = null
+
+	func _draw() -> void:
+		if room == null or not is_instance_valid(room):
+			return
+		var anchors: Array = room.get("_torch_anchors")
+		var t: float = float(room.get("_ambient_time"))
+		for anchor in anchors:
+			if not (anchor is Dictionary):
+				continue
+			var pos: Vector2 = anchor.get("pos", Vector2.ZERO)
+			var inward: Vector2 = anchor.get("inward", Vector2.DOWN)
+			var phase: float = float(anchor.get("phase", 0.0))
+			var flicker: float = 0.88 + 0.12 * (0.5 + 0.5 * sin(t * 7.2 + phase) * cos(t * 4.3 + phase * 1.7))
+			var glow_center: Vector2 = pos + inward * 28.0
+			draw_circle(glow_center, 78.0 * (0.96 + 0.04 * flicker), Color(0.96, 0.50, 0.16, minf(0.16, 0.065 * flicker)))
+			draw_circle(glow_center, 48.0 * (0.95 + 0.05 * flicker), Color(0.98, 0.56, 0.18, minf(0.16, 0.11 * flicker)))
+			draw_circle(glow_center, 24.0 * (0.94 + 0.06 * flicker), Color(1.0, 0.66, 0.24, minf(0.16, 0.155 * flicker)))
+
+
+class AmbientDustLayer extends Node2D:
+	var room: Node2D = null
+
+	func _draw() -> void:
+		if room == null or not is_instance_valid(room):
+			return
+		var dust: Array = room.get("_ambient_dust")
+		var t: float = float(room.get("_ambient_time"))
+		for mote in dust:
+			if not (mote is Dictionary):
+				continue
+			var pos: Vector2 = mote.get("pos", Vector2.ZERO)
+			var sz: float = float(mote.get("size", 2.4))
+			var ph: float = float(mote.get("phase", 0.0))
+			var base_a: float = float(mote.get("alpha", 0.16))
+			var a: float = clampf(base_a * (0.88 + 0.12 * sin(t * 1.6 + ph)), 0.12, 0.22)
+			draw_circle(pos, sz + 0.9, Color(0.07, 0.06, 0.09, a * 0.65))
+			draw_circle(pos, sz, Color(0.76, 0.72, 0.66, a))
+
+
+class TorchDecorLayer extends Node2D:
+	var room: Node2D = null
+
+	func _draw() -> void:
+		if room == null or not is_instance_valid(room):
+			return
+		var anchors: Array = room.get("_torch_anchors")
+		var t: float = float(room.get("_ambient_time"))
+		var iron_fill := Color(0.24, 0.22, 0.27, 1.0)
+		var iron_rim := Color(0.36, 0.33, 0.40, 1.0)
+		var ink := Color(0.07, 0.06, 0.09, 1.0)
+
+		for anchor in anchors:
+			if not (anchor is Dictionary):
+				continue
+			var pos: Vector2 = anchor.get("pos", Vector2.ZERO)
+			var inward: Vector2 = anchor.get("inward", Vector2.DOWN)
+			var phase: float = float(anchor.get("phase", 0.0))
+			var tangent := Vector2(-inward.y, inward.x)
+
+			# 铁质火把壁架（深墨描边 + 哑光铁色填充 + 火把托碗）
+			var base_a := pos - tangent * 7.0 - inward * 2.0
+			var base_b := pos + tangent * 7.0 - inward * 2.0
+			var tip := pos + inward * 10.0
+			draw_line(base_a, base_b, ink, 5.5)
+			draw_line(base_a, base_b, iron_fill, 3.0)
+			draw_line(pos, tip, ink, 5.0)
+			draw_line(pos, tip, iron_fill, 2.8)
+			draw_circle(tip, 5.2, ink)
+			draw_circle(tip, 3.6, iron_rim)
+
+			# 摇曳的暖橙/暖黄火焰多边形
+			var flicker := sin(t * 9.5 + phase) * 1.8 + cos(t * 5.1 + phase * 0.7) * 0.8
+			var sway := cos(t * 6.8 + phase * 1.4) * 1.5
+			var flame_base := tip + Vector2(0.0, -2.0)
+			var outer_h := 12.5 + flicker
+			var outer_poly := PackedVector2Array([
+				flame_base + Vector2(-4.4, 1.0),
+				flame_base + Vector2(-3.2 + sway * 0.4, -outer_h * 0.52),
+				flame_base + Vector2(sway, -outer_h),
+				flame_base + Vector2(3.2 + sway * 0.4, -outer_h * 0.52),
+				flame_base + Vector2(4.4, 1.0),
+			])
+			var ink_poly := PackedVector2Array([
+				flame_base + Vector2(-5.8, 2.2),
+				flame_base + Vector2(-4.6 + sway * 0.4, -outer_h * 0.52),
+				flame_base + Vector2(sway, -outer_h - 1.8),
+				flame_base + Vector2(4.6 + sway * 0.4, -outer_h * 0.52),
+				flame_base + Vector2(5.8, 2.2),
+			])
+			var inner_h := 7.2 + flicker * 0.65
+			var inner_poly := PackedVector2Array([
+				flame_base + Vector2(-2.2, 0.4),
+				flame_base + Vector2(-1.6 + sway * 0.5, -inner_h * 0.5),
+				flame_base + Vector2(sway * 0.75, -inner_h),
+				flame_base + Vector2(1.6 + sway * 0.5, -inner_h * 0.5),
+				flame_base + Vector2(2.2, 0.4),
+			])
+			draw_colored_polygon(ink_poly, ink)
+			draw_colored_polygon(outer_poly, Color(0.95, 0.52, 0.16, 0.94))
+			draw_colored_polygon(inner_poly, Color(1.0, 0.86, 0.42, 0.96))
 
 @onready var camera: Camera2D = $Camera2D
 @onready var object_pool: ObjectPool = $ObjectPool
@@ -20,6 +127,13 @@ var arena_half_size: Vector2 = Vector2(760.0, 430.0)
 var _obstacle_rects: Array[Rect2] = []
 var _shake_intensity: float = 0.0
 var _shake_timer: float = 0.0
+var _shake_duration: float = 0.0
+var _shake_phase: float = 0.0
+
+var _grid_backdrop: ColorRect = null
+var _grid_material: ShaderMaterial = null
+var _pulse_strength: float = 0.0
+var _tension_level: float = 0.0
 
 var _current_wave_idx: int = 0
 var _wave_timer: float = 0.0
@@ -27,6 +141,16 @@ var _all_waves_spawned: bool = false
 var _room_cleared: bool = false
 var _spawned_enemy_count: int = 0
 var _floor_guide_labels: Array[Label] = []
+var _guide_anim_time: float = 0.0
+var _room1_loop_guided: bool = false
+var _pending_entry_heal: float = 0.0
+
+var _torch_glow_layer: TorchGlowLayer = null
+var _ambient_dust_layer: AmbientDustLayer = null
+var _torch_decor_layer: TorchDecorLayer = null
+var _torch_anchors: Array[Dictionary] = []
+var _ambient_dust: Array[Dictionary] = []
+var _ambient_time: float = 0.0
 
 
 func _ready() -> void:
@@ -42,8 +166,10 @@ func _ready() -> void:
 		_sync_player_health_on_enter()
 
 	_load_current_room_config()
+	_setup_grid_backdrop()
 	_setup_object_pools()
 	_build_walls_and_obstacles()
+	_setup_ambient_atmosphere()
 	_setup_portals()
 	_spawn_wild_pylons()
 	_setup_floor_guide_labels()
@@ -56,10 +182,20 @@ func _ready() -> void:
 	EventBus.player_health_changed.connect(_on_player_health_changed)
 	EventBus.player_died.connect(_on_player_died)
 	EventBus.boss_defeated.connect(_on_boss_defeated)
+	EventBus.loop_triggered.connect(_on_loop_triggered)
+	EventBus.pylon_charged.connect(_on_pylon_charged)
+	EventBus.boss_spawned.connect(_on_boss_spawned)
+	EventBus.bridge_created.connect(_on_bridge_created)
+	EventBus.rope_cut.connect(_on_rope_cut)
+	EventBus.shield_broken.connect(_on_shield_broken)
+	EventBus.pause_toggled.connect(_on_pause_toggled)
 
 	var is_boss := room_config != null and room_config.is_boss_room
 	var r_name := room_config.room_name if room_config != null else "Room %d" % GameManager.current_room_index
 	EventBus.room_loaded.emit(GameManager.current_room_index, r_name, is_boss, GameManager.is_endless_mode)
+	if player != null and is_instance_valid(player) and "current_health" in player and "max_health" in player:
+		EventBus.player_health_changed.emit(float(player.get("current_health")), float(player.get("max_health")))
+	_flush_pending_entry_heal_popup()
 
 	if hud != null:
 		var total_w := maxi(1, room_config.waves.size()) if room_config != null else 1
@@ -71,20 +207,43 @@ func _ready() -> void:
 	queue_redraw()
 
 
+func _exit_tree() -> void:
+	_reset_visual_feedback()
+
+
 func _process(delta: float) -> void:
+	if GameManager.is_paused or GameManager.current_state != GameManager.GameState.PLAYING:
+		if camera != null:
+			camera.offset = Vector2.ZERO
+		return
+
+	if _pulse_strength > 0.0:
+		_pulse_strength = maxf(0.0, _pulse_strength - delta * 2.2)
+		if _grid_material != null:
+			_grid_material.set_shader_parameter("pulse_strength", _pulse_strength)
+
 	if camera != null:
 		if _shake_timer > 0.0:
 			_shake_timer = maxf(0.0, _shake_timer - delta)
+			_shake_phase += delta * 62.0
+			var decay := clampf(_shake_timer / maxf(0.001, _shake_duration), 0.0, 1.0)
+			var amp := _shake_intensity * decay * decay
 			camera.offset = Vector2(
-				randf_range(-_shake_intensity, _shake_intensity),
-				randf_range(-_shake_intensity, _shake_intensity)
+				(sin(_shake_phase * 1.13) * 0.65 + sin(_shake_phase * 2.47) * 0.35) * amp,
+				(cos(_shake_phase * 1.37) * 0.65 + sin(_shake_phase * 2.91) * 0.35) * amp
 			)
+			if _shake_timer <= 0.0:
+				_shake_intensity = 0.0
+				_shake_duration = 0.0
+				camera.offset = Vector2.ZERO
 		else:
 			camera.offset = Vector2.ZERO
 
-	if GameManager.current_state != GameManager.GameState.PLAYING or GameManager.is_paused:
-		return
+	if room_config != null and room_config.show_floor_guide:
+		_guide_anim_time += delta
+		queue_redraw()
 
+	_update_ambient_atmosphere(delta)
 	_update_waves_and_clear(delta)
 
 
@@ -117,6 +276,16 @@ func spawn_pooled_enemy(enemy_id: String, pos: Vector2) -> Node:
 			hc.current_health = hc.max_health
 
 	_spawned_enemy_count += 1
+
+	var vfx_mgr := get_node_or_null("/root/VFXManager")
+	if vfx_mgr != null and vfx_mgr.has_method("spawn_summon_ring"):
+		var ring_radius := 34.0
+		if enemy.has_method("get_hit_radius"):
+			ring_radius = clampf(float(enemy.call("get_hit_radius")) * 1.75, 28.0, 96.0)
+		vfx_mgr.call("spawn_summon_ring", pos, ring_radius)
+	if enemy.has_method("play_spawn_bounce"):
+		enemy.call("play_spawn_bounce")
+
 	return enemy
 
 
@@ -376,7 +545,7 @@ func _setup_floor_guide_labels() -> void:
 	guide_top.size = Vector2(560.0, 28.0)
 	guide_top.z_index = 1
 	guide_top.add_theme_font_size_override("font_size", 15)
-	guide_top.add_theme_color_override("font_color", Color(0.55, 0.92, 1.0, 0.62))
+	guide_top.add_theme_color_override("font_color", Color(0.86, 0.80, 0.66, 0.72))
 	add_child(guide_top)
 	_floor_guide_labels.append(guide_top)
 
@@ -387,7 +556,7 @@ func _setup_floor_guide_labels() -> void:
 	guide_bottom.size = Vector2(560.0, 26.0)
 	guide_bottom.z_index = 1
 	guide_bottom.add_theme_font_size_override("font_size", 13)
-	guide_bottom.add_theme_color_override("font_color", Color(0.48, 0.80, 0.98, 0.55))
+	guide_bottom.add_theme_color_override("font_color", Color(0.76, 0.72, 0.62, 0.62))
 	add_child(guide_bottom)
 	_floor_guide_labels.append(guide_bottom)
 
@@ -577,9 +746,12 @@ func _sync_player_health_on_enter() -> void:
 	if suppress_heal:
 		GameManager.set("suppress_next_room_heal", false)
 	if GameManager.run_player_hp > 0.0:
-		var restored := clampf(GameManager.run_player_hp, 1.0, max_hp) if suppress_heal else minf(max_hp, GameManager.run_player_hp + 20.0)
+		var prev_hp := GameManager.run_player_hp
+		var restored := clampf(prev_hp, 1.0, max_hp) if suppress_heal else minf(max_hp, prev_hp + 20.0)
 		player.set("current_health", restored)
 		GameManager.run_player_hp = restored
+		if not suppress_heal and restored > prev_hp + 0.01:
+			_pending_entry_heal = restored - prev_hp
 	else:
 		GameManager.run_player_hp = max_hp
 	EventBus.player_health_changed.emit(float(player.get("current_health")), max_hp)
@@ -629,50 +801,340 @@ func _on_lunar_bolt_struck(world_pos: Vector2, damage: float, is_crit: bool) -> 
 func _on_camera_shake_requested(intensity: float, duration: float) -> void:
 	_shake_intensity = maxf(_shake_intensity, intensity)
 	_shake_timer = maxf(_shake_timer, duration)
+	_shake_duration = maxf(_shake_duration, maxf(0.01, duration))
+
+
+func _on_pause_toggled(paused: bool) -> void:
+	if paused and camera != null:
+		camera.offset = Vector2.ZERO
+
+
+func _setup_grid_backdrop() -> void:
+	if _grid_backdrop != null and is_instance_valid(_grid_backdrop):
+		_grid_backdrop.queue_free()
+
+	_grid_backdrop = ColorRect.new()
+	_grid_backdrop.name = "GridBackdrop"
+	_grid_backdrop.z_index = -10
+	_grid_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_grid_backdrop.focus_mode = Control.FOCUS_NONE
+	_grid_backdrop.position = -arena_half_size
+	_grid_backdrop.size = arena_half_size * 2.0
+	_grid_backdrop.color = Color(0.024, 0.036, 0.070, 1.0)
+
+	_grid_material = null
+	if ResourceLoader.exists(GRID_SHADER_PATH):
+		var shader := ResourceLoader.load(GRID_SHADER_PATH) as Shader
+		if shader != null:
+			_grid_material = ShaderMaterial.new()
+			_grid_material.shader = shader
+			_grid_backdrop.material = _grid_material
+
+	add_child(_grid_backdrop)
+	move_child(_grid_backdrop, 0)
+	_pulse_strength = 0.0
+	_tension_level = 0.0
+	if _grid_material != null:
+		_grid_material.set_shader_parameter("pulse_uv", Vector2(0.5, 0.5))
+		_grid_material.set_shader_parameter("pulse_strength", 0.0)
+		_grid_material.set_shader_parameter("tension_level", 0.0)
+
+
+func _world_to_pulse_uv(world_pos: Vector2) -> Vector2:
+	var hx := maxf(1.0, arena_half_size.x)
+	var hy := maxf(1.0, arena_half_size.y)
+	return Vector2(
+		clampf((world_pos.x + hx) / (2.0 * hx), 0.0, 1.0),
+		clampf((world_pos.y + hy) / (2.0 * hy), 0.0, 1.0)
+	)
+
+
+func _trigger_grid_pulse(world_pos: Vector2, strength: float = 1.0, new_tension: float = -1.0) -> void:
+	_pulse_strength = clampf(strength, 0.0, 1.0)
+	if new_tension >= 0.0:
+		_tension_level = clampf(new_tension, 0.0, 1.0)
+	if _grid_material != null:
+		_grid_material.set_shader_parameter("pulse_uv", _world_to_pulse_uv(world_pos))
+		_grid_material.set_shader_parameter("pulse_strength", _pulse_strength)
+		if new_tension >= 0.0:
+			_grid_material.set_shader_parameter("tension_level", _tension_level)
+
+
+func _reset_visual_feedback() -> void:
+	_shake_intensity = 0.0
+	_shake_timer = 0.0
+	_shake_duration = 0.0
+	_pulse_strength = 0.0
+	_tension_level = 0.0
+	_ambient_time = 0.0
+	if camera != null and is_instance_valid(camera):
+		camera.offset = Vector2.ZERO
+	if _grid_material != null:
+		_grid_material.set_shader_parameter("pulse_strength", 0.0)
+		_grid_material.set_shader_parameter("tension_level", 0.0)
+
+
+func _setup_ambient_atmosphere() -> void:
+	_torch_anchors.clear()
+	_ambient_dust.clear()
+	_ambient_time = 0.0
+
+	if _torch_glow_layer != null and is_instance_valid(_torch_glow_layer):
+		_torch_glow_layer.queue_free()
+	if _ambient_dust_layer != null and is_instance_valid(_ambient_dust_layer):
+		_ambient_dust_layer.queue_free()
+	if _torch_decor_layer != null and is_instance_valid(_torch_decor_layer):
+		_torch_decor_layer.queue_free()
+
+	var hw := arena_half_size.x
+	var hh := arena_half_size.y
+
+	# 6 盏对称内墙火把（顶部双火把 x = ±hw*0.72 避开 ±320 传送门，左右墙各两盏）
+	var anchor_defs: Array[Dictionary] = [
+		{"pos": Vector2(-hw * 0.72, -hh + 4.0), "inward": Vector2.DOWN, "phase": 0.4},
+		{"pos": Vector2(hw * 0.72, -hh + 4.0), "inward": Vector2.DOWN, "phase": 1.7},
+		{"pos": Vector2(-hw + 4.0, -hh * 0.48), "inward": Vector2.RIGHT, "phase": 2.9},
+		{"pos": Vector2(-hw + 4.0, hh * 0.48), "inward": Vector2.RIGHT, "phase": 4.1},
+		{"pos": Vector2(hw - 4.0, -hh * 0.48), "inward": Vector2.LEFT, "phase": 5.3},
+		{"pos": Vector2(hw - 4.0, hh * 0.48), "inward": Vector2.LEFT, "phase": 6.5},
+	]
+	for a_def in anchor_defs:
+		_torch_anchors.append(a_def)
+
+	# 固定容量预分配尘埃池（18 粒，无动态节点分配/GC）
+	var min_x := -hw + 28.0
+	var max_x := hw - 28.0
+	var min_y := -hh + 28.0
+	var max_y := hh - 28.0
+	var cols := 6
+	var rows := 3
+	for i in range(AMBIENT_DUST_COUNT):
+		var col_idx := i % cols
+		var row_idx := int(i / cols) % rows
+		var fx := (float(col_idx) + 0.5) / float(cols)
+		var fy := (float(row_idx) + 0.5) / float(rows)
+		var px := lerpf(min_x, max_x, fx) + sin(float(i) * 2.13) * 42.0
+		var py := lerpf(min_y, max_y, fy) + cos(float(i) * 1.79) * 34.0
+		px = clampf(px, min_x, max_x)
+		py = clampf(py, min_y, max_y)
+		var vx := sin(float(i) * 1.61 + 0.5) * 9.5
+		var vy := -7.5 - fmod(float(i) * 1.9, 6.5)
+		var sz := 2.0 + fmod(float(i) * 0.37, 1.5)
+		var ph := float(i) * 0.85
+		var alpha := 0.12 + fmod(float(i) * 0.023, 0.10)
+		_ambient_dust.append({
+			"pos": Vector2(px, py),
+			"vel": Vector2(vx, vy),
+			"size": sz,
+			"phase": ph,
+			"alpha": clampf(alpha, 0.12, 0.22),
+		})
+
+	_torch_glow_layer = TorchGlowLayer.new()
+	_torch_glow_layer.name = "TorchGlowLayer"
+	_torch_glow_layer.z_index = -5
+	_torch_glow_layer.room = self
+	add_child(_torch_glow_layer)
+
+	_ambient_dust_layer = AmbientDustLayer.new()
+	_ambient_dust_layer.name = "AmbientDustLayer"
+	_ambient_dust_layer.z_index = -4
+	_ambient_dust_layer.room = self
+	add_child(_ambient_dust_layer)
+
+	_torch_decor_layer = TorchDecorLayer.new()
+	_torch_decor_layer.name = "TorchDecorLayer"
+	_torch_decor_layer.z_index = 1
+	_torch_decor_layer.room = self
+	add_child(_torch_decor_layer)
+
+	_torch_glow_layer.queue_redraw()
+	_ambient_dust_layer.queue_redraw()
+	_torch_decor_layer.queue_redraw()
+
+
+func _update_ambient_atmosphere(delta: float) -> void:
+	_ambient_time += delta
+	var min_x := -arena_half_size.x + 28.0
+	var max_x := arena_half_size.x - 28.0
+	var min_y := -arena_half_size.y + 28.0
+	var max_y := arena_half_size.y - 28.0
+
+	for mote in _ambient_dust:
+		var pos: Vector2 = mote["pos"]
+		var vel: Vector2 = mote["vel"]
+		var ph: float = float(mote["phase"])
+		pos += vel * delta + Vector2(sin(_ambient_time * 0.9 + ph) * 6.0, cos(_ambient_time * 0.7 + ph * 1.3) * 4.0) * delta
+		if pos.x < min_x:
+			pos.x = max_x
+		elif pos.x > max_x:
+			pos.x = min_x
+		if pos.y < min_y:
+			pos.y = max_y
+		elif pos.y > max_y:
+			pos.y = min_y
+		mote["pos"] = pos
+
+	if _torch_glow_layer != null and is_instance_valid(_torch_glow_layer):
+		_torch_glow_layer.queue_redraw()
+	if _ambient_dust_layer != null and is_instance_valid(_ambient_dust_layer):
+		_ambient_dust_layer.queue_redraw()
+	if _torch_decor_layer != null and is_instance_valid(_torch_decor_layer):
+		_torch_decor_layer.queue_redraw()
+
+
+func get_ambient_stats() -> Dictionary:
+	return {
+		"torch_count": _torch_anchors.size(),
+		"dust_count": _ambient_dust.size(),
+		"torch_glow_z": _torch_glow_layer.z_index if (_torch_glow_layer != null and is_instance_valid(_torch_glow_layer)) else -5,
+		"dust_z": _ambient_dust_layer.z_index if (_ambient_dust_layer != null and is_instance_valid(_ambient_dust_layer)) else -4,
+		"torch_decor_z": _torch_decor_layer.z_index if (_torch_decor_layer != null and is_instance_valid(_torch_decor_layer)) else 1,
+	}
+
+
+func _flush_pending_entry_heal_popup() -> void:
+	if _pending_entry_heal <= 0.01:
+		return
+	var heal_amt := int(round(_pending_entry_heal))
+	_pending_entry_heal = 0.0
+	var pos := player.global_position + Vector2(0.0, -34.0) if (player != null and is_instance_valid(player)) else Vector2(0.0, 186.0)
+	var popup := _acquire_popup()
+	if popup != null:
+		popup.setup_reaction(pos, "+%d HP 回路修复" % heal_amt, Color(0.38, 0.92, 0.58, 1.0))
+
+
+func _on_loop_triggered(
+	polygon: PackedVector2Array,
+	_quality: float,
+	_circularity: float,
+	_closure_ratio: float,
+	_grade: String,
+	_multiplier: float,
+	_duration: float
+) -> void:
+	var centroid := Vector2.ZERO
+	if not polygon.is_empty():
+		for pt in polygon:
+			centroid += pt
+		centroid /= float(polygon.size())
+	elif player != null and is_instance_valid(player):
+		centroid = player.global_position
+	_trigger_grid_pulse(centroid, 1.0)
+
+	if room_config != null and room_config.show_floor_guide and not _room1_loop_guided:
+		_room1_loop_guided = true
+		if not _floor_guide_labels.is_empty() and is_instance_valid(_floor_guide_labels[0]):
+			var guide_top := _floor_guide_labels[0]
+			guide_top.text = "干得好！试着将雷绳绕过两根元素桩触发元素共鸣通道！"
+			guide_top.add_theme_color_override("font_color", Color(0.48, 0.95, 0.72, 0.95))
+			guide_top.modulate.a = 0.25
+			var tw := create_tween()
+			tw.tween_property(guide_top, "modulate:a", 1.0, 0.35).set_ease(Tween.EASE_OUT)
+
+
+func _on_pylon_charged(pylon: Node, _charges: int, _max_charges: int, is_ultimate: bool) -> void:
+	if is_ultimate and pylon is Node2D and is_instance_valid(pylon):
+		_trigger_grid_pulse((pylon as Node2D).global_position, 1.0)
+
+
+func _on_boss_spawned(boss: Node, _display_name: String, _max_hp: float) -> void:
+	var pos := (boss as Node2D).global_position if (boss is Node2D and is_instance_valid(boss)) else Vector2.ZERO
+	_trigger_grid_pulse(pos, 1.0, 0.55)
+
+
+func _on_bridge_created(bridge: Node, elem_a: int, elem_b: int, _recipe_id: String) -> void:
+	var mid := player.global_position if (player != null and is_instance_valid(player)) else Vector2.ZERO
+	var display_name := ""
+	if bridge != null and is_instance_valid(bridge):
+		var pa: Variant = bridge.get("pylon_a") if "pylon_a" in bridge else null
+		var pb: Variant = bridge.get("pylon_b") if "pylon_b" in bridge else null
+		if pa is Node2D and pb is Node2D and is_instance_valid(pa) and is_instance_valid(pb):
+			mid = ((pa as Node2D).global_position + (pb as Node2D).global_position) * 0.5
+		if "display_name" in bridge:
+			display_name = str(bridge.get("display_name"))
+	if display_name.is_empty():
+		var recipe := PylonLinkManager.get_recipe(elem_a, elem_b)
+		display_name = str(recipe.get("name", "元素共鸣通道"))
+	var col := ElementalComponent.get_element_color(elem_a).lerp(ElementalComponent.get_element_color(elem_b), 0.5)
+	var popup := _acquire_popup()
+	if popup != null:
+		popup.setup_reaction(mid, "通道: " + display_name, col)
+
+
+func _on_rope_cut(world_pos: Vector2, overheat_duration: float) -> void:
+	var popup := _acquire_popup()
+	if popup != null:
+		popup.setup_reaction(world_pos, "雷绳过热 %.1fs!" % overheat_duration, Color(1.0, 0.36, 0.62, 1.0))
+
+
+func _on_shield_broken(world_pos: Vector2, _enemy_node: Node, _source_tag: String) -> void:
+	var popup := _acquire_popup()
+	if popup != null:
+		popup.setup_reaction(world_pos + Vector2(0.0, -18.0), "护盾击破!", Color(0.55, 0.92, 1.0, 1.0))
 
 
 func _draw() -> void:
 	var hw := arena_half_size.x
 	var hh := arena_half_size.y
 
-	# 1. 深空地板底色与科技网格
-	draw_rect(Rect2(Vector2(-hw, -hh), Vector2(hw * 2.0, hh * 2.0)), Color(0.025, 0.038, 0.072, 1.0), true)
-
-	var grid_step := 76.0
-	var grid_col := Color(0.08, 0.14, 0.25, 0.62)
-	var x := -hw
-	while x <= hw:
-		draw_line(Vector2(x, -hh), Vector2(x, hh), grid_col, 1.0)
-		x += grid_step
-	var y := -hh
-	while y <= hh:
-		draw_line(Vector2(-hw, y), Vector2(hw, y), grid_col, 1.0)
-		y += grid_step
-
-	# 2. Room 1 地面动态引导虚线圆环
+	# 1. Room 1 地面动态引导虚线圆环与旋转引导点（粉笔羊皮纸质感）
 	if room_config != null and room_config.show_floor_guide:
 		var guide_r := 145.0
 		var segments := 36
-		var guide_col := Color(0.35, 1.35, 2.4, 0.42)
+		var guide_col := Color(0.82, 0.76, 0.62, 0.30)
 		for i in range(segments):
 			if i % 2 == 1:
 				continue
 			var a1 := (TAU / float(segments)) * float(i)
 			var a2 := (TAU / float(segments)) * float(i + 1)
-			draw_arc(Vector2.ZERO, guide_r, a1, a2, 4, guide_col, 2.2)
+			draw_arc(Vector2.ZERO, guide_r, a1, a2, 4, guide_col, 1.6)
 
-	# 3. 对称几何柱体视觉渲染
+		var pulse_angle := _guide_anim_time * 1.85
+		var pulse_pos := Vector2(cos(pulse_angle), sin(pulse_angle)) * guide_r
+		draw_circle(pulse_pos, 4.5, Color(0.92, 0.84, 0.64, 0.78))
+
+	# 2. 2.5D 地牢石柱（投影 + 石柱主体 + 顶面斜角 + 顶部高光 + 深墨描边）
 	for rect in _obstacle_rects:
-		draw_rect(rect, Color(0.07, 0.11, 0.20, 0.96), true)
-		draw_rect(rect, Color(0.38, 0.92, 1.9, 0.85), false, 2.5)
-		var inner := rect.grow(-8.0)
-		if inner.size.x > 4.0 and inner.size.y > 4.0:
-			draw_rect(inner, Color(0.22, 0.55, 1.2, 0.45), false, 1.2)
+		var shadow_rect := Rect2(rect.position + Vector2(4.0, 6.0), rect.size)
+		draw_rect(shadow_rect, Color(0.03, 0.02, 0.04, 0.38), true)
+		draw_rect(rect, Color(0.17, 0.15, 0.20, 1.0), true)
+		var cap_h := minf(rect.size.y * 0.68, rect.size.y - 6.0)
+		if cap_h > 4.0:
+			var cap_rect := Rect2(rect.position + Vector2(2.0, 2.0), Vector2(rect.size.x - 4.0, cap_h))
+			draw_rect(cap_rect, Color(0.25, 0.22, 0.29, 1.0), true)
+			draw_line(
+				rect.position + Vector2(2.0, 3.0),
+				rect.position + Vector2(rect.size.x - 2.0, 3.0),
+				Color(0.35, 0.31, 0.39, 1.0),
+				2.0
+			)
+		draw_rect(rect, Color(0.07, 0.06, 0.09, 1.0), false, 2.2)
 
-	# 4. 霓虹边界框
-	draw_rect(
-		Rect2(Vector2(-hw, -hh), Vector2(hw * 2.0, hh * 2.0)),
-		Color(0.35, 0.95, 2.2, 0.88),
-		false,
-		3.2
-	)
+	# 3. 2.5D 地牢石墙围栏（内墙地面投影 + 外厚石墙 + 等距砖缝 + 顶墙亮沿）
+	draw_rect(Rect2(Vector2(-hw, -hh), Vector2(hw * 2.0, 12.0)), Color(0.03, 0.02, 0.04, 0.34), true)
+	var wall_t := 22.0
+	var arena_rect := Rect2(Vector2(-hw, -hh), Vector2(hw * 2.0, hh * 2.0))
+	var wall_col := Color(0.19, 0.17, 0.22, 1.0)
+	var wall_top_col := Color(0.27, 0.24, 0.31, 1.0)
+	var ink_col := Color(0.07, 0.06, 0.09, 1.0)
+	var seam_col := Color(0.08, 0.07, 0.10, 0.65)
+	# 上/下/左/右石墙块
+	draw_rect(Rect2(Vector2(-hw - wall_t, -hh - wall_t), Vector2(hw * 2.0 + wall_t * 2.0, wall_t)), wall_top_col, true)
+	draw_rect(Rect2(Vector2(-hw - wall_t, hh), Vector2(hw * 2.0 + wall_t * 2.0, wall_t)), wall_col, true)
+	draw_rect(Rect2(Vector2(-hw - wall_t, -hh), Vector2(wall_t, hh * 2.0)), wall_col, true)
+	draw_rect(Rect2(Vector2(hw, -hh), Vector2(wall_t, hh * 2.0)), wall_col, true)
+	# 顶部石墙亮石沿线
+	draw_line(Vector2(-hw - wall_t, -hh - wall_t + 1.5), Vector2(hw + wall_t, -hh - wall_t + 1.5), Color(0.35, 0.31, 0.39, 1.0), 2.0)
+	# 等距 48px 石砖接缝
+	var x_seam := -hw
+	while x_seam < hw:
+		draw_line(Vector2(x_seam, -hh - wall_t), Vector2(x_seam, -hh), seam_col, 1.5)
+		draw_line(Vector2(x_seam, hh), Vector2(x_seam, hh + wall_t), seam_col, 1.5)
+		x_seam += 48.0
+	var y_seam := -hh
+	while y_seam < hh:
+		draw_line(Vector2(-hw - wall_t, y_seam), Vector2(-hw, y_seam), seam_col, 1.5)
+		draw_line(Vector2(hw, y_seam), Vector2(hw + wall_t, y_seam), seam_col, 1.5)
+		y_seam += 48.0
+	draw_rect(arena_rect, ink_col, false, 3.0)

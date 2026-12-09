@@ -58,19 +58,19 @@ static func get_element_name(elem: int) -> String:
 static func get_element_color(elem: int) -> Color:
 	match elem:
 		Element.ELECTRO:
-			return Color(1.0, 0.65, 2.8, 1.0)
+			return Color(0.60, 0.44, 0.88, 1.0)
 		Element.PYRO:
-			return Color(2.6, 0.72, 0.25, 1.0)
+			return Color(0.90, 0.40, 0.22, 1.0)
 		Element.HYDRO:
-			return Color(0.35, 1.35, 3.0, 1.0)
+			return Color(0.26, 0.58, 0.86, 1.0)
 		Element.CRYO:
-			return Color(0.75, 2.2, 3.0, 1.0)
+			return Color(0.48, 0.78, 0.88, 1.0)
 		Element.DENDRO:
-			return Color(0.45, 2.3, 0.75, 1.0)
+			return Color(0.34, 0.72, 0.40, 1.0)
 		Element.ANEMO:
-			return Color(0.45, 2.4, 1.85, 1.0)
+			return Color(0.32, 0.76, 0.66, 1.0)
 		_:
-			return Color(0.85, 0.9, 1.0, 1.0)
+			return Color(0.84, 0.80, 0.72, 1.0)
 
 
 func _ready() -> void:

@@ -27,11 +27,12 @@ var _crescent_halo: Polygon2D
 
 # { "outer": Line2D, "inner": Line2D, "ttl": float, "max_ttl": float }
 var _active_bolts: Array[Dictionary] = []
-# { "world_pos": Vector2, "ttl": float, "max_ttl": float, "is_crit": bool }
+# { "world_pos": Vector2, "ttl": float, "max_ttl": float, "is_crit": bool, "glow_sprite": Sprite2D, "glow_ttl": float, "glow_max_ttl": float }
 var _active_impacts: Array[Dictionary] = []
 
 
 func setup(target: Node2D, anchor_pos: Vector2, duration: float = 6.0, bolt_interval: float = 1.5) -> void:
+	_cleanup_active_vfx()
 	_target = target
 	_duration = maxf(0.5, duration)
 	_bolt_interval = maxf(0.2, bolt_interval)
@@ -52,6 +53,10 @@ func setup(target: Node2D, anchor_pos: Vector2, duration: float = 6.0, bolt_inte
 
 	global_position = _anchor_pos + HOVER_OFFSET
 	_ensure_visuals()
+	if _cloud_material != null:
+		_cloud_material.set_shader_parameter("alpha_scale", 1.0)
+	if _crescent_halo != null:
+		_crescent_halo.modulate.a = 1.0
 
 
 func _ready() -> void:
@@ -59,6 +64,29 @@ func _ready() -> void:
 	_ensure_visuals()
 	if not _is_setup:
 		_anchor_pos = global_position - HOVER_OFFSET
+
+
+func _exit_tree() -> void:
+	_cleanup_active_vfx()
+
+
+func _cleanup_active_vfx() -> void:
+	for entry in _active_bolts:
+		var outer := entry.get("outer", null) as Line2D
+		if outer != null and is_instance_valid(outer) and not outer.is_queued_for_deletion():
+			outer.queue_free()
+		var inner := entry.get("inner", null) as Line2D
+		if inner != null and is_instance_valid(inner) and not inner.is_queued_for_deletion():
+			inner.queue_free()
+	_active_bolts.clear()
+
+	for impact in _active_impacts:
+		var glow_spr := impact.get("glow_sprite", null) as Sprite2D
+		if glow_spr != null and is_instance_valid(glow_spr):
+			glow_spr.visible = false
+			if not glow_spr.is_queued_for_deletion():
+				glow_spr.queue_free()
+	_active_impacts.clear()
 
 
 func _ensure_visuals() -> void:
@@ -81,36 +109,44 @@ func _ensure_visuals() -> void:
 		if ResourceLoader.exists(CLOUD_SHADER_PATH):
 			_cloud_material.shader = load(CLOUD_SHADER_PATH) as Shader
 
-		var noise_a := FastNoiseLite.new()
-		noise_a.seed = 101
-		noise_a.noise_type = FastNoiseLite.TYPE_SIMPLEX
-		noise_a.frequency = 0.032
-		noise_a.fractal_octaves = 3
+		var tex_a: NoiseTexture2D = null
+		var tex_b: NoiseTexture2D = null
+		if VFXManager != null and VFXManager.has_method("get_shared_noise_texture"):
+			tex_a = VFXManager.get_shared_noise_texture(0)
+			tex_b = VFXManager.get_shared_noise_texture(1)
 
-		var tex_a := NoiseTexture2D.new()
-		tex_a.width = 128
-		tex_a.height = 128
-		tex_a.seamless = true
-		tex_a.noise = noise_a
+		if tex_a == null:
+			var noise_a := FastNoiseLite.new()
+			noise_a.seed = 101
+			noise_a.noise_type = FastNoiseLite.TYPE_SIMPLEX
+			noise_a.frequency = 0.032
+			noise_a.fractal_octaves = 3
 
-		var noise_b := FastNoiseLite.new()
-		noise_b.seed = 207
-		noise_b.noise_type = FastNoiseLite.TYPE_SIMPLEX
-		noise_b.frequency = 0.048
-		noise_b.fractal_octaves = 3
+			tex_a = NoiseTexture2D.new()
+			tex_a.width = 128
+			tex_a.height = 128
+			tex_a.seamless = true
+			tex_a.noise = noise_a
 
-		var tex_b := NoiseTexture2D.new()
-		tex_b.width = 128
-		tex_b.height = 128
-		tex_b.seamless = true
-		tex_b.noise = noise_b
+		if tex_b == null:
+			var noise_b := FastNoiseLite.new()
+			noise_b.seed = 207
+			noise_b.noise_type = FastNoiseLite.TYPE_SIMPLEX
+			noise_b.frequency = 0.048
+			noise_b.fractal_octaves = 3
+
+			tex_b = NoiseTexture2D.new()
+			tex_b.width = 128
+			tex_b.height = 128
+			tex_b.seamless = true
+			tex_b.noise = noise_b
 
 		_cloud_material.set_shader_parameter("noise_tex_a", tex_a)
 		_cloud_material.set_shader_parameter("noise_tex_b", tex_b)
 		_cloud_material.set_shader_parameter("scroll_a", Vector2(0.08, 0.03))
 		_cloud_material.set_shader_parameter("scroll_b", Vector2(-0.05, 0.06))
-		_cloud_material.set_shader_parameter("color_deep", Color(0.08, 0.11, 0.30, 0.92))
-		_cloud_material.set_shader_parameter("color_silver", Color(0.84, 0.94, 1.05, 0.95))
+		_cloud_material.set_shader_parameter("color_deep", Color(0.11, 0.12, 0.18, 0.72))
+		_cloud_material.set_shader_parameter("color_silver", Color(0.68, 0.78, 0.92, 0.78))
 		_cloud_material.set_shader_parameter("alpha_scale", 1.0)
 		_cloud_rect.material = _cloud_material
 
@@ -120,8 +156,8 @@ func _ensure_visuals() -> void:
 		_crescent_halo = Polygon2D.new()
 		_crescent_halo.name = "CrescentHalo"
 		add_child(_crescent_halo)
-	_crescent_halo.polygon = _build_crescent_polygon(22.0, 18.0, 9.0)
-	_crescent_halo.color = Color(1.4, 2.2, 3.2, 0.95)
+	_crescent_halo.polygon = _build_crescent_polygon(16.0, 13.0, 6.5)
+	_crescent_halo.color = Color(0.84, 0.90, 0.96, 0.88)
 	_crescent_halo.z_index = 1
 
 
@@ -193,7 +229,28 @@ func _process(delta: float) -> void:
 		var impact := _active_impacts[i]
 		var ttl := float(impact["ttl"]) - delta
 		impact["ttl"] = ttl
+		var glow_spr := impact.get("glow_sprite", null) as Sprite2D
+		if glow_spr != null and is_instance_valid(glow_spr):
+			var glow_ttl := float(impact.get("glow_ttl", 0.0)) - delta
+			impact["glow_ttl"] = glow_ttl
+			if glow_ttl <= 0.0 or ttl <= 0.0:
+				glow_spr.visible = false
+				if not glow_spr.is_queued_for_deletion():
+					glow_spr.queue_free()
+				impact["glow_sprite"] = null
+			else:
+				var glow_max := maxf(0.01, float(impact.get("glow_max_ttl", 0.28)))
+				var glow_ratio := clampf(glow_ttl / glow_max, 0.0, 1.0)
+				glow_spr.position = to_local(impact["world_pos"] as Vector2)
+				glow_spr.modulate.a = clampf(0.26 * glow_ratio, 0.0, 0.30)
+				var glow_scale := (76.0 / 64.0) * lerpf(1.14, 0.86, 1.0 - glow_ratio)
+				glow_spr.scale = Vector2.ONE * glow_scale
 		if ttl <= 0.0:
+			if glow_spr != null and is_instance_valid(glow_spr):
+				glow_spr.visible = false
+				if not glow_spr.is_queued_for_deletion():
+					glow_spr.queue_free()
+				impact["glow_sprite"] = null
 			_active_impacts.remove_at(i)
 
 	queue_redraw()
@@ -234,13 +291,27 @@ func _execute_lunar_bolt() -> void:
 				ec.apply_element(ElementalComponent.Element.ELECTRO, ElementalComponent.GAUGE_WEAK, "lunar_bolt", true, self)
 
 	_spawn_bolt_lines(impact_pos)
+	var glow_spr: Sprite2D = null
+	if is_crit and VFXManager != null and VFXManager.has_method("create_soft_glow_sprite"):
+		glow_spr = VFXManager.create_soft_glow_sprite(Color(0.75, 0.90, 1.0, 1.0), 76.0, 0.26)
+		if glow_spr != null:
+			glow_spr.show_behind_parent = true
+			add_child(glow_spr)
+			glow_spr.position = to_local(impact_pos)
 	_active_impacts.append({
 		"world_pos": impact_pos,
 		"ttl": 0.32,
 		"max_ttl": 0.32,
 		"is_crit": is_crit,
+		"glow_sprite": glow_spr,
+		"glow_ttl": 0.28,
+		"glow_max_ttl": 0.28,
 	})
-	EventBus.camera_shake_requested.emit(4.5 if is_crit else 2.5, 0.12)
+	if is_crit:
+		EventBus.hitstop_requested.emit(0.20, 0.035)
+		EventBus.camera_shake_requested.emit(6.5, 0.16)
+	else:
+		EventBus.camera_shake_requested.emit(2.5, 0.12)
 
 
 func _spawn_bolt_lines(impact_world_pos: Vector2) -> void:
@@ -249,8 +320,8 @@ func _spawn_bolt_lines(impact_world_pos: Vector2) -> void:
 	var pts := _generate_midpoint_bolt(start_local, end_local, 5, 22.0)
 
 	var outer := Line2D.new()
-	outer.width = 10.0
-	outer.default_color = Color(0.55, 0.75, 2.4, 0.65)
+	outer.width = 4.5
+	outer.default_color = Color(0.46, 0.68, 0.92, 0.34)
 	outer.begin_cap_mode = Line2D.LINE_CAP_ROUND
 	outer.end_cap_mode = Line2D.LINE_CAP_ROUND
 	outer.joint_mode = Line2D.LINE_JOINT_ROUND
@@ -259,8 +330,8 @@ func _spawn_bolt_lines(impact_world_pos: Vector2) -> void:
 	add_child(outer)
 
 	var inner := Line2D.new()
-	inner.width = 3.0
-	inner.default_color = Color(1.8, 2.2, 3.5, 1.0)
+	inner.width = 2.2
+	inner.default_color = Color(0.95, 0.97, 1.0, 0.98)
 	inner.begin_cap_mode = Line2D.LINE_CAP_ROUND
 	inner.end_cap_mode = Line2D.LINE_CAP_ROUND
 	inner.joint_mode = Line2D.LINE_JOINT_ROUND
@@ -285,27 +356,28 @@ func _draw() -> void:
 		var alpha := clampf(ttl / max_ttl, 0.0, 1.0)
 		var is_crit := bool(impact["is_crit"])
 
-		# 1. 银白色细环涟漪 (10px -> 56px over 0.32s)
-		var ring_radius := lerpf(10.0, 56.0, progress)
-		var ring_col := Color(1.5, 2.0, 3.0, alpha * 0.9)
-		draw_arc(local_pos, ring_radius, 0.0, TAU, 36, ring_col, 2.0, true)
+		# 1. 银白色细环涟漪 (10px -> 42px over 0.32s)
+		var ring_radius := lerpf(10.0, 42.0, progress)
+		var ring_col := Color(0.82, 0.88, 0.96, alpha * 0.58)
+		draw_arc(local_pos, ring_radius, 0.0, TAU, 32, ring_col, 1.6, true)
 
-		# 2. 4向锐利十字星芒粒子
-		var glint_dist := lerpf(4.0, 38.0 if is_crit else 30.0, progress)
-		var spike_len := lerpf(16.0, 7.0, progress) * (1.25 if is_crit else 1.0)
-		var spike_half_w := lerpf(3.5, 1.2, progress)
-		var glint_col := Color(1.4, 2.2, 3.2, alpha * 0.95)
-		var dirs: Array[Vector2] = [Vector2.RIGHT, Vector2.LEFT, Vector2.DOWN, Vector2.UP]
-		for d: Vector2 in dirs:
-			var center: Vector2 = local_pos + d * glint_dist
-			var perp: Vector2 = Vector2(-d.y, d.x)
-			var diamond := PackedVector2Array([
-				center + d * spike_len,
-				center + perp * spike_half_w,
-				center - d * (spike_len * 0.45),
-				center - perp * spike_half_w,
-			])
-			draw_colored_polygon(diamond, glint_col)
+		# 2. 仅暴击时绘制克制的 4向十字星芒粒子
+		if is_crit:
+			var glint_dist := lerpf(4.0, 26.0, progress)
+			var spike_len := lerpf(11.0, 5.0, progress)
+			var spike_half_w := lerpf(2.8, 1.0, progress)
+			var glint_col := Color(0.92, 0.95, 1.0, alpha * 0.72)
+			var dirs: Array[Vector2] = [Vector2.RIGHT, Vector2.LEFT, Vector2.DOWN, Vector2.UP]
+			for d: Vector2 in dirs:
+				var center: Vector2 = local_pos + d * glint_dist
+				var perp: Vector2 = Vector2(-d.y, d.x)
+				var diamond := PackedVector2Array([
+					center + d * spike_len,
+					center + perp * spike_half_w,
+					center - d * (spike_len * 0.45),
+					center - perp * spike_half_w,
+				])
+				draw_colored_polygon(diamond, glint_col)
 
 
 func _find_nearest_enemy(origin: Vector2, max_radius: float) -> Node2D:

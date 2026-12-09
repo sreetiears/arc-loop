@@ -1,10 +1,15 @@
 class_name EnemyProjectile
 extends Area2D
-## 敌方几何弹幕：支持 ObjectPool 复用、碰撞墙体/玩家销毁与极简发光菱形渲染。
+## 敌方几何弹幕：支持 ObjectPool 复用、碰撞墙体/玩家销毁、3 帧渐隐短拖尾与高对比深墨轮廓。
+
+const MAX_TRAIL_POINTS: int = 3
+const TRAIL_SAMPLE_INTERVAL: float = 0.045
+const TRAIL_MIN_STEP_DIST: float = 10.0
+const INK_COLOR: Color = Color(0.07, 0.06, 0.09, 1.0)
 
 var velocity: Vector2 = Vector2.ZERO
 var damage: float = 14.0
-var proj_color: Color = Color(2.4, 0.55, 1.8, 1.0)
+var proj_color: Color = Color(0.92, 0.36, 0.78, 1.0)
 var hit_radius: float = 9.0
 var max_lifetime: float = 5.0
 var arena_bounds: Vector2 = Vector2(960.0, 640.0)
@@ -13,6 +18,8 @@ var _age: float = 0.0
 var _done: bool = false
 var _active: bool = true
 var _col_shape: CollisionShape2D = null
+var _trail: Array[Vector2] = []
+var _trail_sample_timer: float = 0.0
 
 
 func _ready() -> void:
@@ -30,10 +37,11 @@ func setup(
 	pos: Vector2,
 	vel: Vector2,
 	dmg: float = 14.0,
-	color: Color = Color(2.4, 0.55, 1.8, 1.0),
+	color: Color = Color(0.92, 0.36, 0.78, 1.0),
 	radius: float = 9.0,
 	max_life: float = 5.0
 ) -> void:
+	z_index = 11
 	global_position = pos
 	velocity = vel
 	damage = dmg
@@ -43,6 +51,8 @@ func setup(
 	_age = 0.0
 	_done = false
 	_active = true
+	_trail.clear()
+	_trail_sample_timer = 0.0
 	if is_inside_tree():
 		add_to_group("enemy_projectiles")
 		_resolve_arena_bounds()
@@ -58,11 +68,14 @@ func reset_for_pool() -> void:
 	_age = 0.0
 	_done = false
 	_active = false
+	_trail.clear()
+	_trail_sample_timer = 0.0
 
 
 func on_pool_acquire() -> void:
 	reset_for_pool()
 	_active = true
+	z_index = 11
 	if not is_in_group("enemy_projectiles"):
 		add_to_group("enemy_projectiles")
 	_resolve_arena_bounds()
@@ -88,6 +101,14 @@ func _physics_process(delta: float) -> void:
 	if not _active or _done:
 		return
 	_age += delta
+
+	_trail_sample_timer += delta
+	if _trail.is_empty() or _trail_sample_timer >= TRAIL_SAMPLE_INTERVAL or global_position.distance_to(_trail[_trail.size() - 1]) >= TRAIL_MIN_STEP_DIST:
+		_trail.append(global_position)
+		_trail_sample_timer = 0.0
+		while _trail.size() > MAX_TRAIL_POINTS:
+			_trail.pop_front()
+
 	global_position += velocity * delta
 
 	if _age >= max_lifetime:
@@ -141,13 +162,43 @@ func _finish_projectile() -> void:
 
 
 func _draw() -> void:
-	var angle := velocity.angle() if velocity.length_squared() > 0.1 else 0.0
-	var pts := PackedVector2Array([
-		Vector2(hit_radius * 1.35, 0.0).rotated(angle),
-		Vector2(0.0, hit_radius * 0.85).rotated(angle),
-		Vector2(-hit_radius * 1.1, 0.0).rotated(angle),
-		Vector2(0.0, -hit_radius * 0.85).rotated(angle),
-	])
-	draw_circle(Vector2.ZERO, hit_radius * 1.25, Color(proj_color.r, proj_color.g, proj_color.b, 0.22))
-	draw_colored_polygon(pts, proj_color)
-	draw_polyline(PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]]), Color(3.0, 2.5, 3.2, 0.95), 1.6)
+	if not _trail.is_empty():
+		var pts: Array[Vector2] = []
+		var oldest_local := _trail[0] - global_position
+		if oldest_local.length() < hit_radius + 10.0 and velocity.length_squared() > 1.0:
+			var tail_len := clampf(velocity.length() * 0.14, hit_radius + 8.0, 26.0)
+			pts.append(-velocity.normalized() * tail_len)
+		for pt in _trail:
+			pts.append(pt - global_position)
+		pts.append(Vector2.ZERO)
+
+		var seg_count := pts.size() - 1
+		if seg_count >= 1:
+			# 先绘制深墨外轮廓包壳与节点，再叠加渐隐彩色内芯，保证尾尖到弹头平滑渐隐
+			for i in range(seg_count):
+				var p0 := pts[i]
+				var p1 := pts[i + 1]
+				var seg_t := float(i + 1) / float(seg_count)
+				var seg_alpha := clampf(lerpf(0.26, 0.88, seg_t), 0.20, 0.90)
+				var node_r := lerpf(hit_radius * 0.35, hit_radius * 0.62, float(i) / float(maxi(1, seg_count)))
+				var core_w := lerpf(hit_radius * 0.70, hit_radius * 1.24, seg_t)
+				var ink_col := Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, seg_alpha * 0.78)
+				draw_circle(p0, node_r + 1.4, ink_col)
+				if p0.distance_squared_to(p1) > 0.04:
+					draw_line(p0, p1, ink_col, core_w + 2.8, true)
+
+			for i in range(seg_count):
+				var p0 := pts[i]
+				var p1 := pts[i + 1]
+				var seg_t := float(i + 1) / float(seg_count)
+				var seg_alpha := clampf(lerpf(0.26, 0.88, seg_t), 0.20, 0.90)
+				var node_r := lerpf(hit_radius * 0.35, hit_radius * 0.62, float(i) / float(maxi(1, seg_count)))
+				var core_w := lerpf(hit_radius * 0.70, hit_radius * 1.24, seg_t)
+				var core_col := Color(proj_color.r, proj_color.g, proj_color.b, seg_alpha * 0.72)
+				draw_circle(p0, node_r, core_col)
+				if p0.distance_squared_to(p1) > 0.04:
+					draw_line(p0, p1, core_col, core_w, true)
+
+	draw_circle(Vector2.ZERO, hit_radius + 1.8, INK_COLOR)
+	draw_circle(Vector2.ZERO, hit_radius, proj_color)
+	draw_circle(Vector2(-hit_radius * 0.22, -hit_radius * 0.22), hit_radius * 0.42, Color(0.96, 0.92, 0.84, 0.92))

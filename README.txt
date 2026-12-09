@@ -1,31 +1,40 @@
 ======================================================================
-电弧回路 (ARC LOOP) - Stage 3 可玩版提交与试玩说明 (README.txt)
+电弧回路 (ARC LOOP) - v1.0 (Stage 4) 考核提交与试玩说明 (README.txt)
 ======================================================================
 
-一、项目概述
-------------
+一、项目概述与「联结（Connection / Link）」核心机制
+----------------------------------------------------
 《电弧回路（ARC LOOP）》是一款围绕「联结（Connection / Link）」主题打造的
-Godot 4.7.2 (GDScript, Forward Plus + HDR 2D) 2D 俯视角霓虹几何动作肉鸽原型。
-核心循环结合了：
-  1) 电弧雷绳判定点持续电击 + 导电叠层降抗 + 准闭合等周商圆度落雷；
-  2) 高等元素论底座（1U/2U 元素量衰减、独立 2.5s/3-hit ICD、水雷共存、
-     7 组双桩共鸣通道与「月感电·雷暴云」）；
-  3) 5 关递进式地下城房间（4 种特色敌人 + 最终 Boss「元素谐振核」）
-     + 双分支传送门（雷绳 / 元素与风场）肉鸽三选一 + 无尽模式（Room 6+）。
+Godot 4.7.2 (GDScript, Forward Plus + HDR 2D) 2D 俯视角霓虹几何动作肉鸽游戏。
+单局完整体验约 4～5 分钟，支持 100% 全键盘零鼠标操作。
+
+核心玩法循环：
+  1) 空间联结（雷绳闭环与等周商天雷）：拖曳雷绳按 40px 步长生成带电判定点，
+     每 0.2s 触发距离衰减电击并叠加导电降抗（最高 20 层 / -60%~-80% 雷抗）；
+     当路径形成准闭合（累计转向角 >= 250° 且缺口比 <= 0.20）时自动吸附封口，
+     通过等周商 Q = 4*pi*A / P^2 量化圆度并降下 PERFECT / GREAT / OK 分级天雷。
+  2) 元素联结（高等元素论 + 双桩共鸣通道）：内置 1U/2U 元素量衰减、2.5s/3-hit
+     独立 ICD、水雷共存、火>水>雷>冰风扩散染色及「月感电·雷暴云」三层特效；
+     按 Q 插桩并用雷绳磁吸连过两根元素桩，可激活 7 组跨属性双桩共鸣通道。
+  3) 地下城递进与肉鸽构筑：5 间单屏递进房间（追逐者 / 冲锋者 / 剪线者 /
+     护盾守卫 + Room 5 Boss「元素谐振核」）、双分支奖励传送门（雷绳 / 元素风场）
+     10 项肉鸽三选一强化词条，以及通关解锁的无尽模式（Room 6+）。
 
 二、运行方式（100% 全键盘零鼠标操作）
 ------------------------------------
 - 主场景入口：res://scenes/main/TitleScreen.tscn
-- 支持在主菜单通过 [W/S / ↑↓] 切换模式、[A/D / ←→] 选择起始房间（Room 1~5），
-  并支持直接进入「无尽模式（Room 6+）」或「自由训练场（Stage 1/2 Sandbox）」。
+- 在主菜单通过 [W/S / ↑↓] 切换模式，[A/D / ←→] 直选起始房间（Room 1~5），
+  支持直接进入「无尽模式（Room 6+）」或「自由训练场（Stage 1/2 Sandbox）」。
+- 任意界面按 [M] 可即时切换全局静音 / 恢复音效。
 
 三、全键盘操作键位表
 --------------------
-[TitleScreen / UpgradeDraftUI / PauseOverlay / ResultScreen]
+[主菜单 / 三选一 / 暂停菜单 / 结算界面]
   W / S 或 ↑ / ↓        : 菜单选项上下切换
   A / D 或 ← / →        : 主菜单切换起始房间 (1~5) / 三选一卡片左右切换
   1 / 2 / 3             : 肉鸽三选一界面直接高亮对应强化卡片
   Space / Enter         : 确认选择
+  M                     : 全局静音开关（任意界面即时生效）
 
 [战斗操作]
   W A S D 或 ↑ ↓ ← →    : 八方向高响应移动与朝向
@@ -34,30 +43,90 @@ Godot 4.7.2 (GDScript, Forward Plus + HDR 2D) 2D 俯视角霓虹几何动作肉�
   Q / U                 : 在脚下插下当前装填的元素桩（上限 3 座，自动轮转）
   Tab / I 或 1 2 3 4    : 切换装填元素（1 火 / 2 水 / 3 冰 / 4 草）
   E / L                 : 发射风场（短按 ±30° 微吸附瞬发；长按慢放并用方向键调角）
-  Esc / R               : 暂停菜单（继续战斗 / 重新开始 / 返回主菜单）/ 快速重开当前场景
+  M                     : 全局静音开关（右上角 HUD 实时显示音效状态）
+  Esc / R               : 暂停菜单（继续战斗 / 重新开始 / 返回主菜单）/ 快速重开
 
-[评估与调试热键]
-  F1                    : 调试跳过当前波次/房间并打开强化三选一（在三选一界面再按 F1 自动选第 1 张；非无尽 Room 5 直接通关）
+[评委评估与调试热键]
+  F1                    : 调试跳过当前波次/房间并打开强化三选一（三选一界面再按 F1 自动选第 1 张；非无尽 Room 5 直接通关）
   F2                    : 切换无敌模式（God Mode）
   F3                    : 显示/隐藏数学调试与 ObjectPool 对象池实时统计面板
 
-四、资源与 AI 生成说明（合规声明）
---------------------------------
-- 本项目所有视觉呈现均由 GDScript 程序化几何渲染（_draw() / Line2D / Polygon2D /
-  CanvasItem + Forward Plus HDR 2D 泛光）与内置 Godot Shader（lunar_cloud.gdshader）构成，
-  未使用任何外部版权图片、模型或音频素材。
-- 代码与数据配置均基于 Godot 4.7.2 原生 GDScript 与 .tres Resource 资产开发。
+四、体验审计 / 盲测观察问题与前后修改对照记录
+----------------------------------------------
+以下基于开发期内多轮无旁白试玩流程审查与体验审计中暴露的操作卡点，
+整理为对应优化项及前后对比（注：正式提交流程仍需在截止前由同学实机盲测复核）：
 
-五、Windows 可执行文件（.exe）一键打包说明
+1. Room 1 初始引导仅靠静态虚线，玩家首次闭环后缺乏下一步提示
+   - 修改前：Room 1 地面仅绘制静态虚线圆与固定文字，玩家画完第一圈后不知如何利用场内野生元素桩。
+   - 修改后：虚线圆新增旋转脉冲光斑与方向拖尾弧引导画圈方向；玩家在 Room 1 首次触发闭合落雷后，地面主提示平滑切换为「干得好！试着将雷绳绕过两根元素桩触发元素共鸣通道！」。
+
+2. CutterEnemy（剪线者）切线意图与断线过热状态不够直观
+   - 修改前：剪线者冲向未闭合雷绳中段时缺少轨迹预警，断线后仅 HUD 角落小字提示。
+   - 修改后：CutterEnemy 每物理帧刷新 target_rope_pos 并在父节点战斗覆盖层绘制闪烁紫红预警虚线与目标准星环（离开拦截态或重置立即清零）；断线瞬间在断口处弹出「雷绳过热 1.0s!」飘字并播放专属断线音效。
+
+3. 共鸣通道激活、破盾与 Boss 二阶段反馈混淆
+   - 修改前：双桩连成通道缺少通道名称反馈；Tank/Boss 破盾提示隐晦；Boss 进入二阶段缺乏专属视觉区分，且若复用反应通道会误触自身护盾或虚增反应计数。
+   - 修改后：
+     * bridge_created 时在双桩中点弹出「通道: <通道名称>」飘字，左上角 HUD 在存在激活通道时显示「激活通道: N」；
+     * Tank/Boss 首次破盾发射独立 EventBus.shield_broken 信号，触发「护盾击破!」飘字、碎冰音效、顿帧与震屏；
+     * Boss 血量 <= 50% 进入二阶段时直接生成「相位过载 · II」飘字并配合顿帧/震屏/高音警报，不误发 reaction_triggered。
+
+4. 受击闪白覆盖血条、光环与预警线
+   - 修改前：受击改色直接作用在实体整体 _draw()，高频 0.2s 雷绳跳伤易冲淡敌人元素光环与预警线辨识度。
+   - 修改后：引入 hit_flash.gdshader 并隔离至 Player / BaseEnemy / TestEnemy 的 BodyVisual 子节点，将元素光环、血条、蓄力线、切线预警与护盾轮廓保留在父节点 _draw() 中；对象池回收/复用强制清零 flash_amount。
+
+5. 跨房进场 +20 HP 回血提示时序与受击音效边界
+   - 修改前：DungeonRoom._ready() 中血量同步早于 ObjectPool 初始化，无法安全使用对象池飘字；未区分初始化同步、回血与掉血易误播受击音效。
+   - 修改后：记录 _pending_entry_heal 并在 ObjectPool 与 room_loaded 就绪后弹出「+20 HP 回路修复」；AudioManager 维护 _last_player_hp 并在 room_loaded 时重置，严格仅在掉血时触发 player_hurt 音效。
+
+6. 视听氛围与信息密度增强
+   - 修改前：静态手绘网格背景与纯静音原型缺少节奏反馈，结算页未统计闭环次数。
+   - 修改后：实现零版权程序化 22050Hz AudioStreamWAV 合成音效池（含 2.2s 窗口连杀升调 1.0 -> 1.45）与 [M] 全局静音；四大场景接入 grid_bg.gdshader 响应式脉冲网格并升级阻尼震屏；HUD 增加静音状态与「连杀 ×N」，结算界面新增「闭合回路: N 次」，标题页展示会话最高抵达房间/无尽解锁徽章。
+
+五、原创素材与生成式 AI 使用范围声明（合规声明）
+--------------------------------------------------
+1. 美术与音频素材原创声明：
+   - 本作品所有视觉表现（霓虹几何实体、雷绳、元素桩、月感电雷暴云、粒子与背景）均由
+     GDScript 程序化几何绘制与项目自研 Godot Shader（lunar_cloud.gdshader、
+     grid_bg.gdshader、hit_flash.gdshader）构成，配合 Forward Plus HDR 2D 泛光渲染。
+   - 本作品全部 27 组游戏音效（电流滋啦、分级落雷、连杀升调提示音、碎冰、超载、
+     月感电、UI 交互等）均由 autoload/AudioManager.gd 在运行时使用纯数学波形合成
+     AudioStreamWAV（22050 Hz, 16-bit PCM Mono），未使用任何外部第三方版权图片、
+     模型或音频素材。
+2. 生成式 AI 使用范围说明：
+   - 仅在开发过程中将生成式 AI 作为辅助编码、结构梳理、文档整理及自动化测试脚本编写工具；
+   - 核心玩法机制（雷绳判定点/等周商圆度/高等元素论/双桩共鸣通道）、数值平衡、
+     关卡节奏与全部工程产物均经过人工设计审校、Headless 全量自动化测试与实机验证；
+   - 项目中未包含任何 AI 生成的图片、贴图、3D 模型或外部音频文件。
+
+六、一键校验、测试与 Windows .exe 封包说明
 ------------------------------------------
-仓库内工具链为便携自包含模式（tools/godot/_sc_），模板目录位于：
-  tools/godot/editor_data/export_templates/4.7.2.stable/
+仓库内提供 Windows PowerShell 5.1 一键构建与校验脚本：
+  arc_loop\tools\package_release.ps1
 
-若当前目录尚未安装 Godot 4.7.2 官方 Export Templates：
-1) 将 Godot 4.7.2 Standard 官方导出模板（windows_release_x86_64.exe 等）解压放置于：
-   d:\pr_g\fresh\anliqun\game\tools\godot\editor_data\export_templates\4.7.2.stable\
-2) 在项目根目录 arc_loop 下执行单步导出命令即可生成独立单文件 build/arc_loop.exe（embed_pck=true）：
-   ..\tools\godot\Godot_v4.7.2-stable_win64_console.exe --headless --path . --export-release "Windows Desktop" "build/arc_loop.exe"
+在 PowerShell 中执行：
+  cd d:\pr_g\fresh\anliqun\game\arc_loop
+  powershell -ExecutionPolicy Bypass -File .\tools\package_release.ps1
 
-若仅需校验资源与场景打包（无需模板）：
-   ..\tools\godot\Godot_v4.7.2-stable_win64_console.exe --headless --path . --export-pack "Windows Desktop" "build/arc_loop.pck"
+该脚本将严格串行执行：
+  1) --import --quit 资源导入校验 & --quit-after 30 主场景冒烟
+  2) Stage 2 / Stage 3 / Stage 4 全套 6 个自动化验收与对抗探针脚本
+  3) --export-pack "Windows Desktop" "build/arc_loop.pck" 资源包校验
+  4) 若检测到 Godot 4.7.2 官方导出模板目录：
+     tools\godot\editor_data\export_templates\4.7.2.stable\windows_release_x86_64.exe
+     自动执行 --export-release "Windows Desktop" "build/arc_loop.exe"（单文件 embed_pck=true）。
+     （若尚未放置官方导出模板，脚本将输出模板安装指引而不会伪造 .exe。）
+
+七、最终提交前人工检查清单（截止：2026-12-25 22:00）
+------------------------------------------------------
+  [ ] 1. 邀请 2～3 位同学进行无旁白实机盲测，补充真实试玩体验微调；
+  [ ] 2. 参照 README.md 中的分镜清单（Shotlist），使用 OBS 等工具录制 1～3 分钟 MP4 实机演示视频；
+  [ ] 3. 将 Godot 4.7.2 Standard 官方 Export Templates 解压至：
+         tools\godot\editor_data\export_templates\4.7.2.stable\
+         运行 tools\package_release.ps1 生成 build\arc_loop.exe，并在无 Godot 环境的 Windows 电脑双击实测；
+  [ ] 4. 按考核命名规范打包归档：
+         - 个人参赛文件夹/压缩包命名：姓名-学号-游戏部考核
+         - 组队参赛文件夹/压缩包命名：队长姓名-队名-游戏部考核
+         内含：可运行 .exe（及必要运行说明）、完整工程源码（arc_loop/）、1～3 分钟 MP4 视频、README.txt；
+  [ ] 5. 于 2026 年 12 月 25 日 22:00 前发送至：bgp35415188l@163.com
+======================================================================

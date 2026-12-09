@@ -8,6 +8,8 @@ const CHAIN_PYRO_RADIUS: float = 95.0
 const CHAIN_PYRO_DAMAGE: float = 32.0
 const BOUNCE_INTERVAL: float = 0.42
 const MAX_LIFETIME: float = 4.0
+const INK_COLOR: Color = Color(0.07, 0.06, 0.09, 1.0)
+const VFXManagerScript := preload("res://autoload/VFXManager.gd")
 
 @export var arena_bounds: Vector2 = Vector2(890.0, 590.0)
 
@@ -84,7 +86,7 @@ func _process(delta: float) -> void:
 
 	global_position += _velocity * delta
 	_trail.append(global_position)
-	if _trail.size() > 8:
+	if _trail.size() > 6:
 		_trail.remove_at(0)
 
 	var bounced_wall := false
@@ -217,6 +219,26 @@ func _trigger_bounce_impact() -> void:
 		"max_ttl": 0.22,
 	})
 
+	if VFXManager != null and is_inside_tree():
+		var shard_count := randi_range(4, 5)
+		var base_ang := randf_range(0.0, TAU)
+		for i in range(shard_count):
+			var ang := base_ang + (TAU / float(shard_count)) * float(i) + randf_range(-0.32, 0.32)
+			var is_flame := (i % 2 == 0)
+			var shape_kind := VFXManagerScript.VfxShardNode.Shape.FLAME if is_flame else VFXManagerScript.VfxShardNode.Shape.SPARK
+			var shard_col := Color(1.0, 0.44, 0.16, 0.96) if is_flame else Color(1.0, 0.84, 0.34, 0.96)
+			VFXManager.spawn_shard(
+				global_position + Vector2.from_angle(ang) * 6.0,
+				Vector2.from_angle(ang) * randf_range(115.0, 210.0),
+				randf_range(4.2, 6.2),
+				shard_col,
+				randf_range(0.24, 0.36),
+				shape_kind,
+				6.0,
+				randf_range(-6.0, 6.0) if is_flame else 0.0,
+				9
+			)
+
 	_bounces_left -= 1
 	_velocity *= 0.86
 	if _bounces_left < 0:
@@ -238,23 +260,35 @@ func _draw() -> void:
 		var ring_r := float(ring.get("radius", AOE_RADIUS))
 		var progress := clampf(1.0 - (ttl / max_ttl), 0.0, 1.0)
 		var alpha := clampf(ttl / max_ttl, 0.0, 1.0)
-		draw_circle(local_pos, lerpf(10.0, ring_r * 0.72, progress), Color(2.5, 0.72, 0.25, alpha * 0.24))
-		draw_arc(local_pos, lerpf(14.0, ring_r, progress), 0.0, TAU, 28, Color(2.8, 0.95, 0.35, alpha * 0.92), 2.5, true)
+		draw_arc(local_pos, lerpf(14.0, ring_r, progress), 0.0, TAU, 24, Color(1.0, 0.50, 0.22, alpha * 0.55), 1.6, true)
 
 	if _done:
 		return
 
 	if _trail.size() >= 2:
-		var local_pts := PackedVector2Array()
-		for p in _trail:
-			local_pts.append(to_local(p))
-		draw_polyline(local_pts, Color(2.4, 0.65, 0.22, 0.65), 4.0, true)
+		var trail_n := _trail.size()
+		var tail_col := Color(0.95, 0.34, 0.14, 0.28)
+		var head_col := Color(1.0, 0.82, 0.38, 0.94)
+		for i in range(trail_n - 1):
+			var frac := float(i + 1) / float(trail_n - 1)
+			var p0 := to_local(_trail[i])
+			var p1 := to_local(_trail[i + 1])
+			var seg_w := lerpf(2.0, 6.8, frac)
+			var ink_seg := Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, lerpf(0.26, 0.86, frac))
+			draw_line(p0, p1, ink_seg, seg_w + 2.4, true)
+		for i in range(trail_n - 1):
+			var frac := float(i + 1) / float(trail_n - 1)
+			var p0 := to_local(_trail[i])
+			var p1 := to_local(_trail[i + 1])
+			var seg_w := lerpf(2.0, 6.8, frac)
+			draw_line(p0, p1, tail_col.lerp(head_col, frac), seg_w, true)
 
 	var hop_phase := clampf(_bounce_timer / BOUNCE_INTERVAL, 0.0, 1.0)
 	var hop_y := -sin(hop_phase * PI) * 20.0
 	# 地面投影阴影
-	draw_circle(Vector2.ZERO, 8.0, Color(0.12, 0.04, 0.02, 0.45))
-	# 弹跳火球本体
+	draw_circle(Vector2.ZERO, 6.5, Color(0.12, 0.04, 0.02, 0.40))
+	# 弹跳火球本体（深墨外框 + 橙红主体 + 暖金内芯）
 	var orb_pos := Vector2(0.0, hop_y)
-	draw_circle(orb_pos, 11.0, Color(2.6, 0.68, 0.20, 0.95))
-	draw_circle(orb_pos, 5.5, Color(3.2, 2.2, 0.9, 1.0))
+	draw_circle(orb_pos, 9.6, INK_COLOR)
+	draw_circle(orb_pos, 8.0, Color(1.0, 0.42, 0.16, 0.95))
+	draw_circle(orb_pos, 4.0, Color(1.0, 0.85, 0.48, 1.0))

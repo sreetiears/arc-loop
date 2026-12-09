@@ -538,7 +538,7 @@ func _test_s3_enemies_boss_and_player_survival() -> void:
 	var swarmer := _spawn_enemy_scene(sw_host, "swarmer", Vector2(180, 0))
 	await _step_frames(2)
 	var sw_dist0 := swarmer.global_position.distance_to(sw_player.global_position)
-	_step_subtree(sw_host, 0.50, 0.05)
+	_step_subtree(sw_host, 0.75, 0.05)
 	_assert(swarmer.global_position.distance_to(sw_player.global_position) < sw_dist0 - 20.0, "S3: SwarmerEnemy 主动追击玩家")
 
 	swarmer.global_position = Vector2(12, 0)
@@ -908,36 +908,43 @@ func _verify_all_10_upgrade_mechanics() -> void:
 	_assert_approx(pyro_shredded / maxf(1.0, pyro_base), 1.30, 0.02, "S4-U7: 翠绿减抗使非雷元素伤害提升至 1.30x")
 	await _cleanup_host(h7)
 
-	# (8) elem_chain_pyro
+	# (8) elem_chain_pyro（大范围锁敌小爆炸 + 满层大范围爆炸 + 玩家较小自伤）
 	var h8 := await _create_host()
 	var pylon8 := _spawn_pylon(h8, ELEM.PYRO, Vector2.ZERO, true)
-	await _step_frames(1)
-	pylon8.call("receive_electro_hit", "test", false)
-	await _step_frames(1)
-	_assert(get_nodes_in_group("fireballs").size() == 3, "S4-U8: 无升级时火桩常规反应生成 3 枚火球")
-	for fb in get_nodes_in_group("fireballs"):
-		fb.queue_free()
+	var player8 := _spawn_player(h8, Vector2(290.0, 0.0))
+	var enemies8: Array[Node2D] = []
+	for idx8 in range(6):
+		var ang8 := (TAU / 6.0) * float(idx8)
+		enemies8.append(_spawn_dummy_enemy(h8, Vector2.from_angle(ang8) * 180.0))
+	var splash_e8 := _spawn_dummy_enemy(h8, Vector2(180.0, 82.0))
 	await _step_frames(1)
 
+	pylon8.call("receive_electro_hit", "test", false)
+	await _step_frames(1)
+	_assert(
+		get_nodes_in_group("fireballs").size() == 0 and int(pylon8.get("_last_normal_blast_count")) == 3,
+		"S4-U8: 无升级时火桩常规反应大范围锁敌小爆炸 3 次"
+	)
+
 	_apply_upgrade_by_id("elem_chain_pyro")
+	var splash_hc8 := splash_e8.get_node("HealthComponent")
+	var splash_hp_before := float(splash_hc8.get("current_health"))
 	_step_subtree(pylon8, 0.55, 0.05)
 	pylon8.call("receive_electro_hit", "test", false)
 	await _step_frames(1)
-	_assert(get_nodes_in_group("fireballs").size() == 5, "S4-U8: elem_chain_pyro 使火桩常规反应抛出 5 枚火球")
+	_assert(int(pylon8.get("_last_normal_blast_count")) == 5, "S4-U8: elem_chain_pyro 使火桩常规反应锁敌小爆炸提升至 5 次")
+	_assert(float(splash_hc8.get("current_health")) < splash_hp_before - 40.0, "S4-U8: elem_chain_pyro 扩大单次小爆炸半径至 95px 命中附近敌人")
 
-	for fb in get_nodes_in_group("fireballs"):
-		fb.queue_free()
+	# 满层大范围爆炸：300px 内敌人掉血，且 200px 处玩家受到较小自伤 (8.0)
+	var p8_hp_before := float(player8.get("current_health"))
+	var ult_e8 := _spawn_dummy_enemy(h8, Vector2(-280.0, 0.0))
 	await _step_frames(1)
-	var e8 := _spawn_dummy_enemy(h8, Vector2(85.0, 0.0))
+	var ult_hc8 := ult_e8.get_node("HealthComponent")
+	var ult_hp_before := float(ult_hc8.get("current_health"))
+	pylon8.call("add_charge", 4)
 	await _step_frames(1)
-	var hc8 := e8.get_node("HealthComponent")
-	var hp8_before := float(hc8.get("current_health"))
-	var fb_packed := load("res://scenes/world/BouncingFireball.tscn") as PackedScene
-	var fb8 := fb_packed.instantiate() as Node2D
-	h8.add_child(fb8)
-	fb8.call("setup", Vector2.ZERO, Vector2(0.0, 10.0), 1)
-	_step_subtree(fb8, 0.45, 0.05)
-	_assert(float(hc8.get("current_health")) < hp8_before - 25.0, "S4-U8: elem_chain_pyro 弹跳在 95px 内触发迷你过载爆轰伤害")
+	_assert(float(ult_hc8.get("current_health")) < ult_hp_before - 100.0, "S4-U8: 火桩满层触发 320px 大范围爆炸")
+	_assert_approx(p8_hp_before - float(player8.get("current_health")), 8.0, 0.1, "S4-U8: 火桩满层爆炸对范围内玩家仅造成较小自伤 (8 HP)")
 	await _cleanup_host(h8)
 
 	# (9) elem_lunar_resonance

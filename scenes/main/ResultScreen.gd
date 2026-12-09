@@ -1,11 +1,14 @@
 extends Control
 ## 通关胜利 / 战败结算界面：展示局内统计与已获词条，100% 全键盘操作（无尽模式 / 重新开始 / 返回标题）。
 
+const GRID_SHADER_PATH: String = "res://shaders/grid_bg.gdshader"
+const UI := preload("res://scenes/ui/UITheme.gd")
+
 var selected_idx: int = 0
 var _options: Array[Dictionary] = []
 var _option_panels: Array[PanelContainer] = []
 var _option_labels: Array[Label] = []
-var _anim_time: float = 0.0
+var _grid_backdrop: ColorRect = null
 
 
 func _ready() -> void:
@@ -13,11 +16,6 @@ func _ready() -> void:
 	_build_options()
 	_build_ui()
 	_refresh_selection()
-
-
-func _process(delta: float) -> void:
-	_anim_time += delta
-	queue_redraw()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -33,12 +31,14 @@ func _unhandled_input(event: InputEvent) -> void:
 			vp.set_input_as_handled()
 		if not _option_panels.is_empty():
 			selected_idx = (selected_idx - 1 + _option_panels.size()) % _option_panels.size()
+			_play_ui_sfx("ui_move")
 			_refresh_selection()
 	elif key_ev.is_action_pressed("move_down") or key_ev.is_action_pressed("ui_down") or key_ev.keycode == KEY_S or key_ev.keycode == KEY_DOWN:
 		if vp != null:
 			vp.set_input_as_handled()
 		if not _option_panels.is_empty():
 			selected_idx = (selected_idx + 1) % _option_panels.size()
+			_play_ui_sfx("ui_move")
 			_refresh_selection()
 	elif key_ev.is_action_pressed("ui_confirm") or key_ev.keycode == KEY_SPACE or key_ev.keycode == KEY_ENTER or key_ev.keycode == KEY_KP_ENTER:
 		if vp != null:
@@ -53,6 +53,7 @@ func get_options() -> Array[Dictionary]:
 func confirm_current() -> void:
 	if _options.is_empty():
 		return
+	_play_ui_sfx("ui_confirm")
 	var idx := clampi(selected_idx, 0, _options.size() - 1)
 	var action := str(_options[idx].get("action", "title"))
 	match action:
@@ -67,145 +68,169 @@ func confirm_current() -> void:
 			GameManager.return_to_title()
 
 
+func _play_ui_sfx(sfx_id: String) -> void:
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return
+	var am := tree.root.get_node_or_null("AudioManager")
+	if am != null and am.has_method("play_sfx"):
+		am.call("play_sfx", sfx_id)
+
+
+func _setup_grid_backdrop() -> void:
+	if _grid_backdrop != null and is_instance_valid(_grid_backdrop):
+		_grid_backdrop.queue_free()
+
+	_grid_backdrop = ColorRect.new()
+	_grid_backdrop.name = "GridBackdrop"
+	_grid_backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_grid_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_grid_backdrop.focus_mode = Control.FOCUS_NONE
+	_grid_backdrop.show_behind_parent = true
+	_grid_backdrop.color = Color(0.024, 0.036, 0.070, 1.0)
+
+	if ResourceLoader.exists(GRID_SHADER_PATH):
+		var shader := ResourceLoader.load(GRID_SHADER_PATH) as Shader
+		if shader != null:
+			var mat := ShaderMaterial.new()
+			mat.shader = shader
+			mat.set_shader_parameter("bg_color", Color(0.085, 0.078, 0.090, 1.0))
+			mat.set_shader_parameter("pulse_uv", Vector2(0.5, 0.5))
+			mat.set_shader_parameter("pulse_strength", 0.0)
+			mat.set_shader_parameter("tension_level", 0.0 if GameManager.run_victory else 0.35)
+			_grid_backdrop.material = mat
+
+	add_child(_grid_backdrop)
+	move_child(_grid_backdrop, 0)
+
+
 func _build_options() -> void:
 	_options.clear()
 	if GameManager.run_victory:
-		_options.append({"action": "endless", "label": "♾ 进入无尽模式  (Enter Endless Mode · Room 6+)"})
-	_options.append({"action": "restart", "label": "↻ 重新开始  (Restart Run)"})
-	_options.append({"action": "title", "label": "⌂ 返回主菜单  (Return to Title)"})
+		_options.append({"action": "endless", "label": "进入无尽模式"})
+	_options.append({"action": "restart", "label": "重新开始"})
+	_options.append({"action": "title", "label": "返回主菜单"})
 
 
 func _build_ui() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
+	_setup_grid_backdrop()
+	add_child(UI.make_vignette())
 
-	var center_panel := PanelContainer.new()
-	center_panel.set_anchors_preset(Control.PRESET_CENTER)
-	center_panel.offset_left = -360.0
-	center_panel.offset_top = -270.0
-	center_panel.offset_right = 360.0
-	center_panel.offset_bottom = 270.0
+	var center_vbox := VBoxContainer.new()
+	center_vbox.set_anchors_preset(Control.PRESET_CENTER)
+	center_vbox.offset_left = 0.0
+	center_vbox.offset_top = 0.0
+	center_vbox.offset_right = 0.0
+	center_vbox.offset_bottom = 0.0
+	center_vbox.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	center_vbox.grow_vertical = Control.GROW_DIRECTION_BOTH
+	center_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	center_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	center_vbox.add_theme_constant_override("separation", 12)
+	add_child(center_vbox)
 
-	var border_col := Color(0.45, 2.1, 1.3, 0.9) if GameManager.run_victory else Color(2.2, 0.45, 0.65, 0.9)
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.04, 0.06, 0.12, 0.92)
-	sb.border_color = border_col
-	sb.set_border_width_all(2)
-	sb.set_corner_radius_all(12)
-	sb.set_content_margin_all(26)
-	center_panel.add_theme_stylebox_override("panel", sb)
-	add_child(center_panel)
-
-	var vbox := VBoxContainer.new()
-	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	vbox.add_theme_constant_override("separation", 14)
-	center_panel.add_child(vbox)
-
-	var header := Label.new()
+	var header := UI.make_label(
+		"回路闭合" if GameManager.run_victory else "回路中断",
+		52,
+		Color(0.80, 0.72, 0.46, 1.0) if GameManager.run_victory else Color(0.72, 0.30, 0.28, 1.0),
+		8,
+		true
+	)
 	header.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	header.add_theme_font_size_override("font_size", 34)
-	if GameManager.run_victory:
-		header.text = "⚡ 通关胜利  //  ARC LOOP VICTORY"
-		header.add_theme_color_override("font_color", Color(0.55, 2.2, 1.4, 1.0))
-	else:
-		header.text = "✕ 回路中断  //  RUN TERMINATED"
-		header.add_theme_color_override("font_color", Color(2.2, 0.65, 0.78, 1.0))
-	vbox.add_child(header)
+	center_vbox.add_child(header)
 
-	var sub := Label.new()
+	var eng_sub := UI.make_label("VICTORY" if GameManager.run_victory else "RUN TERMINATED", 14, UI.TEXT_FAINT)
+	eng_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	center_vbox.add_child(eng_sub)
+
+	var sub := UI.make_label(
+		"谐振核心已崩解，无尽回廊现已解锁！" if GameManager.run_victory else "电弧过载熄灭，调整构筑再次挑战！",
+		14,
+		UI.TEXT_DIM
+	)
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	sub.add_theme_font_size_override("font_size", 15)
-	sub.text = "谐振核心已崩解，无尽回廊现已解锁！" if GameManager.run_victory else "电弧过载熄灭，调整构筑再次挑战！"
-	sub.add_theme_color_override("font_color", Color(0.78, 0.90, 1.0, 0.92))
-	vbox.add_child(sub)
+	center_vbox.add_child(sub)
+
+	center_vbox.add_child(UI.make_divider(420.0))
 
 	var stats_panel := PanelContainer.new()
-	var stats_sb := StyleBoxFlat.new()
-	stats_sb.bg_color = Color(0.06, 0.10, 0.18, 0.85)
-	stats_sb.border_color = Color(0.28, 0.45, 0.68, 0.55)
-	stats_sb.set_border_width_all(1)
-	stats_sb.set_corner_radius_all(8)
-	stats_sb.set_content_margin_all(14)
-	stats_panel.add_theme_stylebox_override("panel", stats_sb)
-	vbox.add_child(stats_panel)
+	stats_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stats_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	stats_panel.add_theme_stylebox_override("panel", UI.panel_style(UI.PANEL, UI.FRAME_DIM, 1, 16.0))
+	center_vbox.add_child(stats_panel)
 
-	var stats_vbox := VBoxContainer.new()
-	stats_vbox.add_theme_constant_override("separation", 6)
-	stats_panel.add_child(stats_vbox)
+	var stats_grid := GridContainer.new()
+	stats_grid.columns = 2
+	stats_grid.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stats_grid.add_theme_constant_override("h_separation", 48)
+	stats_grid.add_theme_constant_override("v_separation", 8)
+	stats_panel.add_child(stats_grid)
 
 	var mode_tag := " (Endless)" if GameManager.is_endless_mode else ""
-	var stats_lbl := Label.new()
-	stats_lbl.add_theme_font_size_override("font_size", 15)
-	stats_lbl.add_theme_color_override("font_color", Color(0.90, 0.96, 1.0, 1.0))
-	stats_lbl.text = (
-		"抵达房间: Room %d%s   |   存活时长: %.1f s\n" % [GameManager.current_room_index, mode_tag, GameManager.run_elapsed_sec]
-		+ "总击杀数: %d   |   元素反应触发: %d 次" % [GameManager.run_kills, GameManager.run_reactions]
-	)
-	stats_vbox.add_child(stats_lbl)
+	var stat_items := [
+		"抵达房间: Room %d%s" % [GameManager.current_room_index, mode_tag],
+		"存活时长: %s" % UI.fmt_time(GameManager.run_elapsed_sec),
+		"总击杀数: %d" % GameManager.run_kills,
+		"元素反应: %d 次" % GameManager.run_reactions,
+		"闭合回路: %d 次" % GameManager.run_loops,
+	]
+	for s_txt in stat_items:
+		stats_grid.add_child(UI.make_label(s_txt, 15, UI.TEXT))
 
-	var upg_lbl := Label.new()
-	upg_lbl.add_theme_font_size_override("font_size", 13)
-	upg_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	upg_lbl.add_theme_color_override("font_color", Color(0.68, 0.88, 1.0, 0.95))
-	upg_lbl.text = "本局强化词条: " + _format_acquired_upgrades()
-	stats_vbox.add_child(upg_lbl)
+	var upg_title := UI.make_label("本局强化", 12, UI.TEXT_FAINT)
+	upg_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	center_vbox.add_child(upg_title)
 
-	for opt in _options:
-		var btn_panel := PanelContainer.new()
-		btn_panel.custom_minimum_size = Vector2(560.0, 48.0)
-		vbox.add_child(btn_panel)
-		_option_panels.append(btn_panel)
+	var upg_flow := HFlowContainer.new()
+	upg_flow.alignment = FlowContainer.ALIGNMENT_CENTER
+	upg_flow.custom_minimum_size = Vector2(560.0, 0.0)
+	upg_flow.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	upg_flow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	upg_flow.add_theme_constant_override("h_separation", 6)
+	upg_flow.add_theme_constant_override("v_separation", 6)
+	center_vbox.add_child(upg_flow)
 
-		var lbl := Label.new()
-		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		lbl.add_theme_font_size_override("font_size", 17)
-		lbl.text = str(opt["label"])
-		btn_panel.add_child(lbl)
-		_option_labels.append(lbl)
-
-	var nav_hint := Label.new()
-	nav_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	nav_hint.add_theme_font_size_override("font_size", 13)
-	nav_hint.add_theme_color_override("font_color", Color(0.62, 0.84, 0.98, 0.9))
-	nav_hint.text = "[W/S / ↑↓] 切换选项   |   [Space / Enter] 确认"
-	vbox.add_child(nav_hint)
-
-
-func _format_acquired_upgrades() -> String:
-	if GameManager.acquired_upgrade_list.is_empty():
-		return "无"
-	var parts: Array[String] = []
 	var seen: Dictionary = {}
+	var has_upg := false
 	for upg in GameManager.acquired_upgrade_list:
 		if upg == null or seen.has(upg.id):
 			continue
 		seen[upg.id] = true
+		has_upg = true
 		var stacks := GameManager.get_upgrade_stacks(upg.id)
-		parts.append("%s%s" % [upg.title, "×%d" % stacks if stacks > 1 else ""])
-	return " · ".join(parts)
+		upg_flow.add_child(UI.make_upgrade_chip(upg, stacks, true))
+	if not has_upg:
+		upg_flow.add_child(UI.make_label("无", 13, UI.TEXT_DIM))
+
+	center_vbox.add_child(UI.make_divider(420.0))
+
+	for opt in _options:
+		var btn_panel := PanelContainer.new()
+		btn_panel.custom_minimum_size = Vector2(360.0, 44.0)
+		btn_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		btn_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		center_vbox.add_child(btn_panel)
+		_option_panels.append(btn_panel)
+
+		var lbl := UI.make_label(str(opt["label"]), 18, UI.TEXT_DIM, 3, true)
+		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		btn_panel.add_child(lbl)
+		_option_labels.append(lbl)
+
+	var nav_hint := UI.make_hint_row([["W/S", "选择"], ["Space", "确认"]])
+	nav_hint.alignment = BoxContainer.ALIGNMENT_CENTER
+	center_vbox.add_child(nav_hint)
 
 
 func _refresh_selection() -> void:
 	for i in range(_option_panels.size()):
 		var is_sel := (i == selected_idx)
-		var sb := StyleBoxFlat.new()
-		sb.bg_color = Color(0.11, 0.22, 0.36, 0.95) if is_sel else Color(0.05, 0.08, 0.14, 0.84)
-		sb.border_color = Color(0.55, 1.4, 2.5, 1.0) if is_sel else Color(0.25, 0.36, 0.52, 0.55)
-		sb.set_border_width_all(2 if is_sel else 1)
-		sb.set_corner_radius_all(8)
-		_option_panels[i].add_theme_stylebox_override("panel", sb)
-
-		var prefix := "► " if is_sel else "   "
-		_option_labels[i].text = prefix + str(_options[i]["label"])
+		_option_panels[i].add_theme_stylebox_override("panel", UI.band_style(is_sel))
+		_option_labels[i].text = str(_options[i]["label"])
+		_option_labels[i].add_theme_font_size_override("font_size", 20 if is_sel else 18)
 		_option_labels[i].add_theme_color_override(
 			"font_color",
-			Color(0.96, 1.0, 1.0, 1.0) if is_sel else Color(0.70, 0.80, 0.90, 0.90)
+			UI.GOLD if is_sel else UI.TEXT_DIM
 		)
-
-
-func _draw() -> void:
-	var sz := get_viewport_rect().size
-	draw_rect(Rect2(Vector2.ZERO, sz), Color(0.02, 0.03, 0.06, 1.0), true)
-	var center := sz * 0.5
-	var ring_col := Color(0.35, 1.8, 1.1, 0.18) if GameManager.run_victory else Color(1.8, 0.35, 0.55, 0.18)
-	draw_arc(center, 250.0, _anim_time * 0.4, _anim_time * 0.4 + PI * 1.5, 48, ring_col, 2.4)

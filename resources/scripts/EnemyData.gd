@@ -11,7 +11,7 @@ extends Resource
 @export var shield_damage_reduction: float = 0.0
 @export var base_electro_res: float = 0.10
 @export var knockback_resistance: float = 0.0
-@export var body_color: Color = Color(2.2, 0.32, 0.42, 0.95)
-@export var outline_color: Color = Color(2.8, 0.75, 0.85, 1.0)
+@export var body_color: Color = Color(0.88, 0.26, 0.34, 0.95)
+@export var outline_color: Color = Color(1.0, 0.62, 0.68, 1.0)
 @export var score_value: int = 100
 @export var is_boss: bool = false

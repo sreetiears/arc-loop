@@ -9,7 +9,7 @@ title = "月相共鸣"
 description = "水元素桩仅需 3 次充能即可召唤「月感电·雷暴云」，且雷暴云额外多劈落 1 道月雷。"
 portal_category = "element_wind"
 sub_branch = "element"
-accent_color = Color(0.85, 1.85, 3.2, 1)
+accent_color = Color(0.5, 0.85, 1, 1)
 icon_tag = "MOON"
 stat_modifiers = {
 "bonus_lunar_strikes": 1,

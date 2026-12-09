@@ -62,18 +62,41 @@ func _ensure_components() -> void:
 		state_machine.initial_state = NodePath("Chase")
 
 
-func _draw_body() -> void:
+func _draw_body(canvas: Node2D = self) -> void:
 	var frozen := elemental_comp != null and elemental_comp.is_frozen()
-	var pts := PackedVector2Array([
-		Vector2(hit_radius + 4.0, 0.0).rotated(_facing_angle),
-		Vector2(-hit_radius, hit_radius * 0.85).rotated(_facing_angle),
-		Vector2(-hit_radius, -hit_radius * 0.85).rotated(_facing_angle),
+	var r := hit_radius
+	_draw_ground_shadow(canvas, r * 0.95, r * 0.72)
+
+	var fill_col := Color(0.48, 0.78, 0.92, 0.96) if frozen else body_color
+	var line_col := Color(0.28, 0.56, 0.72, 1.0) if frozen else outline_color
+
+	# 小恶魔尖角耳（朝向 _facing_angle）
+	var horn_l := PackedVector2Array([
+		Vector2(r * 0.25, -r * 0.65).rotated(_facing_angle),
+		Vector2(r * 0.72, -r * 1.15).rotated(_facing_angle),
+		Vector2(-r * 0.25, -r * 0.80).rotated(_facing_angle),
 	])
-	var fill_col := body_color
-	if _hit_flash_timer > 0.0:
-		fill_col = Color(2.8, 2.8, 2.8, 1.0)
-	elif frozen:
-		fill_col = Color(0.7, 2.0, 2.9, 0.95)
-	draw_colored_polygon(pts, fill_col)
-	var line_col := Color(1.1, 2.5, 3.2, 1.0) if frozen else outline_color
-	draw_polyline(PackedVector2Array([pts[0], pts[1], pts[2], pts[0]]), line_col, 2.0)
+	var horn_r := PackedVector2Array([
+		Vector2(r * 0.25, r * 0.65).rotated(_facing_angle),
+		Vector2(r * 0.72, r * 1.15).rotated(_facing_angle),
+		Vector2(-r * 0.25, r * 0.80).rotated(_facing_angle),
+	])
+	var horn_col := Color(0.32, 0.26, 0.30, 1.0)
+	canvas.draw_colored_polygon(horn_l, horn_col)
+	canvas.draw_polyline(PackedVector2Array([horn_l[0], horn_l[1], horn_l[2], horn_l[0]]), line_col, 2.0)
+	canvas.draw_colored_polygon(horn_r, horn_col)
+	canvas.draw_polyline(PackedVector2Array([horn_r[0], horn_r[1], horn_r[2], horn_r[0]]), line_col, 2.0)
+
+	# 圆润身体 + 顶部微高光 + 2.4px 深墨描边
+	canvas.draw_circle(Vector2.ZERO, r * 0.95, fill_col)
+	canvas.draw_arc(Vector2(0.0, -r * 0.22), r * 0.58, PI * 1.15, PI * 1.85, 10, Color(0.96, 0.78, 0.72, 0.42), 2.2)
+	canvas.draw_arc(Vector2.ZERO, r * 0.95, 0.0, TAU, 20, line_col, 2.4)
+
+	# 凶萌暖黄小眼睛
+	var eye_col := Color(0.96, 0.92, 0.56, 1.0) if not frozen else Color(0.86, 0.96, 1.0, 1.0)
+	var eye_l := Vector2(r * 0.42, -r * 0.30).rotated(_facing_angle)
+	var eye_r := Vector2(r * 0.42, r * 0.30).rotated(_facing_angle)
+	canvas.draw_circle(eye_l, 2.5, line_col)
+	canvas.draw_circle(eye_r, 2.5, line_col)
+	canvas.draw_circle(eye_l, 1.6, eye_col)
+	canvas.draw_circle(eye_r, 1.6, eye_col)

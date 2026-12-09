@@ -5,6 +5,8 @@ extends Node2D
 const ZONE_FIRE_FIELD: String = "FIRE_FIELD"
 const ZONE_WATER_PUDDLE: String = "WATER_PUDDLE"
 const ZONE_TORNADO: String = "TORNADO"
+const INK_COLOR: Color = Color(0.07, 0.06, 0.09, 1.0)
+const SHARD_SHAPE_FLAME: int = 4
 
 const SWIRL_PRIORITY: Array[int] = [
 	ElementalComponent.Element.PYRO,
@@ -21,7 +23,10 @@ var _elapsed: float = 0.0
 var _tick_timer: float = 0.0
 var _tick_interval: float = 0.5
 var _infused_element: int = ElementalComponent.Element.NONE
+var _prev_infused_element: int = ElementalComponent.Element.NONE
+var _spark_timer: float = 0.0
 var _arc_lines: Array[PackedVector2Array] = []
+var _shader_rect: ColorRect = null
 
 
 func setup(p_zone_type: String, p_radius: float, p_duration: float) -> void:
@@ -29,7 +34,10 @@ func setup(p_zone_type: String, p_radius: float, p_duration: float) -> void:
 	radius = maxf(24.0, p_radius)
 	duration = maxf(0.25, p_duration)
 	_elapsed = 0.0
+	_spark_timer = 0.0
 	_infused_element = ElementalComponent.Element.NONE
+	_prev_infused_element = ElementalComponent.Element.NONE
+	_arc_lines.clear()
 	match zone_type:
 		ZONE_FIRE_FIELD:
 			_tick_interval = 0.5
@@ -40,13 +48,61 @@ func setup(p_zone_type: String, p_radius: float, p_duration: float) -> void:
 		_:
 			_tick_interval = 0.5
 	_tick_timer = _tick_interval * 0.85
+	_sync_zone_visuals()
+	queue_redraw()
 
 
 func _ready() -> void:
-	z_index = 4
-	if zone_type == ZONE_TORNADO:
-		z_index = 12
+	_sync_zone_visuals()
 	_execute_tick()
+
+
+func _sync_zone_visuals() -> void:
+	z_index = 12 if zone_type == ZONE_TORNADO else 4
+
+	if zone_type == ZONE_TORNADO:
+		if _shader_rect != null and is_instance_valid(_shader_rect):
+			_shader_rect.visible = false
+		return
+
+	if _shader_rect == null or not is_instance_valid(_shader_rect):
+		_shader_rect = ColorRect.new()
+		_shader_rect.name = "HazardShaderRect"
+		add_child(_shader_rect)
+
+	_shader_rect.position = -Vector2(radius, radius)
+	_shader_rect.size = Vector2(radius * 2.0, radius * 2.0)
+	_shader_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_shader_rect.focus_mode = Control.FOCUS_NONE
+	_shader_rect.show_behind_parent = true
+	_shader_rect.visible = true
+
+	var mat := _shader_rect.material as ShaderMaterial
+	if mat == null:
+		mat = ShaderMaterial.new()
+		_shader_rect.material = mat
+	if VFXManager != null:
+		var sh: Shader = VFXManager.get_hazard_zone_shader()
+		if sh != null and mat.shader != sh:
+			mat.shader = sh
+		var noise_tex: NoiseTexture2D = VFXManager.get_shared_noise_texture(0)
+		if noise_tex != null:
+			mat.set_shader_parameter("noise_tex", noise_tex)
+
+	if zone_type == ZONE_FIRE_FIELD:
+		mat.set_shader_parameter("zone_mode", 0)
+		mat.set_shader_parameter("primary_color", Color(0.95, 0.36, 0.14, 1.0))
+		mat.set_shader_parameter("secondary_color", Color(1.0, 0.72, 0.28, 1.0))
+	else:
+		mat.set_shader_parameter("zone_mode", 1)
+		mat.set_shader_parameter("primary_color", Color(0.18, 0.54, 0.92, 1.0))
+		mat.set_shader_parameter("secondary_color", Color(0.76, 0.94, 1.0, 1.0))
+	mat.set_shader_parameter("alpha_scale", 1.0)
+
+
+func _get_fade() -> float:
+	var remain := clampf(1.0 - (_elapsed / maxf(0.01, duration)), 0.0, 1.0)
+	return clampf(minf(_elapsed / 0.15, remain / 0.25), 0.0, 1.0)
 
 
 func _process(delta: float) -> void:
@@ -58,8 +114,25 @@ func _process(delta: float) -> void:
 		queue_free()
 		return
 
-	if zone_type == ZONE_TORNADO:
+	if _shader_rect != null and is_instance_valid(_shader_rect) and _shader_rect.visible:
+		_shader_rect.modulate.a = _get_fade()
+
+	if zone_type == ZONE_FIRE_FIELD:
+		_spark_timer += delta
+		if _spark_timer >= 0.18:
+			_spark_timer -= 0.18
+			if is_inside_tree() and VFXManager != null:
+				var spark_count := 1 if randf() < 0.55 else 2
+				for _i in range(spark_count):
+					var ang := randf_range(0.0, TAU)
+					var dist := sqrt(randf()) * (radius * 0.82)
+					var s_pos := global_position + Vector2.from_angle(ang) * dist
+					var s_vel := Vector2(randf_range(-18.0, 18.0), -randf_range(46.0, 88.0))
+					var s_col := Color(1.0, 0.56, 0.18, 0.92) if randf() < 0.5 else Color(1.0, 0.82, 0.30, 0.92)
+					VFXManager.spawn_shard(s_pos, s_vel, randf_range(3.2, 4.8), s_col, randf_range(0.28, 0.42), SHARD_SHAPE_FLAME, 3.2, 0.0, 7)
+	elif zone_type == ZONE_TORNADO:
 		_pull_tornado_targets(delta)
+		_check_tornado_infusion_burst()
 
 	_tick_timer += delta
 	while _tick_timer >= _tick_interval:
@@ -141,6 +214,7 @@ func _execute_tick() -> void:
 
 		ZONE_WATER_PUDDLE:
 			var ec_targets: Array[Vector2] = []
+			var ec_tick_fired := false
 			for node in tree.get_nodes_in_group("enemies"):
 				var enemy := node as Node2D
 				if enemy == null or not is_instance_valid(enemy):
@@ -159,11 +233,21 @@ func _execute_tick() -> void:
 					if ec.has_aura(ElementalComponent.Element.HYDRO) and ec.has_aura(ElementalComponent.Element.ELECTRO):
 						ec_targets.append(enemy.global_position)
 						if ec.can_trigger_immediate_ec():
+							ec_tick_fired = true
 							ReactionResolver.process_electro_charged_tick(enemy, ec)
 			for t_pos in ec_targets:
 				var local_end := to_local(t_pos)
-				var mid := local_end * 0.5 + Vector2(randf_range(-16.0, 16.0), randf_range(-16.0, 16.0))
-				_arc_lines.append(PackedVector2Array([Vector2.ZERO, mid, local_end]))
+				var seg_dir := local_end.normalized() if local_end.length_squared() > 0.01 else Vector2.RIGHT
+				var perp := Vector2(-seg_dir.y, seg_dir.x)
+				var p1 := local_end * 0.33 + perp * randf_range(-14.0, 14.0)
+				var p2 := local_end * 0.67 + perp * randf_range(-14.0, 14.0)
+				_arc_lines.append(PackedVector2Array([Vector2.ZERO, p1, p2, local_end]))
+			if ec_tick_fired and not ec_targets.is_empty() and is_inside_tree() and VFXManager != null and VFXManager.can_spawn_fractal_arc():
+				var arc_origin := ec_targets[0]
+				var ang := randf_range(0.0, TAU)
+				var p_from := arc_origin + Vector2.from_angle(ang) * randf_range(6.0, 16.0)
+				var p_to := arc_origin + Vector2.from_angle(ang + randf_range(0.8, 2.2)) * randf_range(22.0, 44.0)
+				VFXManager.spawn_fractal_arc(p_from, p_to, Color(0.74, 0.52, 1.0, 0.94), 0.14, 1.8, 9.0, 7)
 
 		ZONE_TORNADO:
 			_refresh_tornado_infusion(tree, r_sq)
@@ -192,6 +276,7 @@ func _execute_tick() -> void:
 							_infused_element = _pick_higher_priority(_infused_element, inf)
 			if not swirled_any and _infused_element != ElementalComponent.Element.NONE:
 				ReactionResolver.trigger_swirl_at_point(global_position, _infused_element, 160.0, 24.0, null)
+			_check_tornado_infusion_burst()
 
 
 func _refresh_tornado_infusion(tree: SceneTree, r_sq: float) -> void:
@@ -230,35 +315,69 @@ static func _pick_higher_priority(current_elem: int, candidate: int) -> int:
 	return current_elem
 
 
+func _check_tornado_infusion_burst() -> void:
+	if _infused_element != ElementalComponent.Element.NONE and _infused_element != _prev_infused_element:
+		_prev_infused_element = _infused_element
+		if is_inside_tree() and VFXManager != null:
+			VFXManager.spawn_burst_ring(
+				global_position,
+				radius * 0.25,
+				radius * 1.05,
+				ElementalComponent.get_element_color(_infused_element),
+				0.34,
+				1.0,
+				12,
+				false
+			)
+
+
 func _draw() -> void:
-	var remain := clampf(1.0 - (_elapsed / maxf(0.01, duration)), 0.0, 1.0)
-	var fade := clampf(minf(_elapsed / 0.15, remain / 0.25), 0.0, 1.0)
+	var fade := _get_fade()
 
 	match zone_type:
 		ZONE_FIRE_FIELD:
-			var pulse := 0.94 + 0.06 * sin(_elapsed * 7.0)
-			draw_circle(Vector2.ZERO, radius * pulse, Color(2.2, 0.45, 0.15, 0.16 * fade))
-			draw_arc(Vector2.ZERO, radius, 0.0, TAU, 48, Color(2.6, 0.72, 0.25, 0.78 * fade), 2.8, true)
-			draw_arc(Vector2.ZERO, radius * 0.62, 0.0, TAU, 36, Color(2.8, 1.15, 0.35, 0.50 * fade), 1.8, true)
-			for i in range(8):
-				var ang := _elapsed * 1.4 + float(i) * (TAU / 8.0)
-				var dist := radius * (0.28 + 0.55 * fmod(float(i) * 0.37 + _elapsed * 0.4, 1.0))
-				draw_circle(Vector2(cos(ang), sin(ang)) * dist, 3.6, Color(2.9, 1.35, 0.35, 0.85 * fade))
+			if _shader_rect == null or not is_instance_valid(_shader_rect) or not _shader_rect.visible:
+				draw_circle(Vector2.ZERO, radius, Color(0.95, 0.32, 0.14, 0.10 * fade))
+				draw_arc(Vector2.ZERO, radius, 0.0, TAU, 44, Color(1.0, 0.44, 0.20, 0.55 * fade), 2.0, true)
 
 		ZONE_WATER_PUDDLE:
-			draw_circle(Vector2.ZERO, radius, Color(0.22, 0.95, 2.4, 0.18 * fade))
-			draw_arc(Vector2.ZERO, radius, 0.0, TAU, 48, Color(0.35, 1.45, 3.0, 0.78 * fade), 2.5, true)
-			var ripple_r := fmod(_elapsed * 110.0, radius)
-			var ripple_a := clampf(1.0 - (ripple_r / radius), 0.0, 1.0) * fade
-			draw_arc(Vector2.ZERO, ripple_r, 0.0, TAU, 36, Color(0.85, 1.85, 3.2, 0.65 * ripple_a), 2.0, true)
-			for pts in _arc_lines:
-				draw_polyline(pts, Color(1.1, 0.75, 2.9, 0.9 * fade), 2.2, true)
+			if _shader_rect == null or not is_instance_valid(_shader_rect) or not _shader_rect.visible:
+				draw_circle(Vector2.ZERO, radius, Color(0.18, 0.56, 0.95, 0.11 * fade))
+				draw_arc(Vector2.ZERO, radius, 0.0, TAU, 44, Color(0.28, 0.72, 1.0, 0.55 * fade), 1.8, true)
+			for i in range(mini(4, _arc_lines.size())):
+				var pts := _arc_lines[i]
+				draw_polyline(pts, Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, 0.78 * fade), 4.0, true)
+				draw_polyline(pts, Color(0.70, 0.44, 1.0, 0.94 * fade), 2.3, true)
+				draw_polyline(pts, Color(0.95, 0.92, 1.0, 0.96 * fade), 1.0, true)
 
 		ZONE_TORNADO:
 			var tint := ElementalComponent.get_element_color(_infused_element) if _infused_element != ElementalComponent.Element.NONE else ElementalComponent.get_element_color(ElementalComponent.Element.ANEMO)
-			draw_circle(Vector2.ZERO, radius * 0.35, Color(tint.r, tint.g, tint.b, 0.10 * fade))
-			draw_arc(Vector2.ZERO, radius, 0.0, TAU, 56, Color(tint.r, tint.g, tint.b, 0.35 * fade), 1.8, true)
-			for ring in range(4):
-				var r := lerpf(36.0, radius * 0.78, float(ring) / 3.0)
-				var start_a := _elapsed * (4.5 - float(ring) * 0.6) + float(ring) * 1.1
-				draw_arc(Vector2.ZERO, r, start_a, start_a + PI * 1.35, 28, Color(tint.r, tint.g, tint.b, (0.85 - float(ring) * 0.15) * fade), 3.0 - float(ring) * 0.4, true)
+			var light_tint := Color(minf(1.0, tint.r + 0.32), minf(1.0, tint.g + 0.32), minf(1.0, tint.b + 0.32), 1.0)
+			draw_arc(Vector2.ZERO, radius, 0.0, TAU, 48, Color(tint.r, tint.g, tint.b, 0.20 * fade), 1.2, true)
+
+			var layer_scales := [0.35, 0.62, 0.90]
+			var layer_speeds := [6.2, 4.3, 2.8]
+			for layer_idx in range(3):
+				var base_r := radius * float(layer_scales[layer_idx])
+				var omega := float(layer_speeds[layer_idx])
+				var base_ang := _elapsed * omega + float(layer_idx) * 2.094
+				var layer_alpha := (0.78 - float(layer_idx) * 0.14) * fade
+				var blade_w := 3.6 - float(layer_idx) * 0.5
+				var ink_col := Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, layer_alpha * 0.82)
+				var main_col := Color(tint.r, tint.g, tint.b, layer_alpha)
+				var core_col := Color(light_tint.r, light_tint.g, light_tint.b, layer_alpha * 0.78)
+
+				for arm in range(2):
+					var start_a := base_ang + float(arm) * PI
+					var segs := 12
+					var outer_pts := PackedVector2Array()
+					var core_pts := PackedVector2Array()
+					for s in range(segs + 1):
+						var u := float(s) / float(segs)
+						var a := start_a + u * (PI * 0.88)
+						var r_u := base_r * (0.90 + 0.16 * u)
+						outer_pts.append(Vector2.from_angle(a) * r_u)
+						core_pts.append(Vector2.from_angle(a) * (r_u * 0.96))
+					draw_polyline(outer_pts, ink_col, blade_w + 2.0, true)
+					draw_polyline(outer_pts, main_col, blade_w, true)
+					draw_polyline(core_pts, core_col, maxf(1.0, blade_w * 0.42), true)

@@ -9,7 +9,7 @@ const WIND_FIELD_SCENE_PATH: String = "res://scenes/world/WindField.tscn"
 @export var snap_angle_deg: float = 30.0
 @export var hold_threshold: float = 0.18
 @export var aim_time_scale: float = 0.35
-@export var aim_rotate_speed: float = 4.5
+@export var aim_rotate_speed: float = 3.6
 
 var cooldown_timer: float = 0.0
 var max_charges: int = 1
@@ -297,8 +297,7 @@ func _draw() -> void:
 	var tip := _aim_dir * arrow_len
 	var perp := Vector2(-_aim_dir.y, _aim_dir.x)
 
-	draw_line(Vector2.ZERO, tip, Color(anemo_col.r, anemo_col.g, anemo_col.b, 0.35), 10.0)
-	draw_line(Vector2.ZERO, tip, Color(anemo_col.r, anemo_col.g, anemo_col.b, 0.95), 3.0)
+	draw_line(Vector2.ZERO, tip, Color(anemo_col.r, anemo_col.g, anemo_col.b, 0.92), 2.4)
 
 	var head_pts := PackedVector2Array([
 		tip + _aim_dir * 14.0,
@@ -309,4 +308,4 @@ func _draw() -> void:
 
 	var base_ang := _aim_dir.angle()
 	var snap_rad := deg_to_rad(snap_angle_deg)
-	draw_arc(Vector2.ZERO, 95.0, base_ang - snap_rad, base_ang + snap_rad, 16, Color(anemo_col.r, anemo_col.g, anemo_col.b, 0.35), 1.5)
+	draw_arc(Vector2.ZERO, 95.0, base_ang - snap_rad, base_ang + snap_rad, 16, Color(anemo_col.r, anemo_col.g, anemo_col.b, 0.28), 1.2)

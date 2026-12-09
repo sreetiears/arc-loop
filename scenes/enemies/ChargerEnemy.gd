@@ -5,7 +5,7 @@ extends BaseEnemy
 const DEFAULT_DATA_PATH: String = "res://resources/data/enemies/charger.tres"
 const WINDUP_DURATION: float = 0.7
 const CHARGE_DURATION: float = 0.42
-const CHARGE_SPEED: float = 620.0
+const CHARGE_SPEED: float = 480.0
 const RECOVER_DURATION: float = 0.9
 const CHARGE_TRIGGER_RANGE: float = 340.0
 
@@ -204,39 +204,67 @@ func consume_superconduct_interrupt() -> bool:
 	return false
 
 
-func _draw_body() -> void:
-	if is_winding_up:
-		var line_len := 380.0
-		var warn_alpha := lerpf(0.45, 0.95, windup_progress)
-		draw_line(Vector2.ZERO, charge_dir * line_len, Color(3.0, 0.25, 0.35, warn_alpha * 0.45), 10.0)
-		draw_line(Vector2.ZERO, charge_dir * line_len, Color(3.4, 0.4, 0.45, warn_alpha), 2.5)
-		draw_circle(charge_dir * line_len, 6.0, Color(3.2, 0.35, 0.45, warn_alpha))
-
+func _draw_body(canvas: Node2D = self) -> void:
 	var frozen := elemental_comp != null and elemental_comp.is_frozen()
 	var ang := charge_dir.angle() if (is_winding_up or is_charging) else _facing_angle
 	var r := hit_radius
-	var pts := PackedVector2Array([
-		Vector2(r * 1.25, 0.0).rotated(ang),
-		Vector2(0.0, r * 0.85).rotated(ang),
-		Vector2(-r * 1.15, 0.0).rotated(ang),
-		Vector2(0.0, -r * 0.85).rotated(ang),
-	])
+	_draw_ground_shadow(canvas, r * 1.0, r * 0.72)
+
 	var fill_col := body_color
-	if _hit_flash_timer > 0.0:
-		fill_col = Color(2.8, 2.8, 2.8, 1.0)
-	elif frozen:
-		fill_col = Color(0.7, 2.0, 2.9, 0.95)
+	if frozen:
+		fill_col = Color(0.48, 0.78, 0.92, 0.96)
 	elif is_charging:
-		fill_col = Color(3.2, 1.35, 0.35, 1.0)
+		fill_col = Color(0.92, 0.56, 0.22, 1.0)
+	var line_col := Color(0.28, 0.56, 0.72, 1.0) if frozen else outline_color
+
+	# 象牙白前伸弯角
+	var horn_col := Color(0.92, 0.88, 0.76, 1.0)
+	var tusk_l := PackedVector2Array([
+		Vector2(r * 0.55, -r * 0.48).rotated(ang),
+		Vector2(r * 1.48, -r * 0.28).rotated(ang),
+		Vector2(r * 0.85, -r * 0.14).rotated(ang),
+	])
+	var tusk_r := PackedVector2Array([
+		Vector2(r * 0.55, r * 0.48).rotated(ang),
+		Vector2(r * 1.48, r * 0.28).rotated(ang),
+		Vector2(r * 0.85, r * 0.14).rotated(ang),
+	])
+	canvas.draw_colored_polygon(tusk_l, horn_col)
+	canvas.draw_polyline(PackedVector2Array([tusk_l[0], tusk_l[1], tusk_l[2], tusk_l[0]]), line_col, 1.8)
+	canvas.draw_colored_polygon(tusk_r, horn_col)
+	canvas.draw_polyline(PackedVector2Array([tusk_r[0], tusk_r[1], tusk_r[2], tusk_r[0]]), line_col, 1.8)
+
+	# 重甲冲锋兽菱形躯体 + 2.4px 深墨描边
+	var pts := PackedVector2Array([
+		Vector2(r * 1.15, 0.0).rotated(ang),
+		Vector2(0.0, r * 0.90).rotated(ang),
+		Vector2(-r * 1.05, 0.0).rotated(ang),
+		Vector2(0.0, -r * 0.90).rotated(ang),
+	])
+	canvas.draw_colored_polygon(pts, fill_col)
+	canvas.draw_polyline(PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]]), line_col, 2.4)
+
+	# 琥珀双眼（蓄力/冲锋时更亮）
+	var eye_col := Color(0.98, 0.84, 0.36, 1.0) if (is_winding_up or is_charging) else Color(0.90, 0.68, 0.32, 0.95)
+	canvas.draw_circle(Vector2(r * 0.46, -r * 0.28).rotated(ang), 2.4, line_col)
+	canvas.draw_circle(Vector2(r * 0.46, r * 0.28).rotated(ang), 2.4, line_col)
+	canvas.draw_circle(Vector2(r * 0.46, -r * 0.28).rotated(ang), 1.5, eye_col)
+	canvas.draw_circle(Vector2(r * 0.46, r * 0.28).rotated(ang), 1.5, eye_col)
+
+
+func _draw_combat_overlays() -> void:
+	if is_winding_up:
+		var line_len := 380.0
+		var warn_alpha := lerpf(0.45, 0.92, windup_progress)
+		draw_line(Vector2.ZERO, charge_dir * line_len, Color(1.0, 0.30, 0.34, warn_alpha), 2.2)
+		draw_circle(charge_dir * line_len, 4.5, Color(1.0, 0.32, 0.36, warn_alpha))
 
 	if is_charging:
+		var ang := charge_dir.angle()
+		var r := hit_radius
 		var trail_pts := PackedVector2Array([
 			Vector2(-r * 0.5, 0.0).rotated(ang),
 			Vector2(-r * 2.2, r * 0.55).rotated(ang),
 			Vector2(-r * 2.2, -r * 0.55).rotated(ang),
 		])
-		draw_colored_polygon(trail_pts, Color(3.0, 1.1, 0.3, 0.45))
-
-	draw_colored_polygon(pts, fill_col)
-	var line_col := Color(1.1, 2.5, 3.2, 1.0) if frozen else outline_color
-	draw_polyline(PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]]), line_col, 2.2)
+		draw_colored_polygon(trail_pts, Color(1.0, 0.55, 0.22, 0.30))

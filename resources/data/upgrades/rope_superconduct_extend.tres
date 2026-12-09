@@ -9,7 +9,7 @@ title = "超导延长"
 description = "雷绳最大长度与节点上限 +35%，判定点间距缩减 15%，大幅提升缠绕覆盖密度。"
 portal_category = "rope"
 sub_branch = "rope"
-accent_color = Color(0.55, 1.85, 3, 1)
+accent_color = Color(0.38, 0.82, 1, 1)
 icon_tag = "ARC+"
 stat_modifiers = {
 "max_nodes_mult": 1.35,
