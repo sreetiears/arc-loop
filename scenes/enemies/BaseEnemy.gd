@@ -51,6 +51,7 @@ var _last_rim_electric: float = -1.0
 var _last_overlay_sig: int = -1
 var _last_body_sig: int = -1
 var _last_body_facing: float = NAN
+var _overlay_dirty: bool = false
 
 
 func _ready() -> void:
@@ -290,6 +291,7 @@ func setup(p_data: EnemyData = null) -> void:
 	_last_overlay_sig = -1
 	_last_body_sig = -1
 	_last_body_facing = NAN
+	_overlay_dirty = false
 	_reset_hit_flash_visuals()
 
 	if health_comp != null:
@@ -338,6 +340,7 @@ func setup(p_data: EnemyData = null) -> void:
 	_last_overlay_sig = -1
 	_last_body_sig = -1
 	_last_body_facing = NAN
+	_overlay_dirty = false
 	_reset_hit_flash_visuals()
 	_update_body_redraw_if_needed(true)
 	_update_overlay_redraw_if_needed(true)
@@ -367,6 +370,7 @@ func on_pool_acquire() -> void:
 	_last_overlay_sig = -1
 	_last_body_sig = -1
 	_last_body_facing = NAN
+	_overlay_dirty = false
 	_on_acquired()
 	_reset_hit_flash_visuals()
 	_update_body_redraw_if_needed(true)
@@ -385,6 +389,7 @@ func on_pool_release() -> void:
 	velocity = Vector2.ZERO
 	_knockback_vel = Vector2.ZERO
 	_last_overlay_sig = -1
+	_overlay_dirty = false
 	_reset_hit_flash_visuals()
 	if state_machine != null and state_machine.current_state != null:
 		state_machine.current_state.exit()
@@ -409,7 +414,7 @@ func _on_enemy_dying() -> void:
 
 
 func _on_health_changed(_current: float, _maximum: float) -> void:
-	_update_overlay_redraw_if_needed(true)
+	_overlay_dirty = true
 
 
 func _physics_process(delta: float) -> void:
@@ -440,7 +445,8 @@ func _physics_process(delta: float) -> void:
 
 	_try_deal_contact_damage()
 	_update_body_redraw_if_needed(false)
-	_update_overlay_redraw_if_needed(false)
+	_update_overlay_redraw_if_needed(_overlay_dirty)
+	_overlay_dirty = false
 
 
 func apply_movement_and_knockback(desired_vel: Vector2, respect_element_speed: bool = true) -> void:

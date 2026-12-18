@@ -34,6 +34,8 @@ var _last_body_angle: float = NAN
 var _last_overlay_sig: int = -1
 var _last_status_sig: int = -1
 var _grid_registered: bool = false
+var _overlay_dirty: bool = false
+var _label_dirty: bool = false
 
 
 func _ready() -> void:
@@ -218,7 +220,9 @@ func _physics_process(delta: float) -> void:
 
 	_refresh_status_label()
 	_update_body_redraw_if_needed(false)
-	_update_overlay_redraw_if_needed(false)
+	_update_overlay_redraw_if_needed(_overlay_dirty)
+	_overlay_dirty = false
+	_label_dirty = false
 
 
 func get_hit_radius() -> float:
@@ -268,8 +272,8 @@ func _on_stacks_changed(_stacks: int, _res: float) -> void:
 
 
 func _on_health_changed(_cur: float, _max_hp: float) -> void:
-	_refresh_status_label()
-	_update_overlay_redraw_if_needed(true)
+	_overlay_dirty = true
+	_label_dirty = true
 
 
 func _refresh_status_label() -> void:
