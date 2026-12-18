@@ -134,6 +134,22 @@ func can_intercept_rope(rope: ArcRopeSystem) -> bool:
 	return rope.is_rope_active() or rope.arc_nodes.size() >= 2
 
 
+func _needs_continuous_overlay_redraw() -> bool:
+	return (is_intercepting and target_rope_pos != Vector2.ZERO) or super._needs_continuous_overlay_redraw()
+
+
+func _get_overlay_visual_sig() -> int:
+	return 1 if (is_intercepting and target_rope_pos != Vector2.ZERO) else 0
+
+
+func _needs_continuous_body_redraw() -> bool:
+	return true
+
+
+func _get_body_visual_sig() -> int:
+	return 1 if is_intercepting else 0
+
+
 func _draw_body(canvas: Node2D = self) -> void:
 	var frozen := elemental_comp != null and elemental_comp.is_frozen()
 	_draw_ground_shadow(canvas, hit_radius * 0.96, hit_radius * 0.72)

@@ -204,6 +204,18 @@ func consume_superconduct_interrupt() -> bool:
 	return false
 
 
+func _needs_continuous_overlay_redraw() -> bool:
+	return is_winding_up or is_charging or super._needs_continuous_overlay_redraw()
+
+
+func _get_overlay_visual_sig() -> int:
+	return (1 if is_winding_up else 0) | ((1 if is_charging else 0) << 1)
+
+
+func _get_body_visual_sig() -> int:
+	return (1 if is_winding_up else 0) | ((1 if is_charging else 0) << 1)
+
+
 func _draw_body(canvas: Node2D = self) -> void:
 	var frozen := elemental_comp != null and elemental_comp.is_frozen()
 	var ang := charge_dir.angle() if (is_winding_up or is_charging) else _facing_angle

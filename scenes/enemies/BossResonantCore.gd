@@ -290,6 +290,27 @@ func is_phase_2() -> bool:
 	return health_comp != null and health_comp.current_health <= health_comp.max_health * 0.5
 
 
+func _needs_continuous_overlay_redraw() -> bool:
+	return true
+
+
+func _get_overlay_visual_sig() -> int:
+	return (shield_element & 0x7) | ((1 if is_staggered else 0) << 3)
+
+
+func _needs_continuous_body_redraw() -> bool:
+	return true
+
+
+func _get_body_visual_sig() -> int:
+	var sig := 1 if is_staggered else 0
+	if is_phase_2():
+		sig |= 2
+	if _p2_flash_timer > 0.0:
+		sig |= 4
+	return sig
+
+
 func set_shield_state(dr: float, elem: int) -> void:
 	shield_element = elem
 	if health_comp != null:

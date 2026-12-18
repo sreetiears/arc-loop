@@ -16,9 +16,9 @@ class BodyVisualNode extends Node2D:
 @export var move_speed: float = 75.0
 @export var hit_radius: float = 18.0
 
-@onready var health_comp: HealthComponent = $HealthComponent
-@onready var icd_tracker: IcdTracker = $IcdTracker
-@onready var elemental_comp: ElementalComponent = $ElementalComponent
+var health_comp: HealthComponent
+var icd_tracker: IcdTracker
+var elemental_comp: ElementalComponent
 
 var _target_player: Node2D = null
 var _hit_flash_timer: float = 0.0
@@ -27,13 +27,28 @@ var _knockback_vel: Vector2 = Vector2.ZERO
 var _status_label: Label
 var _body_visual: Node2D = null
 var _hit_flash_mat: ShaderMaterial = null
+var _last_flash_amount: float = -1.0
+var _last_rim_electric: float = -1.0
+var _last_body_sig: int = -1
+var _last_body_angle: float = NAN
+var _last_overlay_sig: int = -1
+var _last_status_sig: int = -1
 
 
 func _ready() -> void:
 	add_to_group("enemies")
+	health_comp = get_node_or_null("HealthComponent") as HealthComponent
+	icd_tracker = get_node_or_null("IcdTracker") as IcdTracker
+	elemental_comp = get_node_or_null("ElementalComponent") as ElementalComponent
 	_ensure_body_visual()
 	_hit_flash_timer = 0.0
 	_hit_flash_max = 0.14
+	_last_flash_amount = -1.0
+	_last_rim_electric = -1.0
+	_last_body_sig = -1
+	_last_body_angle = NAN
+	_last_overlay_sig = -1
+	_last_status_sig = -1
 	_update_hit_flash_shader()
 	if is_dummy:
 		health_comp.max_health = 1000.0
@@ -60,6 +75,8 @@ func _ready() -> void:
 	add_child(_status_label)
 
 	_refresh_status_label()
+	_update_body_redraw_if_needed(true)
+	_update_overlay_redraw_if_needed(true)
 
 
 func _ensure_body_visual() -> void:
@@ -82,22 +99,79 @@ func _ensure_body_visual() -> void:
 		_body_visual.material = _hit_flash_mat
 
 	if _hit_flash_mat != null:
+		_last_flash_amount = -1.0
+		_last_rim_electric = -1.0
 		_hit_flash_mat.set_shader_parameter("flash_amount", 0.0)
 		_hit_flash_mat.set_shader_parameter("rim_electric", 0.0)
+		_last_flash_amount = 0.0
+		_last_rim_electric = 0.0
 
 
 func _update_hit_flash_shader() -> void:
+	var shader_changed := false
 	if _hit_flash_mat != null:
 		var amt := clampf(_hit_flash_timer / maxf(0.01, _hit_flash_max), 0.0, 1.0) if _hit_flash_timer > 0.0 else 0.0
-		_hit_flash_mat.set_shader_parameter("flash_amount", amt)
+		if absf(amt - _last_flash_amount) > 0.0005:
+			_hit_flash_mat.set_shader_parameter("flash_amount", amt)
+			_last_flash_amount = amt
+			shader_changed = true
 		var rim := 0.0
 		if elemental_comp != null and elemental_comp.has_aura(ElementalComponent.Element.ELECTRO):
 			rim = 0.45
 		if health_comp != null and health_comp.shock_stacks > 0:
 			rim = maxf(rim, clampf(float(health_comp.shock_stacks) * 0.035, 0.0, 0.65))
-		_hit_flash_mat.set_shader_parameter("rim_electric", rim)
-	if _body_visual != null and is_instance_valid(_body_visual):
+		if absf(rim - _last_rim_electric) > 0.0005:
+			_hit_flash_mat.set_shader_parameter("rim_electric", rim)
+			_last_rim_electric = rim
+			shader_changed = true
+	if shader_changed:
+		_update_body_redraw_if_needed(true)
+
+
+func _compute_body_visual_sig() -> int:
+	var frozen := 1 if (elemental_comp != null and elemental_comp.is_frozen()) else 0
+	var flash_on := 1 if _hit_flash_timer > 0.0 else 0
+	var dummy_bit := 1 if is_dummy else 0
+	var rim_q := clampi(int(round(_last_rim_electric * 1000.0)), 0, 4095) if _last_rim_electric >= 0.0 else 0
+	return frozen | (flash_on << 1) | (dummy_bit << 2) | (rim_q << 4)
+
+
+func _update_body_redraw_if_needed(force_redraw: bool = false) -> void:
+	if _body_visual == null or not is_instance_valid(_body_visual):
+		return
+	var cur_sig := _compute_body_visual_sig()
+	var cur_angle := -PI * 0.5
+	if not is_dummy and velocity.length_squared() > 1.0:
+		cur_angle = velocity.angle()
+	var angle_changed := is_nan(_last_body_angle) or absf(cur_angle - _last_body_angle) > 0.002
+	if force_redraw or cur_sig != _last_body_sig or angle_changed:
+		_last_body_sig = cur_sig
+		_last_body_angle = cur_angle
 		_body_visual.queue_redraw()
+
+
+func _compute_overlay_visual_sig() -> int:
+	var sig := 0
+	if elemental_comp != null:
+		sig = elemental_comp.get_aura_mask() & 0xFF
+		if elemental_comp.is_frozen():
+			sig |= (1 << 8)
+		if elemental_comp.has_quicken():
+			sig |= (1 << 9)
+	if is_dummy:
+		sig |= (1 << 10)
+	if health_comp != null:
+		var hp_q := int(round(health_comp.current_health * 10.0)) & 0xFFFFFFFF
+		sig |= (hp_q << 16)
+	return sig
+
+
+func _update_overlay_redraw_if_needed(force_redraw: bool = false) -> void:
+	var cur_sig := _compute_overlay_visual_sig()
+	var animated := elemental_comp != null and elemental_comp.needs_animated_aura_redraw()
+	if force_redraw or animated or cur_sig != _last_overlay_sig:
+		_last_overlay_sig = cur_sig
+		queue_redraw()
 
 
 func _physics_process(delta: float) -> void:
@@ -125,7 +199,8 @@ func _physics_process(delta: float) -> void:
 		move_and_slide()
 
 	_refresh_status_label()
-	queue_redraw()
+	_update_body_redraw_if_needed(false)
+	_update_overlay_redraw_if_needed(false)
 
 
 func get_hit_radius() -> float:
@@ -172,19 +247,37 @@ func _on_stacks_changed(_stacks: int, _res: float) -> void:
 
 func _on_health_changed(_cur: float, _max_hp: float) -> void:
 	_refresh_status_label()
+	_update_overlay_redraw_if_needed(true)
 
 
 func _refresh_status_label() -> void:
-	if _status_label == null:
+	if _status_label == null or health_comp == null or icd_tracker == null:
 		return
 	var res_pct := int(round(health_comp.get_effective_electro_res() * 100.0))
 	var icd_info := icd_tracker.get_debug_info("arc_rope")
+	var icd_hits := int(icd_info["hit_count"])
+	var aura_mask := elemental_comp.get_aura_mask() if elemental_comp != null else 0
+	var is_frz := elemental_comp != null and elemental_comp.is_frozen()
+	var is_qck := elemental_comp != null and elemental_comp.has_quicken()
+	var is_brn := elemental_comp != null and elemental_comp.burning_timer > 0.0
+	var sig := ((res_pct + 1024) & 0xFFF) \
+		| ((clampi(health_comp.shock_stacks, 0, 255)) << 12) \
+		| ((clampi(icd_hits, 0, 255)) << 20) \
+		| ((1 if is_dummy else 0) << 28) \
+		| ((aura_mask & 0xFF) << 29) \
+		| ((1 if is_frz else 0) << 37) \
+		| ((1 if is_qck else 0) << 38) \
+		| ((1 if is_brn else 0) << 39)
+	if sig == _last_status_sig:
+		return
+	_last_status_sig = sig
+
 	var tag := "木桩 " if is_dummy else ""
 	var base_text := "%sRES %d%% | 层%d | ICD %d/3" % [
 		tag,
 		res_pct,
 		health_comp.shock_stacks,
-		int(icd_info["hit_count"]),
+		icd_hits,
 	]
 
 	var tags: Array[String] = []
@@ -195,11 +288,11 @@ func _refresh_status_label() -> void:
 			for elem in active_elems:
 				names.append(ElementalComponent.get_element_name(elem))
 			tags.append("[" + "/".join(names) + "]")
-		if elemental_comp.is_frozen():
+		if is_frz:
 			tags.append("[冻结]")
-		if elemental_comp.has_quicken():
+		if is_qck:
 			tags.append("[激化]")
-		if elemental_comp.burning_timer > 0.0:
+		if is_brn:
 			tags.append("[燃烧]")
 
 	if not tags.is_empty():

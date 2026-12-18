@@ -45,6 +45,11 @@ var _hit_flash_mat: ShaderMaterial = null
 var _spawn_bounce_tween: Tween = null
 var _visual_scale: Vector2 = Vector2.ONE
 var _breath_phase: float = randf() * TAU
+var _last_flash_amount: float = -1.0
+var _last_rim_electric: float = -1.0
+var _last_overlay_sig: int = -1
+var _last_body_sig: int = -1
+var _last_body_facing: float = NAN
 
 
 func _ready() -> void:
@@ -90,16 +95,26 @@ func _ensure_body_visual() -> void:
 		_body_visual.material = _hit_flash_mat
 
 	if _hit_flash_mat != null:
+		_last_flash_amount = -1.0
+		_last_rim_electric = -1.0
 		_hit_flash_mat.set_shader_parameter("flash_amount", 0.0)
 		_hit_flash_mat.set_shader_parameter("rim_electric", 0.0)
+		_last_flash_amount = 0.0
+		_last_rim_electric = 0.0
 
 
 func _reset_hit_flash_visuals() -> void:
 	_hit_flash_timer = 0.0
 	_hit_flash_max = 0.14
+	_last_flash_amount = -1.0
+	_last_rim_electric = -1.0
 	if _hit_flash_mat != null:
 		_hit_flash_mat.set_shader_parameter("flash_amount", 0.0)
 		_hit_flash_mat.set_shader_parameter("rim_electric", 0.0)
+		_last_flash_amount = 0.0
+		_last_rim_electric = 0.0
+	_last_body_sig = -1
+	_last_body_facing = NAN
 	if _body_visual != null and is_instance_valid(_body_visual):
 		_body_visual.queue_redraw()
 
@@ -134,17 +149,100 @@ func play_spawn_bounce() -> void:
 
 
 func _update_hit_flash_shader() -> void:
+	var shader_changed := false
 	if _hit_flash_mat != null:
 		var amt := clampf(_hit_flash_timer / maxf(0.01, _hit_flash_max), 0.0, 1.0) if _hit_flash_timer > 0.0 else 0.0
-		_hit_flash_mat.set_shader_parameter("flash_amount", amt)
+		if absf(amt - _last_flash_amount) > 0.0005:
+			_hit_flash_mat.set_shader_parameter("flash_amount", amt)
+			_last_flash_amount = amt
+			shader_changed = true
 		var rim := 0.0
 		if not _is_dying:
 			if elemental_comp != null and elemental_comp.has_aura(ElementalComponent.Element.ELECTRO):
 				rim = 0.45
 			if health_comp != null and health_comp.shock_stacks > 0:
 				rim = maxf(rim, clampf(float(health_comp.shock_stacks) * 0.035, 0.0, 0.65))
-		_hit_flash_mat.set_shader_parameter("rim_electric", rim)
-	if _body_visual != null and is_instance_valid(_body_visual):
+		if absf(rim - _last_rim_electric) > 0.0005:
+			_hit_flash_mat.set_shader_parameter("rim_electric", rim)
+			_last_rim_electric = rim
+			shader_changed = true
+	if shader_changed:
+		_update_body_redraw_if_needed(true)
+
+
+func _needs_continuous_overlay_redraw() -> bool:
+	if _is_dying:
+		return true
+	if elemental_comp != null and elemental_comp.needs_animated_aura_redraw():
+		return true
+	return false
+
+
+func _get_overlay_visual_sig() -> int:
+	return 0
+
+
+func _compute_overlay_visual_sig() -> int:
+	var sig := 0
+	if elemental_comp != null:
+		sig = elemental_comp.get_aura_mask() & 0xFF
+		if elemental_comp.is_frozen():
+			sig |= (1 << 8)
+		if elemental_comp.has_quicken():
+			sig |= (1 << 9)
+		if elemental_comp.slow_timer > 0.0:
+			sig |= (1 << 10)
+		if elemental_comp.burning_timer > 0.0:
+			sig |= (1 << 11)
+	if health_comp != null:
+		if health_comp.is_shield_cracked():
+			sig |= (1 << 12)
+		if health_comp.all_res_shred_timer > 0.0:
+			sig |= (1 << 13)
+		if health_comp.shock_stacks > 0:
+			sig |= (1 << 14)
+		var hp_q := int(round(health_comp.current_health * 10.0)) & 0xFFFFFFFF
+		sig |= (hp_q << 24)
+	if _is_dying:
+		sig |= (1 << 15)
+	sig |= ((_get_overlay_visual_sig() & 0xFF) << 16)
+	return sig
+
+
+func _update_overlay_redraw_if_needed(force_redraw: bool = false) -> void:
+	var cur_sig := _compute_overlay_visual_sig()
+	if force_redraw or _needs_continuous_overlay_redraw() or cur_sig != _last_overlay_sig:
+		_last_overlay_sig = cur_sig
+		queue_redraw()
+
+
+func _needs_continuous_body_redraw() -> bool:
+	return false
+
+
+func _get_body_visual_sig() -> int:
+	return 0
+
+
+func _compute_body_visual_sig() -> int:
+	var frozen := 1 if (elemental_comp != null and elemental_comp.is_frozen()) else 0
+	var cracked := 1 if (health_comp != null and health_comp.is_shield_cracked()) else 0
+	var dying := 1 if _is_dying else 0
+	var flash_on := 1 if _hit_flash_timer > 0.0 else 0
+	var rim_q := clampi(int(round(_last_rim_electric * 1000.0)), 0, 4095) if _last_rim_electric >= 0.0 else 0
+	var sig := frozen | (cracked << 1) | (dying << 2) | (flash_on << 3) | (rim_q << 4)
+	sig |= ((_get_body_visual_sig() & 0xFF) << 16)
+	return sig
+
+
+func _update_body_redraw_if_needed(force_redraw: bool = false) -> void:
+	if _body_visual == null or not is_instance_valid(_body_visual):
+		return
+	var cur_sig := _compute_body_visual_sig()
+	var facing_changed := is_nan(_last_body_facing) or absf(_facing_angle - _last_body_facing) > 0.002
+	if force_redraw or _needs_continuous_body_redraw() or cur_sig != _last_body_sig or facing_changed:
+		_last_body_sig = cur_sig
+		_last_body_facing = _facing_angle
 		_body_visual.queue_redraw()
 
 
@@ -171,6 +269,9 @@ func setup(p_data: EnemyData = null) -> void:
 	velocity = Vector2.ZERO
 	_visual_scale = Vector2.ONE
 	_kill_spawn_bounce_tween()
+	_last_overlay_sig = -1
+	_last_body_sig = -1
+	_last_body_facing = NAN
 	_reset_hit_flash_visuals()
 
 	if health_comp != null:
@@ -213,11 +314,20 @@ func setup(p_data: EnemyData = null) -> void:
 		state_machine.reset_to_initial()
 
 	_on_setup_complete()
+	_last_overlay_sig = -1
+	_last_body_sig = -1
+	_last_body_facing = NAN
 	_reset_hit_flash_visuals()
-	queue_redraw()
+	_update_body_redraw_if_needed(true)
+	_update_overlay_redraw_if_needed(true)
 
 
 func reset_for_pool(p_data: EnemyData = null) -> void:
+	_last_overlay_sig = -1
+	_last_body_sig = -1
+	_last_body_facing = NAN
+	_last_flash_amount = -1.0
+	_last_rim_electric = -1.0
 	setup(p_data)
 
 
@@ -230,9 +340,13 @@ func on_pool_acquire() -> void:
 	_kill_spawn_bounce_tween()
 	if not is_in_group("enemies"):
 		add_to_group("enemies")
+	_last_overlay_sig = -1
+	_last_body_sig = -1
+	_last_body_facing = NAN
 	_on_acquired()
 	_reset_hit_flash_visuals()
-	queue_redraw()
+	_update_body_redraw_if_needed(true)
+	_update_overlay_redraw_if_needed(true)
 
 
 func on_pool_release() -> void:
@@ -242,6 +356,7 @@ func on_pool_release() -> void:
 		remove_from_group("enemies")
 	velocity = Vector2.ZERO
 	_knockback_vel = Vector2.ZERO
+	_last_overlay_sig = -1
 	_reset_hit_flash_visuals()
 	if state_machine != null and state_machine.current_state != null:
 		state_machine.current_state.exit()
@@ -266,7 +381,7 @@ func _on_enemy_dying() -> void:
 
 
 func _on_health_changed(_current: float, _maximum: float) -> void:
-	queue_redraw()
+	_update_overlay_redraw_if_needed(true)
 
 
 func _physics_process(delta: float) -> void:
@@ -292,11 +407,12 @@ func _physics_process(delta: float) -> void:
 			_breath_phase += delta * 7.5
 			var breath := sin(_breath_phase) * 0.04
 			final_scale = Vector2(_visual_scale.x * (1.0 + breath), _visual_scale.y * (1.0 - breath))
-		if _body_visual != null and is_instance_valid(_body_visual):
+		if _body_visual != null and is_instance_valid(_body_visual) and _body_visual.scale != final_scale:
 			_body_visual.scale = final_scale
 
 	_try_deal_contact_damage()
-	queue_redraw()
+	_update_body_redraw_if_needed(false)
+	_update_overlay_redraw_if_needed(false)
 
 
 func apply_movement_and_knockback(desired_vel: Vector2, respect_element_speed: bool = true) -> void:
@@ -352,7 +468,8 @@ func apply_knockback(impulse: Vector2) -> void:
 func crack_shield(duration: float = 4.0) -> void:
 	if health_comp != null:
 		health_comp.crack_shield(duration)
-	queue_redraw()
+	_update_body_redraw_if_needed(true)
+	_update_overlay_redraw_if_needed(true)
 
 
 func apply_rope_tick(raw_dmg: float, hit_nodes: int) -> void:
