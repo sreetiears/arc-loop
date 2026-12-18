@@ -288,10 +288,12 @@ func trigger_swirl_at_point(
 	var hit_exclude := false
 	var shred_active := GameManager != null and GameManager.has_upgrade("wind_viridescent_shred")
 	var use_grid := EnemySpatialGrid != null
-	var candidates: Array = EnemySpatialGrid.query_radius(origin, radius) if use_grid else _get_enemies()
+	var query_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer() if use_grid else ([] as Array[Node2D])
+	var candidates: Array = query_buf if use_grid else _get_enemies()
+	var cand_count: int = EnemySpatialGrid.query_radius_into(origin, radius, query_buf) if use_grid else candidates.size()
 
-	for enemy in candidates:
-		var enemy_node := enemy as Node2D
+	for idx in range(cand_count):
+		var enemy_node := candidates[idx] as Node2D
 		if enemy_node == null or not is_instance_valid(enemy_node):
 			continue
 		if not use_grid and enemy_node.global_position.distance_squared_to(origin) > r_sq:
@@ -323,6 +325,9 @@ func trigger_swirl_at_point(
 			continue
 		if ec != null:
 			ec.apply_element_direct(element, ElementalComponent.GAUGE_WEAK, false, null)
+
+	if use_grid:
+		EnemySpatialGrid.release_query_buffer(query_buf)
 
 	if exclude_aura_target != null and is_instance_valid(exclude_aura_target) and not hit_exclude:
 		if not (exclude_aura_target is BaseEnemy and (exclude_aura_target as BaseEnemy)._is_dying):
@@ -356,8 +361,11 @@ func trigger_mixed_polygon_wave(polygon: PackedVector2Array, pylons: Array) -> v
 	if unique_elems.size() < 2:
 		return
 
-	var candidates: Array
-	if EnemySpatialGrid != null:
+	var use_grid := EnemySpatialGrid != null
+	var query_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer() if use_grid else ([] as Array[Node2D])
+	var candidates: Array = query_buf if use_grid else _get_enemies()
+	var cand_count: int = 0
+	if use_grid:
 		var min_pt := polygon[0]
 		var max_pt := polygon[0]
 		for i in range(1, polygon.size()):
@@ -368,12 +376,12 @@ func trigger_mixed_polygon_wave(polygon: PackedVector2Array, pylons: Array) -> v
 			max_pt.y = maxf(max_pt.y, pt.y)
 		var pad: float = 24.0 + EnemySpatialGrid.get_max_hit_radius()
 		var aabb := Rect2(min_pt, max_pt - min_pt).grow(pad)
-		candidates = EnemySpatialGrid.query_aabb(aabb)
+		cand_count = EnemySpatialGrid.query_aabb_into(aabb, query_buf)
 	else:
-		candidates = _get_enemies()
+		cand_count = candidates.size()
 
-	for enemy in candidates:
-		var enemy_node := enemy as Node2D
+	for idx in range(cand_count):
+		var enemy_node := candidates[idx] as Node2D
 		if enemy_node == null or not is_instance_valid(enemy_node):
 			continue
 		var ec: ElementalComponent = null
@@ -395,16 +403,21 @@ func trigger_mixed_polygon_wave(polygon: PackedVector2Array, pylons: Array) -> v
 		for elem in unique_elems:
 			ec.apply_element(elem, ElementalComponent.GAUGE_WEAK, "polygon_mixed_wave", true, null)
 
+	if use_grid:
+		EnemySpatialGrid.release_query_buffer(query_buf)
+
 
 func _trigger_overload(target: Node, origin: Vector2, source_node: Node) -> void:
 	var r_sq := OVERLOAD_RADIUS * OVERLOAD_RADIUS
 	var hit_target := false
 	var use_grid := EnemySpatialGrid != null
-	var candidates: Array = EnemySpatialGrid.query_radius(origin, OVERLOAD_RADIUS) if use_grid else _get_enemies()
+	var query_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer() if use_grid else ([] as Array[Node2D])
+	var candidates: Array = query_buf if use_grid else _get_enemies()
+	var cand_count: int = EnemySpatialGrid.query_radius_into(origin, OVERLOAD_RADIUS, query_buf) if use_grid else candidates.size()
 	var source_pos := _get_node_pos(source_node) if source_node != null else origin
 
-	for enemy in candidates:
-		var enemy_node := enemy as Node2D
+	for idx in range(cand_count):
+		var enemy_node := candidates[idx] as Node2D
 		if enemy_node == null or not is_instance_valid(enemy_node):
 			continue
 		if not use_grid and enemy_node.global_position.distance_squared_to(origin) > r_sq:
@@ -443,6 +456,9 @@ func _trigger_overload(target: Node, origin: Vector2, source_node: Node) -> void
 			else:
 				enemy_node.call("apply_knockback", impulse)
 
+	if use_grid:
+		EnemySpatialGrid.release_query_buffer(query_buf)
+
 	if target != null and is_instance_valid(target) and not hit_target:
 		if not (target is BaseEnemy and (target as BaseEnemy)._is_dying):
 			var target_hc := _get_health_comp(target)
@@ -463,10 +479,12 @@ func _trigger_superconduct(target: Node, origin: Vector2) -> void:
 	var r_sq := SUPERCONDUCT_RADIUS * SUPERCONDUCT_RADIUS
 	var hit_target := false
 	var use_grid := EnemySpatialGrid != null
-	var candidates: Array = EnemySpatialGrid.query_radius(origin, SUPERCONDUCT_RADIUS) if use_grid else _get_enemies()
+	var query_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer() if use_grid else ([] as Array[Node2D])
+	var candidates: Array = query_buf if use_grid else _get_enemies()
+	var cand_count: int = EnemySpatialGrid.query_radius_into(origin, SUPERCONDUCT_RADIUS, query_buf) if use_grid else candidates.size()
 
-	for enemy in candidates:
-		var enemy_node := enemy as Node2D
+	for idx in range(cand_count):
+		var enemy_node := candidates[idx] as Node2D
 		if enemy_node == null or not is_instance_valid(enemy_node):
 			continue
 		if not use_grid and enemy_node.global_position.distance_squared_to(origin) > r_sq:
@@ -497,6 +515,9 @@ func _trigger_superconduct(target: Node, origin: Vector2) -> void:
 				hc.apply_superconduct_debuff(6.0)
 		if ec != null and is_instance_valid(ec):
 			ec.apply_slow(0.40, 3.5)
+
+	if use_grid:
+		EnemySpatialGrid.release_query_buffer(query_buf)
 
 	if target != null and is_instance_valid(target) and not hit_target:
 		if not (target is BaseEnemy and (target as BaseEnemy)._is_dying):
