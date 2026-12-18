@@ -166,7 +166,11 @@ func _tick_vaporize_overload(a: Vector2, b: Vector2) -> void:
 	var seg_vec := b - a
 	var seg_dir := seg_vec.normalized() if seg_vec.length_squared() > 0.01 else Vector2.RIGHT
 	var perp := Vector2(-seg_dir.y, seg_dir.x)
-	for enemy_node in _get_enemies_in_segment(a, b, LINE_HIT_WIDTH, true):
+	var has_grid := EnemySpatialGrid != null
+	var seg_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer() if has_grid else ([] as Array[Node2D])
+	var seg_count: int = _query_enemies_in_segment_into(a, b, LINE_HIT_WIDTH, seg_buf, true) if has_grid else 0
+	for idx in range(seg_count):
+		var enemy_node := seg_buf[idx]
 		var enemy_radius := 18.0
 		var ec: ElementalComponent = null
 		var hc: HealthComponent = null
@@ -217,10 +221,16 @@ func _tick_vaporize_overload(a: Vector2, b: Vector2) -> void:
 			Color(1.0, 0.62, 0.35, 1.0),
 			enemy_node
 		)
+	if has_grid:
+		EnemySpatialGrid.release_query_buffer(seg_buf)
 
 
 func _tick_burning_thorns(a: Vector2, b: Vector2) -> void:
-	for enemy_node in _get_enemies_in_segment(a, b, LINE_HIT_WIDTH, true):
+	var has_grid := EnemySpatialGrid != null
+	var seg_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer() if has_grid else ([] as Array[Node2D])
+	var seg_count: int = _query_enemies_in_segment_into(a, b, LINE_HIT_WIDTH, seg_buf, true) if has_grid else 0
+	for idx in range(seg_count):
+		var enemy_node := seg_buf[idx]
 		var enemy_radius := 18.0
 		var ec: ElementalComponent = null
 		var enemy_base := enemy_node as BaseEnemy
@@ -248,10 +258,16 @@ func _tick_burning_thorns(a: Vector2, b: Vector2) -> void:
 				ec.apply_element(ElementalComponent.Element.PYRO, 1.0, "pylon_bridge", true, self)
 			if is_instance_valid(enemy_node) and not enemy_node.is_queued_for_deletion() and (enemy_base == null or not enemy_base._is_dying):
 				ec.apply_element(ElementalComponent.Element.ELECTRO, 1.0, "pylon_bridge", true, self)
+	if has_grid:
+		EnemySpatialGrid.release_query_buffer(seg_buf)
 
 
 func _tick_permafrost_shatter(a: Vector2, b: Vector2) -> void:
-	for enemy_node in _get_enemies_in_segment(a, b, LINE_HIT_WIDTH, true):
+	var has_grid := EnemySpatialGrid != null
+	var seg_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer() if has_grid else ([] as Array[Node2D])
+	var seg_count: int = _query_enemies_in_segment_into(a, b, LINE_HIT_WIDTH, seg_buf, true) if has_grid else 0
+	for idx in range(seg_count):
+		var enemy_node := seg_buf[idx]
 		var enemy_radius := 18.0
 		var ec: ElementalComponent = null
 		var hc: HealthComponent = null
@@ -294,10 +310,16 @@ func _tick_permafrost_shatter(a: Vector2, b: Vector2) -> void:
 			ElementalComponent.get_element_color(ElementalComponent.Element.CRYO),
 			enemy_node
 		)
+	if has_grid:
+		EnemySpatialGrid.release_query_buffer(seg_buf)
 
 
 func _execute_thermal_melt_burst(a: Vector2, b: Vector2) -> void:
-	for enemy_node in _get_enemies_in_segment(a, b, 65.0, true):
+	var has_grid := EnemySpatialGrid != null
+	var seg_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer() if has_grid else ([] as Array[Node2D])
+	var seg_count: int = _query_enemies_in_segment_into(a, b, 65.0, seg_buf, true) if has_grid else 0
+	for idx in range(seg_count):
+		var enemy_node := seg_buf[idx]
 		var enemy_radius := 18.0
 		var hc: HealthComponent = null
 		var enemy_base := enemy_node as BaseEnemy
@@ -320,6 +342,8 @@ func _execute_thermal_melt_burst(a: Vector2, b: Vector2) -> void:
 			continue
 		if hc != null:
 			hc.apply_elemental_damage(135.0, ElementalComponent.Element.PYRO, true, true, true, false, true, "thermal_melt_burst")
+	if has_grid:
+		EnemySpatialGrid.release_query_buffer(seg_buf)
 
 	var mid := (a + b) * 0.5
 	if is_inside_tree() and VFXManager != null:
@@ -357,7 +381,11 @@ func _execute_thermal_melt_burst(a: Vector2, b: Vector2) -> void:
 
 
 func _tick_rime_spore_array(a: Vector2, b: Vector2) -> void:
-	for enemy_node in _get_enemies_in_segment(a, b, 120.0, true):
+	var has_grid := EnemySpatialGrid != null
+	var seg_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer() if has_grid else ([] as Array[Node2D])
+	var seg_count: int = _query_enemies_in_segment_into(a, b, 120.0, seg_buf, true) if has_grid else 0
+	for idx in range(seg_count):
+		var enemy_node := seg_buf[idx]
 		var enemy_radius := 18.0
 		var ec: ElementalComponent = null
 		var hc: HealthComponent = null
@@ -391,6 +419,8 @@ func _tick_rime_spore_array(a: Vector2, b: Vector2) -> void:
 			if hc != null:
 				hc.apply_superconduct_debuff(6.0)
 				hc.apply_elemental_damage(24.0, ElementalComponent.Element.CRYO, false, true, false, false, false, "rime_spore")
+	if has_grid:
+		EnemySpatialGrid.release_query_buffer(seg_buf)
 
 	var spawn_pos := a.lerp(b, randf_range(0.25, 0.75)) + Vector2(randf_range(-20.0, 20.0), randf_range(-20.0, 20.0))
 	var seed_node := _spawn_grass_seed()
@@ -403,8 +433,11 @@ func _pull_toward_corridor(a: Vector2, b: Vector2, pull_radius: float, delta: fl
 	if tree == null:
 		return
 	var pull_speed := 320.0
-
-	for enemy_node in _get_enemies_in_segment(a, b, pull_radius, false):
+	var has_grid := EnemySpatialGrid != null
+	var seg_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer() if has_grid else ([] as Array[Node2D])
+	var seg_count: int = _query_enemies_in_segment_into(a, b, pull_radius, seg_buf, false) if has_grid else 0
+	for idx in range(seg_count):
+		var enemy_node := seg_buf[idx]
 		var is_dummy_target := false
 		var enemy_base := enemy_node as BaseEnemy
 		if enemy_base != null:
@@ -422,6 +455,8 @@ func _pull_toward_corridor(a: Vector2, b: Vector2, pull_radius: float, delta: fl
 		var dist := delta_vec.length()
 		if dist > 12.0 and dist <= pull_radius:
 			enemy_node.global_position += (delta_vec / dist) * minf(dist - 8.0, pull_speed * delta)
+	if has_grid:
+		EnemySpatialGrid.release_query_buffer(seg_buf)
 
 	for seed_node in tree.get_nodes_in_group("dendro_cores"):
 		var s := seed_node as Node2D
@@ -449,8 +484,11 @@ func _tick_anemo_corridor(a: Vector2, b: Vector2) -> void:
 	]:
 		for t in [0.25, 0.5, 0.75]:
 			ReactionResolver.trigger_swirl_at_point(a.lerp(b, t), infused_element, 140.0)
-	elif infused_element != ElementalComponent.Element.NONE:
-		for enemy_node in _get_enemies_in_segment(a, b, 140.0, false):
+	elif infused_element != ElementalComponent.Element.NONE and EnemySpatialGrid != null:
+		var seg_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer()
+		var seg_count: int = _query_enemies_in_segment_into(a, b, 140.0, seg_buf, false)
+		for idx in range(seg_count):
+			var enemy_node := seg_buf[idx]
 			var ec: ElementalComponent = null
 			var hc: HealthComponent = null
 			var enemy_base := enemy_node as BaseEnemy
@@ -473,10 +511,15 @@ func _tick_anemo_corridor(a: Vector2, b: Vector2) -> void:
 					ec.apply_element(infused_element, 1.0, "pylon_bridge", true, self)
 				if hc != null and is_instance_valid(enemy_node) and not enemy_node.is_queued_for_deletion() and (enemy_base == null or not enemy_base._is_dying):
 					hc.apply_elemental_damage(24.0, infused_element, false, true, false, false, false, "anemo_corridor")
+		EnemySpatialGrid.release_query_buffer(seg_buf)
 
 
 func _tick_same_element_overclock(a: Vector2, b: Vector2) -> void:
-	for enemy_node in _get_enemies_in_segment(a, b, LINE_HIT_WIDTH, true):
+	var has_grid := EnemySpatialGrid != null
+	var seg_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer() if has_grid else ([] as Array[Node2D])
+	var seg_count: int = _query_enemies_in_segment_into(a, b, LINE_HIT_WIDTH, seg_buf, true) if has_grid else 0
+	for idx in range(seg_count):
+		var enemy_node := seg_buf[idx]
 		var enemy_radius := 18.0
 		var ec: ElementalComponent = null
 		var hc: HealthComponent = null
@@ -506,6 +549,8 @@ func _tick_same_element_overclock(a: Vector2, b: Vector2) -> void:
 			ec.apply_element(infused_element, 1.0, "pylon_bridge", true, self)
 		if hc != null and is_instance_valid(enemy_node) and not enemy_node.is_queued_for_deletion() and (enemy_base == null or not enemy_base._is_dying):
 			hc.apply_elemental_damage(24.0, infused_element, false, true, false, false, false, "same_element_overclock")
+	if has_grid:
+		EnemySpatialGrid.release_query_buffer(seg_buf)
 
 
 func _spawn_grass_seed() -> Node2D:
@@ -533,12 +578,17 @@ static func _segment_aabb(a: Vector2, b: Vector2, expand: float) -> Rect2:
 	return Rect2(min_x, min_y, max_x - min_x, max_y - min_y)
 
 
-func _get_enemies_in_segment(a: Vector2, b: Vector2, bridge_radius: float, include_hit_radius: bool = true) -> Array[Node2D]:
+func _query_enemies_in_segment_into(a: Vector2, b: Vector2, bridge_radius: float, out: Array[Node2D], include_hit_radius: bool = true) -> int:
 	if EnemySpatialGrid == null:
-		var empty: Array[Node2D] = []
-		return empty
+		return 0
 	var expand := bridge_radius + (EnemySpatialGrid.get_max_hit_radius() if include_hit_radius else 0.0)
-	return EnemySpatialGrid.query_aabb(_segment_aabb(a, b, expand))
+	return EnemySpatialGrid.query_aabb_into(_segment_aabb(a, b, expand), out)
+
+
+func _get_enemies_in_segment(a: Vector2, b: Vector2, bridge_radius: float, include_hit_radius: bool = true) -> Array[Node2D]:
+	var out: Array[Node2D] = []
+	_query_enemies_in_segment_into(a, b, bridge_radius, out, include_hit_radius)
+	return out
 
 
 func _get_enemies() -> Array:

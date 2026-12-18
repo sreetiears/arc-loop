@@ -364,8 +364,11 @@ func _process_node_tick() -> void:
 	if tree == null:
 		return
 
-	var enemies: Array = []
-	if EnemySpatialGrid != null:
+	var use_grid := EnemySpatialGrid != null
+	var query_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer() if use_grid else ([] as Array[Node2D])
+	var enemies: Array = query_buf if use_grid else tree.get_nodes_in_group("enemies")
+	var enemy_count: int = 0
+	if use_grid:
 		var first_pos: Vector2 = arc_nodes[0]
 		var min_x: float = first_pos.x
 		var max_x: float = first_pos.x
@@ -383,17 +386,17 @@ func _process_node_tick() -> void:
 				max_y = p.y
 		var pad: float = maxf(0.0, attack_radius)
 		var query_rect := Rect2(min_x - pad, min_y - pad, (max_x - min_x) + pad * 2.0, (max_y - min_y) + pad * 2.0)
-		enemies = EnemySpatialGrid.query_aabb(query_rect)
+		enemy_count = EnemySpatialGrid.query_aabb_into(query_rect, query_buf)
 	else:
-		enemies = tree.get_nodes_in_group("enemies")
+		enemy_count = enemies.size()
 
 	var r_sq := attack_radius * attack_radius
 	var cap := maxi(0, soft_cap_nodes)
 	if cap > _top_dists.size():
 		_top_dists.resize(cap)
 
-	for node in enemies:
-		var enemy := node as Node2D
+	for enemy_idx in range(enemy_count):
+		var enemy := enemies[enemy_idx] as Node2D
 		if enemy == null or not is_instance_valid(enemy):
 			continue
 		var enemy_base := enemy as BaseEnemy
@@ -465,21 +468,21 @@ func _process_node_tick() -> void:
 					_record_hit_node_pulse(_hit_pos_buf[i], HIT_NODE_PULSE_TTL)
 				enemy_base.apply_rope_tick(total_raw, hit_count)
 				if not is_inside_tree():
-					return
+					break
 				EventBus.rope_tick_hit.emit(enemy_pos, hit_count)
 			elif enemy_test != null:
 				for i in range(hit_count):
 					_record_hit_node_pulse(_hit_pos_buf[i], HIT_NODE_PULSE_TTL)
 				enemy_test.apply_rope_tick(total_raw, hit_count)
 				if not is_inside_tree():
-					return
+					break
 				EventBus.rope_tick_hit.emit(enemy_pos, hit_count)
 			elif enemy.has_method("apply_rope_tick"):
 				for i in range(hit_count):
 					_record_hit_node_pulse(_hit_pos_buf[i], HIT_NODE_PULSE_TTL)
 				enemy.call("apply_rope_tick", total_raw, hit_count)
 				if not is_inside_tree():
-					return
+					break
 				EventBus.rope_tick_hit.emit(enemy_pos, hit_count)
 
 		# 向最近 1 个判定点闪现细碎电弧反馈，受本地 <= 10 与 VFXManager <= 24 预算约束
@@ -490,6 +493,9 @@ func _process_node_tick() -> void:
 				"ttl": 0.09,
 			})
 			_sync_vfx_fractal_budget()
+
+	if use_grid:
+		EnemySpatialGrid.release_query_buffer(query_buf)
 
 	# 检查元素桩充能触发
 	if not is_inside_tree():

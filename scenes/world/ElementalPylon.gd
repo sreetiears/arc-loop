@@ -245,7 +245,10 @@ func _pyro_normal() -> void:
 	var candidates: Array[Dictionary] = []
 	var range_sq := PYRO_LOCK_RANGE * PYRO_LOCK_RANGE
 	if EnemySpatialGrid != null:
-		for enemy_node in EnemySpatialGrid.query_radius(global_position, PYRO_LOCK_RANGE):
+		var query_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer()
+		var cand_count: int = EnemySpatialGrid.query_radius_into(global_position, PYRO_LOCK_RANGE, query_buf)
+		for idx in range(cand_count):
+			var enemy_node := query_buf[idx]
 			if not _is_valid_blast_enemy(enemy_node):
 				continue
 			var d_sq := enemy_node.global_position.distance_squared_to(global_position)
@@ -254,6 +257,7 @@ func _pyro_normal() -> void:
 					"pos": enemy_node.global_position,
 					"dist_sq": d_sq,
 				})
+		EnemySpatialGrid.release_query_buffer(query_buf)
 
 	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return float(a["dist_sq"]) < float(b["dist_sq"])
@@ -367,7 +371,11 @@ func _detonate_pyro_blast(
 ) -> void:
 	var r_sq := radius * radius
 	if EnemySpatialGrid != null:
-		for enemy_node in EnemySpatialGrid.query_radius(center, radius):
+		var left_tree := false
+		var blast_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer()
+		var blast_count: int = EnemySpatialGrid.query_radius_into(center, radius, blast_buf)
+		for idx in range(blast_count):
+			var enemy_node := blast_buf[idx]
 			if not _is_valid_blast_enemy(enemy_node):
 				continue
 			if enemy_node.global_position.distance_squared_to(center) > r_sq:
@@ -401,7 +409,11 @@ func _detonate_pyro_blast(
 			if dmg > 0.0 and hc != null and is_instance_valid(enemy_node) and not enemy_node.is_queued_for_deletion() and (enemy_base == null or not enemy_base._is_dying):
 				hc.apply_elemental_damage(dmg, ElementalComponent.Element.PYRO, false, true, false, false, false, reaction_tag)
 				if not is_inside_tree():
-					return
+					left_tree = true
+					break
+		EnemySpatialGrid.release_query_buffer(blast_buf)
+		if left_tree:
+			return
 
 	if not is_inside_tree():
 		return
@@ -463,7 +475,10 @@ func _hydro_ultimate() -> void:
 func _cryo_normal() -> void:
 	var r_sq := 160.0 * 160.0
 	if EnemySpatialGrid != null:
-		for enemy_node in EnemySpatialGrid.query_radius(global_position, 160.0):
+		var cryo_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer()
+		var cryo_count: int = EnemySpatialGrid.query_radius_into(global_position, 160.0, cryo_buf)
+		for idx in range(cryo_count):
+			var enemy_node := cryo_buf[idx]
 			if enemy_node.global_position.distance_squared_to(global_position) > r_sq:
 				continue
 			var ec: ElementalComponent = null
@@ -488,6 +503,7 @@ func _cryo_normal() -> void:
 			if hc != null and is_instance_valid(enemy_node) and not enemy_node.is_queued_for_deletion() and (enemy_base == null or not enemy_base._is_dying):
 				hc.apply_superconduct_debuff(6.0)
 				hc.apply_elemental_damage(30.0, ElementalComponent.Element.CRYO, false, true, false, false, false, "pylon_cryo")
+		EnemySpatialGrid.release_query_buffer(cryo_buf)
 
 	EventBus.reaction_triggered.emit(
 		global_position,
@@ -501,7 +517,10 @@ func _cryo_normal() -> void:
 func _cryo_ultimate() -> void:
 	var r_sq := 220.0 * 220.0
 	if EnemySpatialGrid != null:
-		for enemy_node in EnemySpatialGrid.query_radius(global_position, 220.0):
+		var ult_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer()
+		var ult_count: int = EnemySpatialGrid.query_radius_into(global_position, 220.0, ult_buf)
+		for idx in range(ult_count):
+			var enemy_node := ult_buf[idx]
 			if enemy_node.global_position.distance_squared_to(global_position) > r_sq:
 				continue
 			var ec: ElementalComponent = null
@@ -526,6 +545,7 @@ func _cryo_ultimate() -> void:
 			if hc != null and is_instance_valid(enemy_node) and not enemy_node.is_queued_for_deletion() and (enemy_base == null or not enemy_base._is_dying):
 				hc.next_lightning_double = true
 				hc.apply_elemental_damage(75.0, ElementalComponent.Element.CRYO, false, true, false, false, false, "absolute_zero")
+		EnemySpatialGrid.release_query_buffer(ult_buf)
 
 	EventBus.hitstop_requested.emit(0.08, 0.055)
 	EventBus.camera_shake_requested.emit(10.0, 0.25)
@@ -586,7 +606,10 @@ func _anemo_normal() -> void:
 	var tree := get_tree()
 	if tree != null:
 		if EnemySpatialGrid != null:
-			for enemy_node in EnemySpatialGrid.query_radius(global_position, pull_r):
+			var anemo_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer()
+			var anemo_count: int = EnemySpatialGrid.query_radius_into(global_position, pull_r, anemo_buf)
+			for idx in range(anemo_count):
+				var enemy_node := anemo_buf[idx]
 				if enemy_node.global_position.distance_squared_to(global_position) > pull_r_sq:
 					continue
 				var is_dummy_target := false
@@ -612,6 +635,7 @@ func _anemo_normal() -> void:
 						enemy_node.global_position += (delta_vec / dist) * minf(dist - 16.0, 72.0)
 				if ec != null:
 					ec.apply_element(ElementalComponent.Element.ANEMO, 1.0, "pylon_pulse", true, self)
+			EnemySpatialGrid.release_query_buffer(anemo_buf)
 
 		for seed_node in tree.get_nodes_in_group("dendro_cores"):
 			var s := seed_node as Node2D
@@ -663,7 +687,10 @@ func _aoe_damage_and_element(
 	var r_sq := radius * radius
 	if EnemySpatialGrid == null:
 		return
-	for enemy_node in EnemySpatialGrid.query_radius(global_position, radius):
+	var aoe_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer()
+	var aoe_count: int = EnemySpatialGrid.query_radius_into(global_position, radius, aoe_buf)
+	for idx in range(aoe_count):
+		var enemy_node := aoe_buf[idx]
 		if enemy_node.global_position.distance_squared_to(global_position) > r_sq:
 			continue
 		var ec: ElementalComponent = null
@@ -696,6 +723,7 @@ func _aoe_damage_and_element(
 				enemy_node.call("apply_knockback", dir * knockback_strength)
 		if dmg > 0.0 and hc != null and is_instance_valid(enemy_node) and not enemy_node.is_queued_for_deletion() and (enemy_base == null or not enemy_base._is_dying):
 			hc.apply_elemental_damage(dmg, elem, is_lightning, true, false, false, false, reaction_tag)
+	EnemySpatialGrid.release_query_buffer(aoe_buf)
 
 
 func _find_lunar_storm_target() -> Node2D:

@@ -207,8 +207,10 @@ func compute_smart_snap_dir(base_dir: Vector2) -> Vector2:
 	var best_dist_sq := INF
 
 	if EnemySpatialGrid != null:
-		var enemy_candidates: Array[Node2D] = EnemySpatialGrid.query_radius(player_pos, max_dist)
-		for node in enemy_candidates:
+		var query_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer()
+		var cand_count: int = EnemySpatialGrid.query_radius_into(player_pos, max_dist, query_buf)
+		for i in range(cand_count):
+			var node := query_buf[i]
 			if node == null or not is_instance_valid(node):
 				continue
 			if node is BaseEnemy and (node as BaseEnemy)._is_dying:
@@ -221,6 +223,7 @@ func compute_smart_snap_dir(base_dir: Vector2) -> Vector2:
 			if angle_diff <= max_angle_rad and dist_sq < best_dist_sq:
 				best_dist_sq = dist_sq
 				best_dir = delta_vec.normalized()
+		EnemySpatialGrid.release_query_buffer(query_buf)
 	else:
 		for candidate in tree.get_nodes_in_group("enemies"):
 			var node := candidate as Node2D

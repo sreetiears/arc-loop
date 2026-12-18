@@ -176,7 +176,11 @@ func _process(delta: float) -> void:
 func _touches_any_enemy() -> bool:
 	if EnemySpatialGrid == null:
 		return false
-	for enemy in EnemySpatialGrid.query_radius(global_position, 14.0 + EnemySpatialGrid.get_max_hit_radius()):
+	var touched := false
+	var query_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer()
+	var cand_count: int = EnemySpatialGrid.query_radius_into(global_position, 14.0 + EnemySpatialGrid.get_max_hit_radius(), query_buf)
+	for i in range(cand_count):
+		var enemy := query_buf[i]
 		var hit_r := 18.0
 		var enemy_base := enemy as BaseEnemy
 		if enemy_base != null:
@@ -189,15 +193,20 @@ func _touches_any_enemy() -> bool:
 			hit_r = float(enemy.call("get_hit_radius"))
 		var thresh := hit_r + 14.0
 		if enemy.global_position.distance_squared_to(global_position) <= thresh * thresh:
-			return true
-	return false
+			touched = true
+			break
+	EnemySpatialGrid.release_query_buffer(query_buf)
+	return touched
 
 
 func _trigger_bounce_impact() -> void:
 	_contact_cooldown = 0.20
 	var r_sq := AOE_RADIUS * AOE_RADIUS
 	if EnemySpatialGrid != null:
-		for enemy in EnemySpatialGrid.query_radius(global_position, AOE_RADIUS):
+		var query_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer()
+		var cand_count: int = EnemySpatialGrid.query_radius_into(global_position, AOE_RADIUS, query_buf)
+		for i in range(cand_count):
+			var enemy := query_buf[i]
 			if enemy.global_position.distance_squared_to(global_position) > r_sq:
 				continue
 			var ec: ElementalComponent = null
@@ -236,13 +245,17 @@ func _trigger_bounce_impact() -> void:
 						false,
 						"fireball"
 					)
+		EnemySpatialGrid.release_query_buffer(query_buf)
 
 	var ring_radius := AOE_RADIUS
 	if GameManager != null and GameManager.has_upgrade("elem_chain_pyro"):
 		ring_radius = CHAIN_PYRO_RADIUS
 		var mini_r_sq := CHAIN_PYRO_RADIUS * CHAIN_PYRO_RADIUS
 		if EnemySpatialGrid != null:
-			for enemy in EnemySpatialGrid.query_radius(global_position, CHAIN_PYRO_RADIUS):
+			var chain_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer()
+			var chain_count: int = EnemySpatialGrid.query_radius_into(global_position, CHAIN_PYRO_RADIUS, chain_buf)
+			for i in range(chain_count):
+				var enemy := chain_buf[i]
 				if enemy.global_position.distance_squared_to(global_position) > mini_r_sq:
 					continue
 				var hc: HealthComponent = null
@@ -278,6 +291,7 @@ func _trigger_bounce_impact() -> void:
 						(enemy as TestEnemy).apply_knockback(push_dir * 240.0)
 					elif enemy.has_method("apply_knockback"):
 						enemy.call("apply_knockback", push_dir * 240.0)
+			EnemySpatialGrid.release_query_buffer(chain_buf)
 
 	_burst_rings.append({
 		"world_pos": global_position,

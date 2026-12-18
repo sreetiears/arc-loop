@@ -80,7 +80,10 @@ func _process_vortex_interactions(delta: float) -> void:
 
 	# 1. 牵引非木桩敌人并触发扩散/染色
 	if EnemySpatialGrid != null:
-		for enemy_node in EnemySpatialGrid.query_radius(global_position, vortex_radius):
+		var query_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer()
+		var cand_count: int = EnemySpatialGrid.query_radius_into(global_position, vortex_radius, query_buf)
+		for i in range(cand_count):
+			var enemy_node := query_buf[i]
 			if enemy_node.global_position.distance_squared_to(global_position) > r_sq:
 				continue
 
@@ -128,6 +131,7 @@ func _process_vortex_interactions(delta: float) -> void:
 						ec.apply_element(infused_element, 1.0, "wind_swirl", true, self)
 						if hc != null and is_instance_valid(enemy_node) and not enemy_node.is_queued_for_deletion() and (enemy_base == null or not enemy_base._is_dying):
 							hc.apply_elemental_damage(20.0, infused_element, false, true, false, false, false, "wind_infused")
+		EnemySpatialGrid.release_query_buffer(query_buf)
 
 	# 2. 吸附草种子
 	for seed_node in tree.get_nodes_in_group("dendro_cores"):

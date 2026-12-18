@@ -149,7 +149,10 @@ func _pull_tornado_targets(delta: float) -> void:
 	var r_sq := radius * radius
 
 	if EnemySpatialGrid != null:
-		for enemy in EnemySpatialGrid.query_radius(global_position, radius):
+		var pull_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer()
+		var pull_count: int = EnemySpatialGrid.query_radius_into(global_position, radius, pull_buf)
+		for i in range(pull_count):
+			var enemy := pull_buf[i]
 			var is_dummy_target := false
 			var enemy_base := enemy as BaseEnemy
 			if enemy_base != null:
@@ -166,6 +169,7 @@ func _pull_tornado_targets(delta: float) -> void:
 			if d_sq > r_sq or d_sq <= 484.0:
 				continue
 			enemy.global_position = enemy.global_position.move_toward(global_position, 195.0 * delta)
+		EnemySpatialGrid.release_query_buffer(pull_buf)
 
 	for node in tree.get_nodes_in_group("dendro_cores"):
 		if node == null or not is_instance_valid(node) or not (node is Node2D):
@@ -192,7 +196,10 @@ func _execute_tick() -> void:
 	match zone_type:
 		ZONE_FIRE_FIELD:
 			if EnemySpatialGrid != null:
-				for enemy in EnemySpatialGrid.query_radius(global_position, radius):
+				var fire_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer()
+				var fire_count: int = EnemySpatialGrid.query_radius_into(global_position, radius, fire_buf)
+				for i in range(fire_count):
+					var enemy := fire_buf[i]
 					if enemy.global_position.distance_squared_to(global_position) > r_sq:
 						continue
 					var ec: ElementalComponent = null
@@ -231,12 +238,16 @@ func _execute_tick() -> void:
 								false,
 								"fire_field"
 							)
+				EnemySpatialGrid.release_query_buffer(fire_buf)
 
 		ZONE_WATER_PUDDLE:
 			var ec_targets: Array[Vector2] = []
 			var ec_tick_fired := false
 			if EnemySpatialGrid != null:
-				for enemy in EnemySpatialGrid.query_radius(global_position, radius):
+				var water_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer()
+				var water_count: int = EnemySpatialGrid.query_radius_into(global_position, radius, water_buf)
+				for i in range(water_count):
+					var enemy := water_buf[i]
 					if enemy.global_position.distance_squared_to(global_position) > r_sq:
 						continue
 					var ec: ElementalComponent = null
@@ -263,6 +274,7 @@ func _execute_tick() -> void:
 							if ec.can_trigger_immediate_ec():
 								ec_tick_fired = true
 								ReactionResolver.process_electro_charged_tick(enemy, ec)
+				EnemySpatialGrid.release_query_buffer(water_buf)
 			for t_pos in ec_targets:
 				var local_end := to_local(t_pos)
 				var seg_dir := local_end.normalized() if local_end.length_squared() > 0.01 else Vector2.RIGHT
@@ -283,7 +295,10 @@ func _execute_tick() -> void:
 			var swirl_r_sq := swirl_r * swirl_r
 			var swirled_any := false
 			if EnemySpatialGrid != null:
-				for enemy in EnemySpatialGrid.query_radius(global_position, swirl_r):
+				var tornado_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer()
+				var tornado_count: int = EnemySpatialGrid.query_radius_into(global_position, swirl_r, tornado_buf)
+				for i in range(tornado_count):
+					var enemy := tornado_buf[i]
 					if enemy.global_position.distance_squared_to(global_position) > swirl_r_sq:
 						continue
 					var ec: ElementalComponent = null
@@ -310,6 +325,7 @@ func _execute_tick() -> void:
 							var inf := int(res.get("infused_element", ElementalComponent.Element.NONE))
 							if inf != ElementalComponent.Element.NONE:
 								_infused_element = _pick_higher_priority(_infused_element, inf)
+				EnemySpatialGrid.release_query_buffer(tornado_buf)
 			if not swirled_any and _infused_element != ElementalComponent.Element.NONE:
 				ReactionResolver.trigger_swirl_at_point(global_position, _infused_element, 160.0, 24.0, null)
 			_check_tornado_infusion_burst()
@@ -320,7 +336,11 @@ func _refresh_tornado_infusion(tree: SceneTree, r_sq: float) -> void:
 	var pyro_bit := 1 << ElementalComponent.Element.PYRO
 
 	if EnemySpatialGrid != null:
-		for enemy in EnemySpatialGrid.query_radius(global_position, radius):
+		var found_pyro := false
+		var query_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer()
+		var cand_count: int = EnemySpatialGrid.query_radius_into(global_position, radius, query_buf)
+		for i in range(cand_count):
+			var enemy := query_buf[i]
 			var ec: ElementalComponent = null
 			var enemy_base := enemy as BaseEnemy
 			if enemy_base != null:
@@ -336,7 +356,11 @@ func _refresh_tornado_infusion(tree: SceneTree, r_sq: float) -> void:
 				present_mask |= ec.get_aura_mask()
 				if (present_mask & pyro_bit) != 0:
 					_infused_element = _pick_higher_priority(_infused_element, ElementalComponent.Element.PYRO)
-					return
+					found_pyro = true
+					break
+		EnemySpatialGrid.release_query_buffer(query_buf)
+		if found_pyro:
+			return
 
 	for p_node in tree.get_nodes_in_group("pylons"):
 		var pylon := p_node as Node2D

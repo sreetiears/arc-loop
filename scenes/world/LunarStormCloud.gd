@@ -398,7 +398,10 @@ func _find_nearest_enemy(origin: Vector2, max_radius: float) -> Node2D:
 	var best: Node2D = null
 	var best_score := INF
 	var r_sq := max_radius * max_radius
-	for enemy in EnemySpatialGrid.query_radius(origin, max_radius):
+	var query_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer()
+	var cand_count: int = EnemySpatialGrid.query_radius_into(origin, max_radius, query_buf)
+	for i in range(cand_count):
+		var enemy := query_buf[i]
 		if not _is_valid_target_enemy(enemy):
 			continue
 		var d_sq := enemy.global_position.distance_squared_to(origin)
@@ -419,6 +422,7 @@ func _find_nearest_enemy(origin: Vector2, max_radius: float) -> Node2D:
 		if score < best_score:
 			best_score = score
 			best = enemy
+	EnemySpatialGrid.release_query_buffer(query_buf)
 	return best
 
 

@@ -271,7 +271,10 @@ func _explode() -> void:
 
 	if EnemySpatialGrid != null:
 		var query_r := radius + EnemySpatialGrid.get_max_hit_radius()
-		for enemy in EnemySpatialGrid.query_radius(global_position, query_r):
+		var query_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer()
+		var cand_count: int = EnemySpatialGrid.query_radius_into(global_position, query_r, query_buf)
+		for i in range(cand_count):
+			var enemy := query_buf[i]
 			if not _is_valid_target_enemy(enemy):
 				continue
 			if enemy.global_position.distance_squared_to(global_position) > r_sq:
@@ -315,6 +318,7 @@ func _explode() -> void:
 					true,
 					self
 				)
+		EnemySpatialGrid.release_query_buffer(query_buf)
 
 	var reaction_col := Color(0.48, 0.88, 1.0, 1.0) if is_frost else Color(0.38, 0.95, 0.56, 1.0)
 	EventBus.reaction_triggered.emit(
@@ -367,15 +371,15 @@ func _find_nearest_enemy(exclude_ids: Dictionary = {}, max_radius: float = INF) 
 				best_fallback = enemy
 		return best_fallback
 
-	var candidates: Array[Node2D] = (
-		EnemySpatialGrid.query_radius(global_position, max_radius)
-		if max_radius < INF
-		else EnemySpatialGrid.get_active_enemies()
-	)
+	var use_radius := max_radius < INF
+	var query_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer() if use_radius else ([] as Array[Node2D])
+	var candidates: Array[Node2D] = query_buf if use_radius else EnemySpatialGrid.get_active_enemies()
+	var cand_count: int = EnemySpatialGrid.query_radius_into(global_position, max_radius, query_buf) if use_radius else candidates.size()
 	var best: Node2D = null
 	var best_d_sq := INF
-	var max_r_sq := max_radius * max_radius if max_radius < INF else INF
-	for enemy in candidates:
+	var max_r_sq := max_radius * max_radius if use_radius else INF
+	for i in range(cand_count):
+		var enemy := candidates[i]
 		if not _is_valid_target_enemy(enemy):
 			continue
 		if exclude_ids.has(enemy.get_instance_id()):
@@ -384,6 +388,8 @@ func _find_nearest_enemy(exclude_ids: Dictionary = {}, max_radius: float = INF) 
 		if d_sq <= max_r_sq and d_sq < best_d_sq:
 			best_d_sq = d_sq
 			best = enemy
+	if use_radius:
+		EnemySpatialGrid.release_query_buffer(query_buf)
 	return best
 
 

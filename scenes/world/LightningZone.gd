@@ -182,15 +182,16 @@ func _process(delta: float) -> void:
 
 func _execute_strike() -> void:
 	_refresh_loop_aabb_if_needed()
-	var enemies: Array[Node2D] = []
-	if EnemySpatialGrid != null and not _polygon.is_empty():
-		enemies = EnemySpatialGrid.query_aabb(_loop_aabb)
+	var use_grid := EnemySpatialGrid != null and not _polygon.is_empty()
+	var query_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer() if use_grid else ([] as Array[Node2D])
+	var enemy_count: int = EnemySpatialGrid.query_aabb_into(_loop_aabb, query_buf) if use_grid else 0
 	var hit_any := false
 	var hit_enemy_count := 0
 	var bolts_spawned := 0
 	var dmg := base_lightning_damage * _multiplier
 
-	for enemy in enemies:
+	for i in range(enemy_count):
+		var enemy := query_buf[i]
 		var enemy_radius := 18.0
 		var enemy_base := enemy as BaseEnemy
 		if enemy_base != null:
@@ -215,6 +216,9 @@ func _execute_strike() -> void:
 			if bolts_spawned < 4:
 				_spawn_bolt_visual(enemy_pos)
 				bolts_spawned += 1
+
+	if use_grid:
+		EnemySpatialGrid.release_query_buffer(query_buf)
 
 	if hit_enemy_count > 0 and GameManager != null and GameManager.has_upgrade("rope_rapid_recharge"):
 		for player_node in get_tree().get_nodes_in_group("player"):
@@ -259,7 +263,10 @@ func _execute_ember_tick() -> void:
 		return
 	var ember_dmg := base_lightning_damage * 0.45
 	var bolts_spawned := 0
-	for enemy in EnemySpatialGrid.query_aabb(_loop_aabb):
+	var query_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer()
+	var cand_count: int = EnemySpatialGrid.query_aabb_into(_loop_aabb, query_buf)
+	for i in range(cand_count):
+		var enemy := query_buf[i]
 		var enemy_radius := 18.0
 		var ec: ElementalComponent = null
 		var hc: HealthComponent = null
@@ -293,6 +300,7 @@ func _execute_ember_tick() -> void:
 		if bolts_spawned < 4:
 			_spawn_bolt_visual(enemy_pos)
 			bolts_spawned += 1
+	EnemySpatialGrid.release_query_buffer(query_buf)
 
 
 func _update_loop_aabb() -> void:
