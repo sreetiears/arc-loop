@@ -217,6 +217,8 @@ func _physics_process(delta: float) -> void:
 					chase_vel = (to_player / dist) * move_speed * speed_mult
 		velocity = chase_vel + _knockback_vel
 		move_and_slide()
+		if _grid_registered and EnemySpatialGrid != null:
+			EnemySpatialGrid.update_enemy_position(self)
 
 	_refresh_status_label()
 	_update_body_redraw_if_needed(false)

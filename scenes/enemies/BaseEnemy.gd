@@ -458,6 +458,8 @@ func apply_movement_and_knockback(desired_vel: Vector2, respect_element_speed: b
 		_facing_angle = move_v.angle()
 	velocity = move_v + _knockback_vel
 	move_and_slide()
+	if _grid_registered and EnemySpatialGrid != null:
+		EnemySpatialGrid.update_enemy_position(self)
 
 
 func get_target_player() -> Node2D:
