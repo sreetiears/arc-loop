@@ -5,6 +5,7 @@ const SAMPLE_RATE: int = 22050
 const MAX_VOICES: int = 14
 const KILL_STREAK_WINDOW: float = 2.2
 const ELECTRO_TICK_COOLDOWN: float = 0.065
+const REACTION_SFX_COOLDOWN: float = 0.045
 
 var _streams: Dictionary = {}
 var _voices: Array[AudioStreamPlayer] = []
@@ -21,6 +22,8 @@ var _cooldown_durations: Dictionary = {
 	"electro_tick": ELECTRO_TICK_COOLDOWN,
 }
 var _cooldowns: Dictionary = {}
+var _reaction_sfx_cooldowns: Dictionary = {}
+var _expired_reaction_keys: Array[String] = []
 
 var _total_play_count: int = 0
 var _play_counts: Dictionary = {}
@@ -42,6 +45,7 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	var unscaled_dt := delta / maxf(Engine.time_scale, 0.02)
 	_tick_cooldowns(unscaled_dt)
+	_tick_reaction_sfx_cooldowns(unscaled_dt)
 	if GameManager != null and GameManager.current_state == GameManager.GameState.PLAYING and not GameManager.is_paused:
 		_tick_kill_streak(delta)
 
@@ -50,6 +54,7 @@ func advance_timers(dt: float) -> void:
 	if dt <= 0.0:
 		return
 	_tick_cooldowns(dt)
+	_tick_reaction_sfx_cooldowns(dt)
 	if GameManager != null and GameManager.current_state == GameManager.GameState.PLAYING and not GameManager.is_paused:
 		_tick_kill_streak(dt)
 
@@ -133,6 +138,8 @@ func reset_run_audio() -> void:
 	_kill_streak_timer = 0.0
 	_last_player_hp = -1.0
 	_cooldowns.clear()
+	_reaction_sfx_cooldowns.clear()
+	_expired_reaction_keys.clear()
 
 
 func reset_state(reset_settings: bool = false) -> void:
@@ -206,6 +213,21 @@ func _tick_cooldowns(dt: float) -> void:
 		_cooldowns.erase(sfx_id)
 
 
+func _tick_reaction_sfx_cooldowns(dt: float) -> void:
+	if dt <= 0.0 or _reaction_sfx_cooldowns.is_empty():
+		return
+	_expired_reaction_keys.clear()
+	for sfx_key in _reaction_sfx_cooldowns:
+		var next_val := float(_reaction_sfx_cooldowns[sfx_key]) - dt
+		if next_val <= 0.0:
+			_expired_reaction_keys.append(str(sfx_key))
+		else:
+			_reaction_sfx_cooldowns[sfx_key] = next_val
+	for sfx_key in _expired_reaction_keys:
+		_reaction_sfx_cooldowns.erase(sfx_key)
+	_expired_reaction_keys.clear()
+
+
 func _tick_kill_streak(dt: float) -> void:
 	if dt <= 0.0 or _kill_streak <= 0:
 		return
@@ -273,21 +295,28 @@ func _on_enemy_killed(_world_pos: Vector2) -> void:
 
 
 func _on_reaction_triggered(_world_pos: Vector2, reaction_id: String, _display_name: String, _color: Color, _target: Node) -> void:
+	var sfx_key: String = ""
+	var pitch: float = 1.0
 	match reaction_id:
 		"superconduct", "shatter", "permafrost_shatter", "pylon_cryo_normal", "pylon_cryo_ult":
-			play_sfx("ice_shatter")
+			sfx_key = "ice_shatter"
 		"overload", "pylon_pyro_normal", "pylon_pyro_ult", "thermal_melt_burst", "vaporize", "melt":
-			play_sfx("overload_boom")
+			sfx_key = "overload_boom"
 		"electro_charged", "pylon_hydro_normal":
-			play_sfx("electro_charged")
+			sfx_key = "electro_charged"
 		"hyperbloom", "bloom", "pylon_dendro_normal", "pylon_dendro_ult":
-			play_sfx("hyperbloom")
+			sfx_key = "hyperbloom"
 		"swirl", "pylon_anemo_normal", "pylon_anemo_ult":
-			play_sfx("wind_cast", 1.25)
+			sfx_key = "wind_cast"
+			pitch = 1.25
 		"pylon_hydro_ult":
-			play_sfx("lunar_bolt")
+			sfx_key = "lunar_bolt"
 		_:
-			pass
+			return
+	if _reaction_sfx_cooldowns.has(sfx_key) and float(_reaction_sfx_cooldowns[sfx_key]) > 0.0:
+		return
+	_reaction_sfx_cooldowns[sfx_key] = REACTION_SFX_COOLDOWN
+	play_sfx(sfx_key, pitch)
 
 
 func _on_lunar_bolt_struck(_world_pos: Vector2, _damage: float, is_crit: bool) -> void:
