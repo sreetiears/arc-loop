@@ -5,6 +5,8 @@ const CELL_SIZE: float = 256.0
 const INV_CELL_SIZE: float = 1.0 / 256.0
 const FAST_LINEAR_THRESHOLD: int = 40
 const MAX_GRID_CELLS_FAST: int = 6
+const MAX_POOLED_QUERY_BUFS: int = 16
+const MAX_RETAINED_BUF_CAP: int = 256
 
 # int cell_key -> Array[Node2D]
 var _cells: Dictionary = {}
@@ -14,6 +16,59 @@ var _node_cell: Dictionary = {}
 var _active_list: Array[Node2D] = []
 var _active_index: Dictionary = {}
 var _max_hit_radius: float = 56.0
+# 无类型外层数组以兼容 Godot 4，每个元素为 Array[Node2D]
+var _free_query_bufs: Array = []
+var _query_depth: int = 0
+var _peak_query_depth: int = 0
+
+
+func _exit_tree() -> void:
+	_clear_query_buffers()
+
+
+func acquire_query_buffer() -> Array[Node2D]:
+	_query_depth += 1
+	if _query_depth > _peak_query_depth:
+		_peak_query_depth = _query_depth
+	if not _free_query_bufs.is_empty():
+		var pooled: Array[Node2D] = _free_query_bufs.pop_back()
+		return pooled
+	var fresh: Array[Node2D] = []
+	return fresh
+
+
+func release_query_buffer(buf: Array[Node2D]) -> void:
+	if _query_depth > 0:
+		_query_depth -= 1
+	if buf.size() > MAX_RETAINED_BUF_CAP:
+		buf.resize(MAX_RETAINED_BUF_CAP)
+	if _free_query_bufs.size() < MAX_POOLED_QUERY_BUFS:
+		_free_query_bufs.append(buf)
+
+
+func get_query_depth() -> int:
+	return _query_depth
+
+
+func get_peak_query_depth() -> int:
+	return _peak_query_depth
+
+
+func get_pooled_query_buffer_count() -> int:
+	return _free_query_bufs.size()
+
+
+func reset_query_stats() -> void:
+	_peak_query_depth = _query_depth
+
+
+func _clear_query_buffers() -> void:
+	for i in range(_free_query_bufs.size()):
+		var buf: Array[Node2D] = _free_query_bufs[i]
+		buf.clear()
+	_free_query_bufs.clear()
+	_query_depth = 0
+	_peak_query_depth = 0
 
 
 static func _cell_key(cx: int, cy: int) -> int:
@@ -111,10 +166,9 @@ func get_max_hit_radius() -> float:
 	return _max_hit_radius
 
 
-func query_radius(center: Vector2, radius: float, exclude: Node2D = null) -> Array[Node2D]:
-	var out: Array[Node2D] = []
+func query_radius_into(center: Vector2, radius: float, out: Array[Node2D], exclude: Node2D = null) -> int:
 	if radius < 0.0 or _active_list.is_empty():
-		return out
+		return 0
 
 	var min_cx: int = int(floor((center.x - radius) * INV_CELL_SIZE))
 	var max_cx: int = int(floor((center.x + radius) * INV_CELL_SIZE))
@@ -122,13 +176,20 @@ func query_radius(center: Vector2, radius: float, exclude: Node2D = null) -> Arr
 	var max_cy: int = int(floor((center.y + radius) * INV_CELL_SIZE))
 	var cell_count: int = (max_cx - min_cx + 1) * (max_cy - min_cy + 1)
 	var r_sq: float = radius * radius
+	var count: int = 0
+	var out_size: int = out.size()
 
 	if _active_list.size() <= FAST_LINEAR_THRESHOLD or cell_count > MAX_GRID_CELLS_FAST:
 		for n in _active_list:
 			if n != exclude and is_instance_valid(n) and n.global_position.distance_squared_to(center) <= r_sq:
 				if n.process_mode != Node.PROCESS_MODE_DISABLED and not n.is_queued_for_deletion() and not (n is BaseEnemy and (n as BaseEnemy)._is_dying):
-					out.append(n)
-		return out
+					if count < out_size:
+						out[count] = n
+					else:
+						out.append(n)
+						out_size += 1
+					count += 1
+		return count
 
 	for cy in range(min_cy, max_cy + 1):
 		for cx in range(min_cx, max_cx + 1):
@@ -139,7 +200,18 @@ func query_radius(center: Vector2, radius: float, exclude: Node2D = null) -> Arr
 			for n in bucket:
 				if n != exclude and is_instance_valid(n) and n.global_position.distance_squared_to(center) <= r_sq:
 					if n.process_mode != Node.PROCESS_MODE_DISABLED and not n.is_queued_for_deletion() and not (n is BaseEnemy and (n as BaseEnemy)._is_dying):
-						out.append(n)
+						if count < out_size:
+							out[count] = n
+						else:
+							out.append(n)
+							out_size += 1
+						count += 1
+	return count
+
+
+func query_radius(center: Vector2, radius: float, exclude: Node2D = null) -> Array[Node2D]:
+	var out: Array[Node2D] = []
+	query_radius_into(center, radius, out, exclude)
 	return out
 
 
@@ -183,10 +255,9 @@ func query_nearest(center: Vector2, max_radius: float, exclude: Node2D = null) -
 	return best_node
 
 
-func query_aabb(rect: Rect2) -> Array[Node2D]:
-	var out: Array[Node2D] = []
+func query_aabb_into(rect: Rect2, out: Array[Node2D]) -> int:
 	if _active_list.is_empty():
-		return out
+		return 0
 
 	var min_x: float = minf(rect.position.x, rect.end.x)
 	var max_x: float = maxf(rect.position.x, rect.end.x)
@@ -198,6 +269,8 @@ func query_aabb(rect: Rect2) -> Array[Node2D]:
 	var min_cy: int = int(floor(min_y * INV_CELL_SIZE))
 	var max_cy: int = int(floor(max_y * INV_CELL_SIZE))
 	var cell_count: int = (max_cx - min_cx + 1) * (max_cy - min_cy + 1)
+	var count: int = 0
+	var out_size: int = out.size()
 
 	if _active_list.size() <= FAST_LINEAR_THRESHOLD or cell_count > MAX_GRID_CELLS_FAST:
 		for n in _active_list:
@@ -206,8 +279,13 @@ func query_aabb(rect: Rect2) -> Array[Node2D]:
 			var p: Vector2 = n.global_position
 			if p.x >= min_x and p.x <= max_x and p.y >= min_y and p.y <= max_y:
 				if n.process_mode != Node.PROCESS_MODE_DISABLED and not n.is_queued_for_deletion() and not (n is BaseEnemy and (n as BaseEnemy)._is_dying):
-					out.append(n)
-		return out
+					if count < out_size:
+						out[count] = n
+					else:
+						out.append(n)
+						out_size += 1
+					count += 1
+		return count
 
 	for cy in range(min_cy, max_cy + 1):
 		for cx in range(min_cx, max_cx + 1):
@@ -221,7 +299,18 @@ func query_aabb(rect: Rect2) -> Array[Node2D]:
 				var p: Vector2 = n.global_position
 				if p.x >= min_x and p.x <= max_x and p.y >= min_y and p.y <= max_y:
 					if n.process_mode != Node.PROCESS_MODE_DISABLED and not n.is_queued_for_deletion() and not (n is BaseEnemy and (n as BaseEnemy)._is_dying):
-						out.append(n)
+						if count < out_size:
+							out[count] = n
+						else:
+							out.append(n)
+							out_size += 1
+						count += 1
+	return count
+
+
+func query_aabb(rect: Rect2) -> Array[Node2D]:
+	var out: Array[Node2D] = []
+	query_aabb_into(rect, out)
 	return out
 
 
@@ -239,6 +328,7 @@ func clear() -> void:
 	_active_list.clear()
 	_active_index.clear()
 	_max_hit_radius = 56.0
+	_clear_query_buffers()
 
 
 func _add_to_cell(node: Node2D, cell: int) -> void:
