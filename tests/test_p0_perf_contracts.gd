@@ -396,6 +396,80 @@ func _test_r1_enemy_spatial_grid_contracts() -> void:
 
 	await _cleanup_host(host)
 
+	# 1.5 1b 可复用缓冲池：嵌套重入零串扰、缓冲实例与容量复用、真实级联后深度归零
+	host = await _create_host("R1Host_ScratchBuffers")
+	var pos_a := Vector2(-600.0, 0.0)
+	var pos_b := Vector2(600.0, 0.0)
+	var enemy_a := swarmer_packed.instantiate() as Node2D
+	enemy_a.global_position = pos_a
+	host.add_child(enemy_a)
+	enemy_a.set_physics_process(false)
+
+	var enemy_b := swarmer_packed.instantiate() as Node2D
+	enemy_b.global_position = pos_b
+	host.add_child(enemy_b)
+	enemy_b.set_physics_process(false)
+
+	grid.call("reset_query_stats")
+	var buf1: Array[Node2D] = grid.call("acquire_query_buffer")
+	var c1 := int(grid.call("query_radius_into", pos_a, 64.0, buf1))
+	_assert(int(grid.call("get_query_depth")) == 1, "R1-1b: 外层 acquire 后 get_query_depth() == 1")
+	_assert(c1 == 1 and buf1.size() >= 1 and buf1[0] == enemy_a, "R1-1b: 外层 query_radius_into 正确命中 enemy_a")
+
+	var buf2: Array[Node2D] = grid.call("acquire_query_buffer")
+	var c2 := int(grid.call("query_radius_into", pos_b, 64.0, buf2))
+	_assert(int(grid.call("get_query_depth")) == 2, "R1-1b: 嵌套 acquire 后 get_query_depth() == 2")
+	_assert(int(grid.call("get_peak_query_depth")) >= 2, "R1-1b: get_peak_query_depth() >= 2")
+	_assert(c2 == 1 and buf2.size() >= 1 and buf2[0] == enemy_b, "R1-1b: 内层 query_radius_into 正确命中 enemy_b")
+	_assert(buf1[0] == enemy_a, "R1-1b: 内层查询不串扰外层缓冲内容 (zero aliasing)")
+
+	var aabb_b := Rect2(pos_b - Vector2(32.0, 32.0), Vector2(64.0, 64.0))
+	var c2_aabb := int(grid.call("query_aabb_into", aabb_b, buf2))
+	_assert(c2_aabb == 1 and buf2[0] == enemy_b and buf1[0] == enemy_a, "R1-1b: query_aabb_into 内层覆写保持零串扰")
+
+	grid.call("release_query_buffer", buf2)
+	grid.call("release_query_buffer", buf1)
+	_assert(int(grid.call("get_query_depth")) == 0, "R1-1b: 配对释放后 get_query_depth() == 0")
+	_assert(int(grid.call("get_pooled_query_buffer_count")) >= 2, "R1-1b: release 后缓冲回收入池 (count >= 2)")
+
+	var buf3: Array[Node2D] = grid.call("acquire_query_buffer")
+	_assert(buf3.size() >= 1, "R1-1b: 再次 acquire 复用保留容量的已有缓冲实例")
+	var c3 := int(grid.call("query_radius_into", Vector2(2400.0, 2400.0), 32.0, buf3))
+	_assert(c3 == 0 and buf3.size() >= 1, "R1-1b: 空命中 query_radius_into 返回 count=0 且不释放底层容量")
+	grid.call("release_query_buffer", buf3)
+	_assert(int(grid.call("get_query_depth")) == 0, "R1-1b: buf3 释放后 get_query_depth() == 0")
+
+	# 真实扩散 -> 超载级联反应验证深度统计与归零
+	var sw_a := swarmer_packed.instantiate() as Node2D
+	sw_a.global_position = Vector2(0.0, 0.0)
+	host.add_child(sw_a)
+	sw_a.set_physics_process(false)
+	var sw_b := swarmer_packed.instantiate() as Node2D
+	sw_b.global_position = Vector2(40.0, 0.0)
+	host.add_child(sw_b)
+	sw_b.set_physics_process(false)
+
+	var sw_a_hc := sw_a.get("health_comp") as Node
+	var sw_b_hc := sw_b.get("health_comp") as Node
+	if sw_a_hc != null:
+		sw_a_hc.set("max_health", 10000.0)
+		sw_a_hc.set("current_health", 10000.0)
+	if sw_b_hc != null:
+		sw_b_hc.set("max_health", 10000.0)
+		sw_b_hc.set("current_health", 10000.0)
+
+	var sw_a_ec := sw_a.get("elemental_comp") as Node
+	var sw_b_ec := sw_b.get("elemental_comp") as Node
+	sw_a_ec.call("set_or_refresh_aura", ELEM["PYRO"], 2.0)
+	sw_b_ec.call("set_or_refresh_aura", ELEM["ELECTRO"], 2.0)
+
+	grid.call("reset_query_stats")
+	sw_a_ec.call("apply_element", ELEM["ANEMO"], 1.0, "contract_swirl_cascade", true, null)
+	_assert(int(grid.call("get_query_depth")) == 0, "R1-1b: 真实扩散连锁超载结束后 get_query_depth() 归零")
+	_assert(int(grid.call("get_peak_query_depth")) >= 2, "R1-1b: 真实扩散连锁超载触发 >= 2 层嵌套缓冲查询")
+
+	await _cleanup_host(host)
+
 
 # ------------------------------------------------------------------------------
 # 2. R2 DamagePopup 对象池复用、同屏上限 <= 36 与同帧同格合并
