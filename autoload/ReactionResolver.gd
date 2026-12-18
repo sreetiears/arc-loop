@@ -153,11 +153,11 @@ func apply_and_resolve(
 		var consumed := minf(remaining, elem_comp.get_aura_gauge(other))
 		elem_comp.consume_aura(other, consumed)
 		remaining -= consumed
-		if target != null and is_instance_valid(target):
-			var melt_hc := target.get_node_or_null("HealthComponent") as HealthComponent
+		if target != null and is_instance_valid(target) and not (target is BaseEnemy and (target as BaseEnemy)._is_dying):
+			var melt_hc := _get_health_comp(target)
 			if melt_hc != null:
 				melt_hc.crack_shield(4.0)
-		_deal_damage(target, MELT_DAMAGE, incoming_elem, true, "melt")
+				melt_hc.apply_elemental_damage(MELT_DAMAGE, incoming_elem, false, false, false, false, true, "melt")
 		EventBus.reaction_triggered.emit(
 			target_pos,
 			"melt",
@@ -287,30 +287,50 @@ func trigger_swirl_at_point(
 	var r_sq := radius * radius
 	var hit_exclude := false
 	var shred_active := GameManager != null and GameManager.has_upgrade("wind_viridescent_shred")
-	for enemy in _get_enemies():
+	var use_grid := EnemySpatialGrid != null
+	var candidates: Array = EnemySpatialGrid.query_radius(origin, radius) if use_grid else _get_enemies()
+
+	for enemy in candidates:
 		var enemy_node := enemy as Node2D
 		if enemy_node == null or not is_instance_valid(enemy_node):
 			continue
-		if enemy_node.global_position.distance_squared_to(origin) > r_sq:
+		if not use_grid and enemy_node.global_position.distance_squared_to(origin) > r_sq:
 			continue
-		if shred_active:
-			var hc := enemy_node.get_node_or_null("HealthComponent") as HealthComponent
-			if hc != null:
+
+		var hc: HealthComponent = null
+		var ec: ElementalComponent = null
+		var enemy_base := enemy_node as BaseEnemy
+		if enemy_base != null:
+			if enemy_base._is_dying:
+				continue
+			hc = enemy_base.health_comp
+			ec = enemy_base.elemental_comp
+		else:
+			var test_enemy := enemy_node as TestEnemy
+			if test_enemy != null:
+				hc = test_enemy.health_comp
+				ec = test_enemy.elemental_comp
+			else:
+				hc = enemy_node.get_node_or_null("HealthComponent") as HealthComponent
+				ec = enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
+
+		if hc != null:
+			if shred_active:
 				hc.apply_all_res_shred(6.0)
-		_deal_damage(enemy_node, damage, element, false, "swirl")
+			hc.apply_elemental_damage(damage, element, false, false, false, false, false, "swirl")
 		if enemy_node == exclude_aura_target:
 			hit_exclude = true
 			continue
-		var ec := enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
 		if ec != null:
 			ec.apply_element_direct(element, ElementalComponent.GAUGE_WEAK, false, null)
 
 	if exclude_aura_target != null and is_instance_valid(exclude_aura_target) and not hit_exclude:
-		if shred_active:
-			var ex_hc := exclude_aura_target.get_node_or_null("HealthComponent") as HealthComponent
+		if not (exclude_aura_target is BaseEnemy and (exclude_aura_target as BaseEnemy)._is_dying):
+			var ex_hc := _get_health_comp(exclude_aura_target)
 			if ex_hc != null:
-				ex_hc.apply_all_res_shred(6.0)
-		_deal_damage(exclude_aura_target, damage, element, false, "swirl")
+				if shred_active:
+					ex_hc.apply_all_res_shred(6.0)
+				ex_hc.apply_elemental_damage(damage, element, false, false, false, false, false, "swirl")
 
 	EventBus.reaction_triggered.emit(
 		origin,
@@ -328,21 +348,49 @@ func trigger_mixed_polygon_wave(polygon: PackedVector2Array, pylons: Array) -> v
 	for p in pylons:
 		if p == null or not is_instance_valid(p):
 			continue
-		var elem_val := int(p.get("element"))
+		var pylon := p as ElementalPylon
+		var elem_val: int = pylon.element if pylon != null else int(p.get("element"))
 		if elem_val != ElementalComponent.Element.NONE and not unique_elems.has(elem_val):
 			unique_elems.append(elem_val)
 
 	if unique_elems.size() < 2:
 		return
 
-	for enemy in _get_enemies():
+	var candidates: Array
+	if EnemySpatialGrid != null:
+		var min_pt := polygon[0]
+		var max_pt := polygon[0]
+		for i in range(1, polygon.size()):
+			var pt := polygon[i]
+			min_pt.x = minf(min_pt.x, pt.x)
+			min_pt.y = minf(min_pt.y, pt.y)
+			max_pt.x = maxf(max_pt.x, pt.x)
+			max_pt.y = maxf(max_pt.y, pt.y)
+		var pad: float = 24.0 + EnemySpatialGrid.get_max_hit_radius()
+		var aabb := Rect2(min_pt, max_pt - min_pt).grow(pad)
+		candidates = EnemySpatialGrid.query_aabb(aabb)
+	else:
+		candidates = _get_enemies()
+
+	for enemy in candidates:
 		var enemy_node := enemy as Node2D
 		if enemy_node == null or not is_instance_valid(enemy_node):
 			continue
-		if not _is_point_in_or_near_polygon(enemy_node.global_position, polygon, 24.0):
-			continue
-		var ec := enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
+		var ec: ElementalComponent = null
+		var enemy_base := enemy_node as BaseEnemy
+		if enemy_base != null:
+			if enemy_base._is_dying:
+				continue
+			ec = enemy_base.elemental_comp
+		else:
+			var test_enemy := enemy_node as TestEnemy
+			if test_enemy != null:
+				ec = test_enemy.elemental_comp
+			else:
+				ec = enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
 		if ec == null:
+			continue
+		if not _is_point_in_or_near_polygon(enemy_node.global_position, polygon, 24.0):
 			continue
 		for elem in unique_elems:
 			ec.apply_element(elem, ElementalComponent.GAUGE_WEAK, "polygon_mixed_wave", true, null)
@@ -351,29 +399,56 @@ func trigger_mixed_polygon_wave(polygon: PackedVector2Array, pylons: Array) -> v
 func _trigger_overload(target: Node, origin: Vector2, source_node: Node) -> void:
 	var r_sq := OVERLOAD_RADIUS * OVERLOAD_RADIUS
 	var hit_target := false
-	for enemy in _get_enemies():
+	var use_grid := EnemySpatialGrid != null
+	var candidates: Array = EnemySpatialGrid.query_radius(origin, OVERLOAD_RADIUS) if use_grid else _get_enemies()
+	var source_pos := _get_node_pos(source_node) if source_node != null else origin
+
+	for enemy in candidates:
 		var enemy_node := enemy as Node2D
 		if enemy_node == null or not is_instance_valid(enemy_node):
 			continue
-		if enemy_node.global_position.distance_squared_to(origin) > r_sq:
+		if not use_grid and enemy_node.global_position.distance_squared_to(origin) > r_sq:
 			continue
+
+		var hc: HealthComponent = null
+		var enemy_base := enemy_node as BaseEnemy
+		var test_enemy: TestEnemy = null
+		if enemy_base != null:
+			if enemy_base._is_dying:
+				continue
+			hc = enemy_base.health_comp
+		else:
+			test_enemy = enemy_node as TestEnemy
+			if test_enemy != null:
+				hc = test_enemy.health_comp
+			else:
+				hc = enemy_node.get_node_or_null("HealthComponent") as HealthComponent
+
 		if enemy_node == target:
 			hit_target = true
-		var hc := enemy_node.get_node_or_null("HealthComponent") as HealthComponent
 		if hc != null:
 			hc.crack_shield(4.0)
-		_deal_damage(enemy_node, OVERLOAD_DAMAGE, ElementalComponent.Element.PYRO, false, "overload")
-		if enemy_node.has_method("apply_knockback"):
-			var push_origin := _get_node_pos(source_node) if (source_node != null and enemy_node == target) else origin
+			hc.apply_elemental_damage(OVERLOAD_DAMAGE, ElementalComponent.Element.PYRO, false, false, false, false, false, "overload")
+
+		var can_kb := enemy_base != null or test_enemy != null or (is_instance_valid(enemy_node) and enemy_node.has_method("apply_knockback"))
+		if can_kb and is_instance_valid(enemy_node):
+			var push_origin := source_pos if (source_node != null and enemy_node == target) else origin
 			var delta_vec := enemy_node.global_position - push_origin
 			var push_dir := delta_vec.normalized() if delta_vec.length_squared() > 0.01 else Vector2.RIGHT
-			enemy_node.call("apply_knockback", push_dir * 320.0)
+			var impulse := push_dir * 320.0
+			if enemy_base != null:
+				enemy_base.apply_knockback(impulse)
+			elif test_enemy != null:
+				test_enemy.apply_knockback(impulse)
+			else:
+				enemy_node.call("apply_knockback", impulse)
 
 	if target != null and is_instance_valid(target) and not hit_target:
-		var target_hc := target.get_node_or_null("HealthComponent") as HealthComponent
-		if target_hc != null:
-			target_hc.crack_shield(4.0)
-		_deal_damage(target, OVERLOAD_DAMAGE, ElementalComponent.Element.PYRO, false, "overload")
+		if not (target is BaseEnemy and (target as BaseEnemy)._is_dying):
+			var target_hc := _get_health_comp(target)
+			if target_hc != null:
+				target_hc.crack_shield(4.0)
+				target_hc.apply_elemental_damage(OVERLOAD_DAMAGE, ElementalComponent.Element.PYRO, false, false, false, false, false, "overload")
 
 	EventBus.reaction_triggered.emit(
 		origin,
@@ -387,22 +462,52 @@ func _trigger_overload(target: Node, origin: Vector2, source_node: Node) -> void
 func _trigger_superconduct(target: Node, origin: Vector2) -> void:
 	var r_sq := SUPERCONDUCT_RADIUS * SUPERCONDUCT_RADIUS
 	var hit_target := false
-	for enemy in _get_enemies():
+	var use_grid := EnemySpatialGrid != null
+	var candidates: Array = EnemySpatialGrid.query_radius(origin, SUPERCONDUCT_RADIUS) if use_grid else _get_enemies()
+
+	for enemy in candidates:
 		var enemy_node := enemy as Node2D
 		if enemy_node == null or not is_instance_valid(enemy_node):
 			continue
-		if enemy_node.global_position.distance_squared_to(origin) > r_sq:
+		if not use_grid and enemy_node.global_position.distance_squared_to(origin) > r_sq:
 			continue
+
+		var hc: HealthComponent = null
+		var ec: ElementalComponent = null
+		var enemy_base := enemy_node as BaseEnemy
+		if enemy_base != null:
+			if enemy_base._is_dying:
+				continue
+			hc = enemy_base.health_comp
+			ec = enemy_base.elemental_comp
+		else:
+			var test_enemy := enemy_node as TestEnemy
+			if test_enemy != null:
+				hc = test_enemy.health_comp
+				ec = test_enemy.elemental_comp
+			else:
+				hc = enemy_node.get_node_or_null("HealthComponent") as HealthComponent
+				ec = enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
+
 		if enemy_node == target:
 			hit_target = true
-		_deal_damage(enemy_node, SUPERCONDUCT_DAMAGE, ElementalComponent.Element.CRYO, false, "superconduct")
-		var ec := enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
-		_apply_superconduct_to_node(enemy_node, ec)
+		if hc != null:
+			hc.apply_elemental_damage(SUPERCONDUCT_DAMAGE, ElementalComponent.Element.CRYO, false, false, false, false, false, "superconduct")
+			if is_instance_valid(hc):
+				hc.apply_superconduct_debuff(6.0)
+		if ec != null and is_instance_valid(ec):
+			ec.apply_slow(0.40, 3.5)
 
 	if target != null and is_instance_valid(target) and not hit_target:
-		_deal_damage(target, SUPERCONDUCT_DAMAGE, ElementalComponent.Element.CRYO, false, "superconduct")
-		var target_ec := target.get_node_or_null("ElementalComponent") as ElementalComponent
-		_apply_superconduct_to_node(target, target_ec)
+		if not (target is BaseEnemy and (target as BaseEnemy)._is_dying):
+			var target_hc := _get_health_comp(target)
+			if target_hc != null:
+				target_hc.apply_elemental_damage(SUPERCONDUCT_DAMAGE, ElementalComponent.Element.CRYO, false, false, false, false, false, "superconduct")
+				if is_instance_valid(target_hc):
+					target_hc.apply_superconduct_debuff(6.0)
+			var target_ec := _get_elemental_comp(target)
+			if target_ec != null:
+				target_ec.apply_slow(0.40, 3.5)
 
 	EventBus.reaction_triggered.emit(
 		origin,
@@ -416,7 +521,7 @@ func _trigger_superconduct(target: Node, origin: Vector2) -> void:
 func _apply_superconduct_to_node(node: Node, elem_comp: ElementalComponent) -> void:
 	if node == null or not is_instance_valid(node):
 		return
-	var hc := node.get_node_or_null("HealthComponent") as HealthComponent
+	var hc := _get_health_comp(node)
 	if hc != null:
 		hc.apply_superconduct_debuff(6.0)
 	if elem_comp != null:
@@ -458,10 +563,44 @@ func _deal_damage(
 ) -> float:
 	if target == null or not is_instance_valid(target):
 		return 0.0
-	var hc := target.get_node_or_null("HealthComponent") as HealthComponent
+	if target is BaseEnemy and (target as BaseEnemy)._is_dying:
+		return 0.0
+	var hc := _get_health_comp(target)
 	if hc == null:
 		return 0.0
 	return hc.apply_elemental_damage(raw_dmg, element, false, false, false, false, bypass_shield, reaction_tag)
+
+
+func _get_health_comp(target: Node) -> HealthComponent:
+	if target == null or not is_instance_valid(target):
+		return null
+	var enemy_base := target as BaseEnemy
+	if enemy_base != null:
+		if enemy_base.health_comp != null:
+			return enemy_base.health_comp
+		return target.get_node_or_null("HealthComponent") as HealthComponent
+	var test_enemy := target as TestEnemy
+	if test_enemy != null:
+		if test_enemy.health_comp != null:
+			return test_enemy.health_comp
+		return target.get_node_or_null("HealthComponent") as HealthComponent
+	return target.get_node_or_null("HealthComponent") as HealthComponent
+
+
+func _get_elemental_comp(target: Node) -> ElementalComponent:
+	if target == null or not is_instance_valid(target):
+		return null
+	var enemy_base := target as BaseEnemy
+	if enemy_base != null:
+		if enemy_base.elemental_comp != null:
+			return enemy_base.elemental_comp
+		return target.get_node_or_null("ElementalComponent") as ElementalComponent
+	var test_enemy := target as TestEnemy
+	if test_enemy != null:
+		if test_enemy.elemental_comp != null:
+			return test_enemy.elemental_comp
+		return target.get_node_or_null("ElementalComponent") as ElementalComponent
+	return target.get_node_or_null("ElementalComponent") as ElementalComponent
 
 
 func _has_pair(elem_comp: ElementalComponent, incoming: int, a: int, b: int) -> bool:
