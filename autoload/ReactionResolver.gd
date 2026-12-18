@@ -22,6 +22,12 @@ const SWIRL_PRIORITY: Array[int] = [
 	ElementalComponent.Element.CRYO,
 ]
 
+var sim_time: float = 0.0
+
+
+func _process(delta: float) -> void:
+	sim_time += delta
+
 
 func apply_and_resolve(
 	target: Node,

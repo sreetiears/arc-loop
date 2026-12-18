@@ -5,60 +5,69 @@ extends Node
 @export var icd_duration: float = 2.5
 @export var hit_interval: int = 3
 
-# source_id -> { "timer": float, "hit_count": int }
-var _records: Dictionary = {}
+var _manual_time: float = 0.0
+var _start_times: Dictionary = {}
+var _hit_counts: Dictionary = {}
+
+
+func _ready() -> void:
+	set_process(false)
 
 
 func _process(delta: float) -> void:
-	if _records.is_empty():
-		return
-	var expired_keys: Array[String] = []
-	for key in _records.keys():
-		var entry: Dictionary = _records[key]
-		entry["timer"] = maxf(0.0, float(entry["timer"]) - delta)
-		if float(entry["timer"]) <= 0.0:
-			expired_keys.append(key)
-	for key in expired_keys:
-		_records.erase(key)
+	_manual_time += delta
+
+
+func _now() -> float:
+	var resolver_time := ReactionResolver.sim_time if ReactionResolver != null else 0.0
+	return resolver_time + _manual_time
 
 
 func check_and_consume(source_id: String) -> bool:
 	## 记录一次命中并返回本次是否允许施加元素附着。
-	if not _records.has(source_id):
-		_records[source_id] = {
-			"timer": icd_duration,
-			"hit_count": 1,
-		}
+	var now := _now()
+	if not _start_times.has(source_id):
+		_start_times[source_id] = now
+		_hit_counts[source_id] = 1
 		return true
 
-	var entry: Dictionary = _records[source_id]
-	if float(entry["timer"]) <= 0.0:
-		entry["timer"] = icd_duration
-		entry["hit_count"] = 1
+	var elapsed := now - float(_start_times[source_id])
+	if elapsed >= icd_duration:
+		_start_times[source_id] = now
+		_hit_counts[source_id] = 1
 		return true
 
-	var next_hits := int(entry["hit_count"]) + 1
-	entry["hit_count"] = next_hits
+	var next_hits := int(_hit_counts[source_id]) + 1
+	_hit_counts[source_id] = next_hits
 	# 第 1 次触发后，第 2、3 次受冷却阻塞，第 4 次（即跨过 3 次间隔）重新触发并重置计数
 	if next_hits > hit_interval:
-		entry["hit_count"] = 1
+		_hit_counts[source_id] = 1
 		return true
 
 	return false
 
 
 func get_debug_info(source_id: String) -> Dictionary:
-	if not _records.has(source_id):
+	if not _start_times.has(source_id):
 		return {"timer": 0.0, "hit_count": 0, "ready": true}
-	var entry: Dictionary = _records[source_id]
-	var t := float(entry["timer"])
-	var h := int(entry["hit_count"])
+	var elapsed := _now() - float(_start_times[source_id])
+	var remaining := maxf(0.0, icd_duration - elapsed)
+	if remaining <= 0.0:
+		return {"timer": 0.0, "hit_count": 0, "ready": true}
+	var h := int(_hit_counts.get(source_id, 0))
 	return {
-		"timer": t,
+		"timer": remaining,
 		"hit_count": h,
-		"ready": t <= 0.0 or h >= hit_interval,
+		"ready": h >= hit_interval,
 	}
 
 
+func clear() -> void:
+	reset_for_pool()
+
+
 func reset_for_pool() -> void:
-	_records.clear()
+	_start_times.clear()
+	_hit_counts.clear()
+	_manual_time = 0.0
+	set_process(false)

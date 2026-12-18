@@ -25,23 +25,37 @@ var _superconduct_timer: float = 0.0
 var _shield_cracked_timer: float = 0.0
 var all_res_shred_timer: float = 0.0
 var _is_dead: bool = false
+var _cached_elem_comp: ElementalComponent = null
+var _cached_icd_tracker: IcdTracker = null
+var _cached_parent: Node = null
+var _process_active: bool = false
 
 
 func _ready() -> void:
 	_is_dead = false
 	current_health = max_health
+	_refresh_sibling_caches()
+	_process_active = false
+	set_process(false)
 	health_changed.emit(current_health, max_health)
 	stacks_changed.emit(shock_stacks, get_effective_electro_res())
 
 
+func _set_process_active(want: bool) -> void:
+	if want != _process_active:
+		_process_active = want
+		set_process(want)
+
+
 func _process(delta: float) -> void:
-	_time_since_last_hit += delta
-	if shock_stacks > 0 and _time_since_last_hit >= decay_delay:
-		_stack_float = maxf(0.0, _stack_float - decay_rate_per_sec * delta)
-		var new_stacks := int(ceil(_stack_float))
-		if new_stacks != shock_stacks:
-			shock_stacks = new_stacks
-			stacks_changed.emit(shock_stacks, get_effective_electro_res())
+	if shock_stacks > 0:
+		_time_since_last_hit += delta
+		if _time_since_last_hit >= decay_delay:
+			_stack_float = maxf(0.0, _stack_float - decay_rate_per_sec * delta)
+			var new_stacks := int(ceil(_stack_float))
+			if new_stacks != shock_stacks:
+				shock_stacks = new_stacks
+				stacks_changed.emit(shock_stacks, get_effective_electro_res())
 
 	if _superconduct_timer > 0.0:
 		_superconduct_timer = maxf(0.0, _superconduct_timer - delta)
@@ -56,6 +70,11 @@ func _process(delta: float) -> void:
 		if all_res_shred_timer <= 0.0:
 			stacks_changed.emit(shock_stacks, get_effective_electro_res())
 
+	if shock_stacks <= 0 and _superconduct_timer <= 0.0 and _shield_cracked_timer <= 0.0 and all_res_shred_timer <= 0.0:
+		if _process_active:
+			_process_active = false
+			set_process(false)
+
 
 func get_effective_electro_res() -> float:
 	var sc_drop := 0.25 if _superconduct_timer > 0.0 else 0.0
@@ -66,11 +85,15 @@ func get_effective_electro_res() -> float:
 
 func apply_superconduct_debuff(duration: float = 6.0) -> void:
 	_superconduct_timer = maxf(_superconduct_timer, duration)
+	if _superconduct_timer > 0.0:
+		_set_process_active(true)
 	stacks_changed.emit(shock_stacks, get_effective_electro_res())
 
 
 func crack_shield(duration: float = 4.0) -> void:
 	_shield_cracked_timer = maxf(_shield_cracked_timer, duration)
+	if _shield_cracked_timer > 0.0:
+		_set_process_active(true)
 
 
 func is_shield_cracked() -> bool:
@@ -79,6 +102,8 @@ func is_shield_cracked() -> bool:
 
 func apply_all_res_shred(duration: float = 6.0) -> void:
 	all_res_shred_timer = maxf(all_res_shred_timer, duration)
+	if all_res_shred_timer > 0.0:
+		_set_process_active(true)
 	stacks_changed.emit(shock_stacks, get_effective_electro_res())
 
 
@@ -93,6 +118,8 @@ func reset_for_pool() -> void:
 	all_res_shred_timer = 0.0
 	next_lightning_double = false
 	shield_damage_reduction = 0.0
+	_process_active = false
+	set_process(false)
 	health_changed.emit(current_health, max_health)
 	stacks_changed.emit(shock_stacks, get_effective_electro_res())
 
@@ -115,6 +142,8 @@ func apply_electro_damage(raw_dmg: float, add_stacks: int, is_lightning: bool, i
 		shock_stacks = mini(max_shock_stacks, shock_stacks + add_stacks)
 		_stack_float = float(shock_stacks)
 		stacks_changed.emit(shock_stacks, get_effective_electro_res())
+	if shock_stacks > 0:
+		_set_process_active(true)
 
 	var res := get_effective_electro_res()
 	var quicken_mult := 1.0
@@ -207,11 +236,41 @@ func apply_elemental_damage(
 	return final_dmg
 
 
+func _refresh_sibling_caches() -> void:
+	var parent_node := get_parent()
+	_cached_parent = parent_node
+	if parent_node != null:
+		_cached_elem_comp = parent_node.get_node_or_null("ElementalComponent") as ElementalComponent
+		_cached_icd_tracker = parent_node.get_node_or_null("IcdTracker") as IcdTracker
+	else:
+		_cached_elem_comp = null
+		_cached_icd_tracker = null
+
+
 func _get_sibling_elemental_component() -> ElementalComponent:
 	var parent_node := get_parent()
 	if parent_node == null:
+		_cached_parent = null
+		_cached_elem_comp = null
 		return null
-	return parent_node.get_node_or_null("ElementalComponent") as ElementalComponent
+	if _cached_parent != parent_node:
+		_refresh_sibling_caches()
+	elif _cached_elem_comp == null or not is_instance_valid(_cached_elem_comp):
+		_cached_elem_comp = parent_node.get_node_or_null("ElementalComponent") as ElementalComponent
+	return _cached_elem_comp
+
+
+func _get_sibling_icd_tracker() -> IcdTracker:
+	var parent_node := get_parent()
+	if parent_node == null:
+		_cached_parent = null
+		_cached_icd_tracker = null
+		return null
+	if _cached_parent != parent_node:
+		_refresh_sibling_caches()
+	elif _cached_icd_tracker == null or not is_instance_valid(_cached_icd_tracker):
+		_cached_icd_tracker = parent_node.get_node_or_null("IcdTracker") as IcdTracker
+	return _cached_icd_tracker
 
 
 func _has_high_voltage_upgrade() -> bool:
