@@ -509,6 +509,8 @@ func _tick_same_element_overclock(a: Vector2, b: Vector2) -> void:
 
 
 func _spawn_grass_seed() -> Node2D:
+	if ReactionResolver != null:
+		return ReactionResolver.acquire_grass_seed(get_parent())
 	if not ResourceLoader.exists(GRASS_SEED_SCENE_PATH):
 		return null
 	var packed := load(GRASS_SEED_SCENE_PATH) as PackedScene

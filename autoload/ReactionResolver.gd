@@ -528,29 +528,54 @@ func _apply_superconduct_to_node(node: Node, elem_comp: ElementalComponent) -> v
 		elem_comp.apply_slow(0.40, 3.5)
 
 
-func _spawn_grass_seed_near(target: Node, origin: Vector2) -> void:
+func acquire_grass_seed(parent_host: Node = null) -> Node2D:
+	var tree := get_tree()
+	var scene: Node = tree.current_scene if tree != null else null
+	if scene != null and is_instance_valid(scene):
+		var pool := scene.get_node_or_null("ObjectPool") as ObjectPool
+		if pool == null:
+			pool = scene.get_node_or_null("_ReactionObjectPool") as ObjectPool
+			if pool == null:
+				pool = ObjectPool.new()
+				pool.name = "_ReactionObjectPool"
+				scene.add_child(pool)
+				pool.register_pool("grass_seed", GRASS_SEED_SCENE_PATH, 8, scene)
+		if not pool._pools.has("grass_seed"):
+			pool.register_pool("grass_seed", GRASS_SEED_SCENE_PATH, 8, scene)
+		var pooled_seed := pool.acquire("grass_seed") as Node2D
+		if pooled_seed != null:
+			return pooled_seed
+
 	if not ResourceLoader.exists(GRASS_SEED_SCENE_PATH):
-		return
+		return null
 	var packed := load(GRASS_SEED_SCENE_PATH) as PackedScene
 	if packed == null:
-		return
+		return null
+	var seed_node := packed.instantiate() as Node2D
+	if seed_node == null:
+		return null
+	var host := parent_host
+	if host == null or not is_instance_valid(host):
+		if scene != null and is_instance_valid(scene):
+			host = scene
+		elif tree != null and tree.root != null:
+			host = tree.root
+	if host != null and is_instance_valid(host):
+		host.add_child(seed_node)
+	return seed_node
 
-	var host: Node = null
-	var tree := get_tree()
-	if tree != null and tree.current_scene != null:
-		host = tree.current_scene
-	elif target != null and target.get_parent() != null:
-		host = target.get_parent()
-	elif tree != null and tree.root != null:
-		host = tree.root
-	if host == null:
+
+func _spawn_grass_seed_near(target: Node, origin: Vector2) -> void:
+	var parent_host: Node = target.get_parent() if (target != null and is_instance_valid(target)) else null
+	var seed_node := acquire_grass_seed(parent_host)
+	if seed_node == null:
 		return
 
 	var angle := randf() * TAU
 	var spawn_pos := origin + Vector2(cos(angle), sin(angle)) * 24.0
-	var seed_node := packed.instantiate()
-	host.add_child(seed_node)
-	if seed_node.has_method("setup"):
+	if seed_node is GrassSeed:
+		(seed_node as GrassSeed).setup(spawn_pos, false, false, -1.0)
+	elif seed_node.has_method("setup"):
 		seed_node.call("setup", spawn_pos, false, false, -1.0)
 
 

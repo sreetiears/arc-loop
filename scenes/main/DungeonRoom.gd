@@ -4,6 +4,8 @@ extends Node2D
 const PLAYER_SCENE_PATH: String = "res://scenes/player/Player.tscn"
 const ENEMY_PROJECTILE_PATH: String = "res://scenes/enemies/EnemyProjectile.tscn"
 const DAMAGE_POPUP_SCRIPT_PATH: String = "res://scenes/world/DamagePopup.gd"
+const GRASS_SEED_SCENE_PATH: String = "res://scenes/world/GrassSeed.tscn"
+const BOUNCING_FIREBALL_SCENE_PATH: String = "res://scenes/world/BouncingFireball.tscn"
 const GRID_SHADER_PATH: String = "res://shaders/grid_bg.gdshader"
 const TORCH_INK_COLOR: Color = Color(0.07, 0.06, 0.09, 1.0)
 const AMBIENT_DUST_COUNT: int = 18
@@ -393,7 +395,13 @@ func _setup_object_pools() -> void:
 
 	if ResourceLoader.exists(DAMAGE_POPUP_SCRIPT_PATH):
 		var popup_script := ResourceLoader.load(DAMAGE_POPUP_SCRIPT_PATH)
-		object_pool.register_pool("damage_popup", popup_script, 20, self)
+		object_pool.register_pool("damage_popup", popup_script, 24, self)
+
+	if ResourceLoader.exists(GRASS_SEED_SCENE_PATH):
+		object_pool.register_pool("grass_seed", GRASS_SEED_SCENE_PATH, 8, self)
+
+	if ResourceLoader.exists(BOUNCING_FIREBALL_SCENE_PATH):
+		object_pool.register_pool("bouncing_fireball", BOUNCING_FIREBALL_SCENE_PATH, 4, self)
 
 
 func _build_walls_and_obstacles() -> void:

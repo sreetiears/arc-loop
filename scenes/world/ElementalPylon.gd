@@ -727,6 +727,8 @@ func _find_lunar_storm_target() -> Node2D:
 func _spawn_m2_scene(scene_path: String) -> Node2D:
 	if not is_inside_tree():
 		return null
+	if scene_path == GRASS_SEED_SCENE_PATH and ReactionResolver != null:
+		return ReactionResolver.acquire_grass_seed(get_parent())
 	if not ResourceLoader.exists(scene_path):
 		return null
 	var packed := load(scene_path) as PackedScene
