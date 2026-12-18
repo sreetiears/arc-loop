@@ -651,6 +651,8 @@ func _pick_enemy_spawn_pos(enemy_id: String, idx: int, total: int) -> Vector2:
 
 
 func _count_alive_enemies() -> int:
+	if EnemySpatialGrid != null:
+		return EnemySpatialGrid.get_active_count()
 	var tree := get_tree()
 	if tree == null:
 		return 0

@@ -59,6 +59,8 @@ var _rope_texture: ImageTexture
 var _outer_mat: ShaderMaterial
 var _core_mat: ShaderMaterial
 var _cached_vfx_manager: Node
+var _top_dists: PackedFloat64Array = PackedFloat64Array()
+var _hit_pos_buf: PackedVector2Array = PackedVector2Array()
 
 
 func _ready() -> void:
@@ -362,58 +364,129 @@ func _process_node_tick() -> void:
 	if tree == null:
 		return
 
-	var enemies := tree.get_nodes_in_group("enemies")
+	var enemies: Array = []
+	if EnemySpatialGrid != null:
+		var first_pos: Vector2 = arc_nodes[0]
+		var min_x: float = first_pos.x
+		var max_x: float = first_pos.x
+		var min_y: float = first_pos.y
+		var max_y: float = first_pos.y
+		for i in range(1, arc_nodes.size()):
+			var p: Vector2 = arc_nodes[i]
+			if p.x < min_x:
+				min_x = p.x
+			elif p.x > max_x:
+				max_x = p.x
+			if p.y < min_y:
+				min_y = p.y
+			elif p.y > max_y:
+				max_y = p.y
+		var pad: float = maxf(0.0, attack_radius)
+		var query_rect := Rect2(min_x - pad, min_y - pad, (max_x - min_x) + pad * 2.0, (max_y - min_y) + pad * 2.0)
+		enemies = EnemySpatialGrid.query_aabb(query_rect)
+	else:
+		enemies = tree.get_nodes_in_group("enemies")
+
 	var r_sq := attack_radius * attack_radius
+	var cap := maxi(0, soft_cap_nodes)
+	if cap > _top_dists.size():
+		_top_dists.resize(cap)
 
 	for node in enemies:
 		var enemy := node as Node2D
 		if enemy == null or not is_instance_valid(enemy):
 			continue
+		var enemy_base := enemy as BaseEnemy
+		var enemy_test: TestEnemy = null
+		if enemy_base != null:
+			if enemy_base._is_dying:
+				continue
+		else:
+			enemy_test = enemy as TestEnemy
+			if enemy_test == null and enemy.get("_is_dying") == true:
+				continue
 
-		var hits: Array[Dictionary] = []
+		var enemy_pos := enemy.global_position
+		var hit_count := 0
+		var top_count := 0
+		var extra_raw := 0.0
+		var closest_pos := Vector2.ZERO
+		var closest_d_sq := INF
+
 		for arc_pos in arc_nodes:
-			var d_sq := enemy.global_position.distance_squared_to(arc_pos)
+			var d_sq := enemy_pos.distance_squared_to(arc_pos)
 			if d_sq < r_sq:
-				hits.append({
-					"pos": arc_pos,
-					"dist": sqrt(d_sq),
-				})
+				if hit_count >= _hit_pos_buf.size():
+					_hit_pos_buf.resize(maxi(16, maxi(_hit_pos_buf.size() * 2, arc_nodes.size())))
+				_hit_pos_buf[hit_count] = arc_pos
+				hit_count += 1
 
-		if hits.is_empty():
+				if d_sq < closest_d_sq:
+					closest_d_sq = d_sq
+					closest_pos = arc_pos
+
+				var d := sqrt(d_sq)
+				if cap <= 0:
+					var falloff := maxf(0.0, 1.0 - pow(d / attack_radius, 1.8))
+					extra_raw += base_node_damage * falloff * 0.5
+				elif top_count < cap:
+					var ins := top_count
+					while ins > 0 and d < _top_dists[ins - 1]:
+						_top_dists[ins] = _top_dists[ins - 1]
+						ins -= 1
+					_top_dists[ins] = d
+					top_count += 1
+				elif d < _top_dists[cap - 1]:
+					var evicted_d := _top_dists[cap - 1]
+					var falloff_ev := maxf(0.0, 1.0 - pow(evicted_d / attack_radius, 1.8))
+					extra_raw += base_node_damage * falloff_ev * 0.5
+					var ins := cap - 1
+					while ins > 0 and d < _top_dists[ins - 1]:
+						_top_dists[ins] = _top_dists[ins - 1]
+						ins -= 1
+					_top_dists[ins] = d
+				else:
+					var falloff := maxf(0.0, 1.0 - pow(d / attack_radius, 1.8))
+					extra_raw += base_node_damage * falloff * 0.5
+
+		if hit_count == 0:
 			continue
 
 		# 距离越近优先级越高，超过软上限的节点按 50% 衰减
-		hits.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-			return float(a["dist"]) < float(b["dist"])
-		)
-
-		var total_raw := 0.0
-		for idx in range(hits.size()):
-			var d := float(hits[idx]["dist"])
+		var total_raw := extra_raw
+		for idx in range(top_count):
+			var d := _top_dists[idx]
 			var falloff := maxf(0.0, 1.0 - pow(d / attack_radius, 1.8))
-			var single_dmg := base_node_damage * falloff
-			if idx >= soft_cap_nodes:
-				single_dmg *= 0.5
-			total_raw += single_dmg
+			total_raw += base_node_damage * falloff
 
-		if total_raw > 0.1 and enemy.has_method("apply_rope_tick") and enemy.get("_is_dying") != true:
-			var hit_pos := enemy.global_position
-			var hit_points := hits.size()
-			for h in hits:
-				_record_hit_node_pulse(h["pos"] as Vector2, HIT_NODE_PULSE_TTL)
-			enemy.call("apply_rope_tick", total_raw, hit_points)
-			if not is_inside_tree():
-				return
-			EventBus.rope_tick_hit.emit(hit_pos, hit_points)
+		if total_raw > 0.1:
+			if enemy_base != null:
+				for i in range(hit_count):
+					_record_hit_node_pulse(_hit_pos_buf[i], HIT_NODE_PULSE_TTL)
+				enemy_base.apply_rope_tick(total_raw, hit_count)
+				if not is_inside_tree():
+					return
+				EventBus.rope_tick_hit.emit(enemy_pos, hit_count)
+			elif enemy_test != null:
+				for i in range(hit_count):
+					_record_hit_node_pulse(_hit_pos_buf[i], HIT_NODE_PULSE_TTL)
+				enemy_test.apply_rope_tick(total_raw, hit_count)
+				if not is_inside_tree():
+					return
+				EventBus.rope_tick_hit.emit(enemy_pos, hit_count)
+			elif enemy.has_method("apply_rope_tick"):
+				for i in range(hit_count):
+					_record_hit_node_pulse(_hit_pos_buf[i], HIT_NODE_PULSE_TTL)
+				enemy.call("apply_rope_tick", total_raw, hit_count)
+				if not is_inside_tree():
+					return
+				EventBus.rope_tick_hit.emit(enemy_pos, hit_count)
 
 		# 向最近 1 个判定点闪现细碎电弧反馈，受本地 <= 10 与 VFXManager <= 24 预算约束
-		var zap_count := mini(1, hits.size())
-		for z in range(zap_count):
-			if not _can_spawn_zap():
-				break
+		if _can_spawn_zap():
 			_active_zaps.append({
-				"from": hits[z]["pos"],
-				"to": enemy.global_position + Vector2(randf_range(-6.0, 6.0), randf_range(-6.0, 6.0)),
+				"from": closest_pos,
+				"to": enemy_pos + Vector2(randf_range(-6.0, 6.0), randf_range(-6.0, 6.0)),
 				"ttl": 0.09,
 			})
 			_sync_vfx_fractal_budget()
@@ -469,9 +542,16 @@ func _process_node_tick() -> void:
 				hit_core = true
 				closest_pos = arc_pos
 				break
-		if hit_core and seed_node.has_method("trigger_hyperbloom"):
-			_record_hit_node_pulse(closest_pos, HIT_NODE_PULSE_TTL)
-			seed_node.call("trigger_hyperbloom", false)
+		if hit_core:
+			var grass_seed := seed_node as GrassSeed
+			if grass_seed != null:
+				_record_hit_node_pulse(closest_pos, HIT_NODE_PULSE_TTL)
+				grass_seed.trigger_hyperbloom(false)
+			elif seed_node.has_method("trigger_hyperbloom"):
+				_record_hit_node_pulse(closest_pos, HIT_NODE_PULSE_TTL)
+				seed_node.call("trigger_hyperbloom", false)
+			else:
+				continue
 			if not is_inside_tree():
 				return
 			if _can_spawn_zap():

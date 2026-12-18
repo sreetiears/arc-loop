@@ -206,10 +206,12 @@ func compute_smart_snap_dir(base_dir: Vector2) -> Vector2:
 	var best_dir := dir
 	var best_dist_sq := INF
 
-	for group_name in ["enemies", "pylons"]:
-		for candidate in tree.get_nodes_in_group(group_name):
-			var node := candidate as Node2D
+	if EnemySpatialGrid != null:
+		var enemy_candidates: Array[Node2D] = EnemySpatialGrid.query_radius(player_pos, max_dist)
+		for node in enemy_candidates:
 			if node == null or not is_instance_valid(node):
+				continue
+			if node is BaseEnemy and (node as BaseEnemy)._is_dying:
 				continue
 			var delta_vec := node.global_position - player_pos
 			var dist_sq := delta_vec.length_squared()
@@ -219,6 +221,34 @@ func compute_smart_snap_dir(base_dir: Vector2) -> Vector2:
 			if angle_diff <= max_angle_rad and dist_sq < best_dist_sq:
 				best_dist_sq = dist_sq
 				best_dir = delta_vec.normalized()
+	else:
+		for candidate in tree.get_nodes_in_group("enemies"):
+			var node := candidate as Node2D
+			if node == null or not is_instance_valid(node):
+				continue
+			if node is BaseEnemy and (node as BaseEnemy)._is_dying:
+				continue
+			var delta_vec := node.global_position - player_pos
+			var dist_sq := delta_vec.length_squared()
+			if dist_sq < 4.0 or dist_sq > max_dist_sq:
+				continue
+			var angle_diff := absf(dir.angle_to(delta_vec.normalized()))
+			if angle_diff <= max_angle_rad and dist_sq < best_dist_sq:
+				best_dist_sq = dist_sq
+				best_dir = delta_vec.normalized()
+
+	for candidate in tree.get_nodes_in_group("pylons"):
+		var node := candidate as Node2D
+		if node == null or not is_instance_valid(node):
+			continue
+		var delta_vec := node.global_position - player_pos
+		var dist_sq := delta_vec.length_squared()
+		if dist_sq < 4.0 or dist_sq > max_dist_sq:
+			continue
+		var angle_diff := absf(dir.angle_to(delta_vec.normalized()))
+		if angle_diff <= max_angle_rad and dist_sq < best_dist_sq:
+			best_dist_sq = dist_sq
+			best_dir = delta_vec.normalized()
 
 	return best_dir
 
