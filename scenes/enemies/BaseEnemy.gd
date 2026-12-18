@@ -39,6 +39,7 @@ var _knockback_vel: Vector2 = Vector2.ZERO
 var _contact_cd_timer: float = 0.0
 var _is_dying: bool = false
 var _initialized_signals: bool = false
+var _grid_registered: bool = false
 var _facing_angle: float = -PI * 0.5
 var _body_visual: Node2D = null
 var _hit_flash_mat: ShaderMaterial = null
@@ -56,9 +57,26 @@ func _ready() -> void:
 	collision_layer = 4
 	collision_mask = 5
 	add_to_group("enemies")
+	set_notify_transform(true)
 	_ensure_components()
 	_connect_component_signals()
 	setup(enemy_data)
+	if not has_meta("_pool_prewarming") and process_mode != Node.PROCESS_MODE_DISABLED and not _is_dying:
+		if EnemySpatialGrid != null:
+			EnemySpatialGrid.register_enemy(self)
+		_grid_registered = true
+
+
+func _exit_tree() -> void:
+	_grid_registered = false
+	if EnemySpatialGrid != null:
+		EnemySpatialGrid.unregister_enemy(self)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_TRANSFORM_CHANGED:
+		if _grid_registered and not _is_dying and process_mode != Node.PROCESS_MODE_DISABLED and EnemySpatialGrid != null:
+			EnemySpatialGrid.update_enemy_position(self)
 
 
 func _ensure_components() -> void:
@@ -289,6 +307,9 @@ func setup(p_data: EnemyData = null) -> void:
 		score_value = enemy_data.score_value
 		is_boss = enemy_data.is_boss
 
+		if _grid_registered and EnemySpatialGrid != null:
+			EnemySpatialGrid.update_enemy_radius(self)
+
 		if health_comp != null:
 			health_comp.max_health = enemy_data.max_health
 			health_comp.current_health = enemy_data.max_health
@@ -340,6 +361,9 @@ func on_pool_acquire() -> void:
 	_kill_spawn_bounce_tween()
 	if not is_in_group("enemies"):
 		add_to_group("enemies")
+	_grid_registered = true
+	if EnemySpatialGrid != null:
+		EnemySpatialGrid.register_enemy(self)
 	_last_overlay_sig = -1
 	_last_body_sig = -1
 	_last_body_facing = NAN
@@ -350,6 +374,10 @@ func on_pool_acquire() -> void:
 
 
 func on_pool_release() -> void:
+	if _grid_registered:
+		_grid_registered = false
+		if EnemySpatialGrid != null:
+			EnemySpatialGrid.unregister_enemy(self)
 	_visual_scale = Vector2.ONE
 	_kill_spawn_bounce_tween()
 	if is_in_group("enemies"):
@@ -508,6 +536,10 @@ func _on_died() -> void:
 	if _is_dying:
 		return
 	_is_dying = true
+	if _grid_registered:
+		_grid_registered = false
+		if EnemySpatialGrid != null:
+			EnemySpatialGrid.unregister_enemy(self)
 	_visual_scale = Vector2.ONE
 	_kill_spawn_bounce_tween()
 	if is_in_group("enemies"):

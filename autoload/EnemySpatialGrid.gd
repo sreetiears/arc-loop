@@ -1,0 +1,257 @@
+extends Node
+## 敌人空间哈希网格（Autoload 单例）：提供 O(1) 位置更新与局部半径/最近邻/AABB 查询，替代全场景组扫描。
+
+const CELL_SIZE: float = 128.0
+const INV_CELL_SIZE: float = 1.0 / 128.0
+
+# int cell_key -> Array[Node2D]
+var _cells: Dictionary = {}
+# int instance_id -> int cell_key
+var _node_cell: Dictionary = {}
+# int instance_id -> Node2D
+var _active_nodes: Dictionary = {}
+var _max_hit_radius: float = 56.0
+
+
+static func _cell_key(cx: int, cy: int) -> int:
+	return (cx & 0xFFFFFFFF) | (cy << 32)
+
+
+func _pos_to_cell(pos: Vector2) -> int:
+	return _cell_key(int(floor(pos.x * INV_CELL_SIZE)), int(floor(pos.y * INV_CELL_SIZE)))
+
+
+static func _is_node_queryable(node: Node2D) -> bool:
+	if node == null or not is_instance_valid(node) or node.is_queued_for_deletion():
+		return false
+	if node.process_mode == Node.PROCESS_MODE_DISABLED:
+		return false
+	if node is BaseEnemy and (node as BaseEnemy)._is_dying:
+		return false
+	return true
+
+
+func register_enemy(node: Node2D) -> void:
+	if not _is_node_queryable(node):
+		return
+
+	var id: int = node.get_instance_id()
+	var cell: int = _pos_to_cell(node.global_position)
+	update_enemy_radius(node)
+
+	if _node_cell.has(id):
+		var old_cell: int = int(_node_cell[id])
+		if old_cell == cell:
+			_active_nodes[id] = node
+			if _cells.has(cell):
+				var existing_bucket: Array[Node2D] = _cells[cell]
+				if not existing_bucket.has(node):
+					existing_bucket.append(node)
+			else:
+				var new_bucket: Array[Node2D] = [node]
+				_cells[cell] = new_bucket
+			return
+		_remove_from_cell(node, old_cell)
+
+	_add_to_cell(node, cell)
+	_node_cell[id] = cell
+	_active_nodes[id] = node
+
+
+func unregister_enemy(node: Node2D) -> void:
+	if node == null:
+		return
+	var id: int = node.get_instance_id()
+	if _node_cell.has(id):
+		var old_cell: int = int(_node_cell[id])
+		_remove_from_cell(node, old_cell)
+		_node_cell.erase(id)
+	_active_nodes.erase(id)
+
+
+func update_enemy_position(node: Node2D) -> void:
+	if node == null or not is_instance_valid(node) or node.is_queued_for_deletion():
+		return
+	var id: int = node.get_instance_id()
+	if not _node_cell.has(id):
+		register_enemy(node)
+		return
+
+	var new_cell: int = _pos_to_cell(node.global_position)
+	var old_cell: int = int(_node_cell[id])
+	if new_cell == old_cell:
+		return
+
+	_remove_from_cell(node, old_cell)
+	_add_to_cell(node, new_cell)
+	_node_cell[id] = new_cell
+
+
+func update_enemy_radius(node: Node2D) -> void:
+	if node is BaseEnemy:
+		_max_hit_radius = maxf(_max_hit_radius, (node as BaseEnemy).hit_radius)
+	elif node is TestEnemy:
+		_max_hit_radius = maxf(_max_hit_radius, (node as TestEnemy).hit_radius)
+
+
+func get_max_hit_radius() -> float:
+	return _max_hit_radius
+
+
+func query_radius(center: Vector2, radius: float, exclude: Node2D = null) -> Array[Node2D]:
+	var out: Array[Node2D] = []
+	if radius < 0.0:
+		return out
+
+	var min_cx: int = int(floor((center.x - radius) * INV_CELL_SIZE))
+	var max_cx: int = int(floor((center.x + radius) * INV_CELL_SIZE))
+	var min_cy: int = int(floor((center.y - radius) * INV_CELL_SIZE))
+	var max_cy: int = int(floor((center.y + radius) * INV_CELL_SIZE))
+	var r_sq: float = radius * radius
+
+	for cy in range(min_cy, max_cy + 1):
+		for cx in range(min_cx, max_cx + 1):
+			var key: int = _cell_key(cx, cy)
+			if not _cells.has(key):
+				continue
+			var bucket: Array[Node2D] = _cells[key]
+			for n in bucket:
+				if n == exclude:
+					continue
+				if not _is_node_queryable(n):
+					continue
+				if n.global_position.distance_squared_to(center) <= r_sq:
+					out.append(n)
+	return out
+
+
+func query_nearest(center: Vector2, max_radius: float, exclude: Node2D = null) -> Node2D:
+	if max_radius <= 0.0:
+		return null
+
+	var min_cx: int = int(floor((center.x - max_radius) * INV_CELL_SIZE))
+	var max_cx: int = int(floor((center.x + max_radius) * INV_CELL_SIZE))
+	var min_cy: int = int(floor((center.y - max_radius) * INV_CELL_SIZE))
+	var max_cy: int = int(floor((center.y + max_radius) * INV_CELL_SIZE))
+	var best_dist_sq: float = max_radius * max_radius
+	var best_node: Node2D = null
+
+	for cy in range(min_cy, max_cy + 1):
+		for cx in range(min_cx, max_cx + 1):
+			var key: int = _cell_key(cx, cy)
+			if not _cells.has(key):
+				continue
+			var bucket: Array[Node2D] = _cells[key]
+			for n in bucket:
+				if n == exclude:
+					continue
+				if not _is_node_queryable(n):
+					continue
+				var d_sq: float = n.global_position.distance_squared_to(center)
+				if d_sq <= best_dist_sq and (best_node == null or d_sq < best_dist_sq):
+					best_dist_sq = d_sq
+					best_node = n
+	return best_node
+
+
+func query_aabb(rect: Rect2) -> Array[Node2D]:
+	var out: Array[Node2D] = []
+	var min_x: float = minf(rect.position.x, rect.end.x)
+	var max_x: float = maxf(rect.position.x, rect.end.x)
+	var min_y: float = minf(rect.position.y, rect.end.y)
+	var max_y: float = maxf(rect.position.y, rect.end.y)
+
+	var min_cx: int = int(floor(min_x * INV_CELL_SIZE))
+	var max_cx: int = int(floor(max_x * INV_CELL_SIZE))
+	var min_cy: int = int(floor(min_y * INV_CELL_SIZE))
+	var max_cy: int = int(floor(max_y * INV_CELL_SIZE))
+
+	for cy in range(min_cy, max_cy + 1):
+		for cx in range(min_cx, max_cx + 1):
+			var key: int = _cell_key(cx, cy)
+			if not _cells.has(key):
+				continue
+			var bucket: Array[Node2D] = _cells[key]
+			for n in bucket:
+				if not _is_node_queryable(n):
+					continue
+				var p: Vector2 = n.global_position
+				if p.x >= min_x and p.x <= max_x and p.y >= min_y and p.y <= max_y:
+					out.append(n)
+	return out
+
+
+func get_active_enemies() -> Array[Node2D]:
+	var out: Array[Node2D] = []
+	var has_stale: bool = false
+	for n in _active_nodes.values():
+		var node := n as Node2D
+		if node == null or not is_instance_valid(node) or node.is_queued_for_deletion():
+			has_stale = true
+			continue
+		if node.process_mode != Node.PROCESS_MODE_DISABLED and not (node is BaseEnemy and (node as BaseEnemy)._is_dying):
+			out.append(node)
+	if has_stale:
+		_prune_invalid_entries()
+	return out
+
+
+func get_active_count() -> int:
+	var count: int = 0
+	var has_stale: bool = false
+	for n in _active_nodes.values():
+		var node := n as Node2D
+		if node == null or not is_instance_valid(node) or node.is_queued_for_deletion():
+			has_stale = true
+			continue
+		if node.process_mode != Node.PROCESS_MODE_DISABLED and not (node is BaseEnemy and (node as BaseEnemy)._is_dying):
+			count += 1
+	if has_stale:
+		_prune_invalid_entries()
+	return count
+
+
+func clear() -> void:
+	_cells.clear()
+	_node_cell.clear()
+	_active_nodes.clear()
+	_max_hit_radius = 56.0
+
+
+func _add_to_cell(node: Node2D, cell: int) -> void:
+	if _cells.has(cell):
+		var bucket: Array[Node2D] = _cells[cell]
+		bucket.append(node)
+	else:
+		var bucket: Array[Node2D] = [node]
+		_cells[cell] = bucket
+
+
+func _remove_from_cell(node: Node2D, cell: int) -> void:
+	if not _cells.has(cell):
+		return
+	var bucket: Array[Node2D] = _cells[cell]
+	bucket.erase(node)
+	if bucket.is_empty():
+		_cells.erase(cell)
+
+
+func _prune_invalid_entries() -> void:
+	var stale_ids: Array[int] = []
+	for id_key in _active_nodes.keys():
+		var n: Variant = _active_nodes[id_key]
+		if n == null or not is_instance_valid(n) or (n is Node and (n as Node).is_queued_for_deletion()):
+			stale_ids.append(int(id_key))
+	for id_val in stale_ids:
+		if _node_cell.has(id_val):
+			var cell: int = int(_node_cell[id_val])
+			if _cells.has(cell):
+				var bucket: Array[Node2D] = _cells[cell]
+				for i in range(bucket.size() - 1, -1, -1):
+					var item: Node2D = bucket[i]
+					if item == null or not is_instance_valid(item) or item.is_queued_for_deletion() or item.get_instance_id() == id_val:
+						bucket.remove_at(i)
+				if bucket.is_empty():
+					_cells.erase(cell)
+			_node_cell.erase(id_val)
+		_active_nodes.erase(id_val)

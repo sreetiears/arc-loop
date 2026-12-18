@@ -33,10 +33,12 @@ var _last_body_sig: int = -1
 var _last_body_angle: float = NAN
 var _last_overlay_sig: int = -1
 var _last_status_sig: int = -1
+var _grid_registered: bool = false
 
 
 func _ready() -> void:
 	add_to_group("enemies")
+	set_notify_transform(true)
 	health_comp = get_node_or_null("HealthComponent") as HealthComponent
 	icd_tracker = get_node_or_null("IcdTracker") as IcdTracker
 	elemental_comp = get_node_or_null("ElementalComponent") as ElementalComponent
@@ -77,6 +79,22 @@ func _ready() -> void:
 	_refresh_status_label()
 	_update_body_redraw_if_needed(true)
 	_update_overlay_redraw_if_needed(true)
+	if not has_meta("_pool_prewarming") and process_mode != Node.PROCESS_MODE_DISABLED:
+		if EnemySpatialGrid != null:
+			EnemySpatialGrid.register_enemy(self)
+		_grid_registered = true
+
+
+func _exit_tree() -> void:
+	_grid_registered = false
+	if EnemySpatialGrid != null:
+		EnemySpatialGrid.unregister_enemy(self)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_TRANSFORM_CHANGED:
+		if _grid_registered and process_mode != Node.PROCESS_MODE_DISABLED and EnemySpatialGrid != null:
+			EnemySpatialGrid.update_enemy_position(self)
 
 
 func _ensure_body_visual() -> void:
@@ -237,6 +255,10 @@ func apply_lightning_strike(raw_dmg: float) -> void:
 
 
 func _on_died() -> void:
+	if not is_dummy and _grid_registered:
+		_grid_registered = false
+		if EnemySpatialGrid != null:
+			EnemySpatialGrid.unregister_enemy(self)
 	EventBus.enemy_killed.emit(global_position)
 	queue_free()
 

@@ -17,6 +17,7 @@ config/features=PackedStringArray("4.7", "Forward Plus")
 [autoload]
 
 EventBus="*res://autoload/EventBus.gd"
+EnemySpatialGrid="*res://autoload/EnemySpatialGrid.gd"
 GameManager="*res://autoload/GameManager.gd"
 ReactionResolver="*res://autoload/ReactionResolver.gd"
 PylonLinkManager="*res://autoload/PylonLinkManager.gd"
