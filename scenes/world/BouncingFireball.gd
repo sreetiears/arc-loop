@@ -133,15 +133,18 @@ func _process(delta: float) -> void:
 
 
 func _touches_any_enemy() -> bool:
-	var tree := get_tree()
-	if tree == null:
+	if EnemySpatialGrid == null:
 		return false
-	for node in tree.get_nodes_in_group("enemies"):
-		var enemy := node as Node2D
-		if enemy == null or not is_instance_valid(enemy):
-			continue
+	for enemy in EnemySpatialGrid.query_radius(global_position, 14.0 + EnemySpatialGrid.get_max_hit_radius()):
 		var hit_r := 18.0
-		if enemy.has_method("get_hit_radius"):
+		var enemy_base := enemy as BaseEnemy
+		if enemy_base != null:
+			if enemy_base._is_dying:
+				continue
+			hit_r = enemy_base.hit_radius
+		elif enemy is TestEnemy:
+			hit_r = (enemy as TestEnemy).hit_radius
+		elif enemy.has_method("get_hit_radius"):
 			hit_r = float(enemy.call("get_hit_radius"))
 		var thresh := hit_r + 14.0
 		if enemy.global_position.distance_squared_to(global_position) <= thresh * thresh:
@@ -152,15 +155,26 @@ func _touches_any_enemy() -> bool:
 func _trigger_bounce_impact() -> void:
 	_contact_cooldown = 0.20
 	var r_sq := AOE_RADIUS * AOE_RADIUS
-	var tree := get_tree()
-	if tree != null:
-		for node in tree.get_nodes_in_group("enemies"):
-			var enemy := node as Node2D
-			if enemy == null or not is_instance_valid(enemy):
-				continue
+	if EnemySpatialGrid != null:
+		for enemy in EnemySpatialGrid.query_radius(global_position, AOE_RADIUS):
 			if enemy.global_position.distance_squared_to(global_position) > r_sq:
 				continue
-			var ec := enemy.get_node_or_null("ElementalComponent") as ElementalComponent
+			var ec: ElementalComponent = null
+			var hc: HealthComponent = null
+			var enemy_base := enemy as BaseEnemy
+			if enemy_base != null:
+				if enemy_base._is_dying:
+					continue
+				ec = enemy_base.elemental_comp
+				hc = enemy_base.health_comp
+			elif enemy is TestEnemy:
+				var te := enemy as TestEnemy
+				ec = te.elemental_comp
+				hc = te.health_comp
+			else:
+				ec = enemy.get_node_or_null("ElementalComponent") as ElementalComponent
+				hc = enemy.get_node_or_null("HealthComponent") as HealthComponent
+
 			if ec != null:
 				ec.apply_element(
 					ElementalComponent.Element.PYRO,
@@ -169,8 +183,7 @@ func _trigger_bounce_impact() -> void:
 					true,
 					self
 				)
-			if is_instance_valid(enemy):
-				var hc := enemy.get_node_or_null("HealthComponent") as HealthComponent
+			if is_instance_valid(enemy) and not enemy.is_queued_for_deletion() and (enemy_base == null or not enemy_base._is_dying):
 				if hc != null:
 					hc.apply_elemental_damage(
 						AOE_DAMAGE,
@@ -187,14 +200,21 @@ func _trigger_bounce_impact() -> void:
 	if GameManager != null and GameManager.has_upgrade("elem_chain_pyro"):
 		ring_radius = CHAIN_PYRO_RADIUS
 		var mini_r_sq := CHAIN_PYRO_RADIUS * CHAIN_PYRO_RADIUS
-		if tree != null:
-			for node in tree.get_nodes_in_group("enemies"):
-				var enemy := node as Node2D
-				if enemy == null or not is_instance_valid(enemy):
-					continue
+		if EnemySpatialGrid != null:
+			for enemy in EnemySpatialGrid.query_radius(global_position, CHAIN_PYRO_RADIUS):
 				if enemy.global_position.distance_squared_to(global_position) > mini_r_sq:
 					continue
-				var hc := enemy.get_node_or_null("HealthComponent") as HealthComponent
+				var hc: HealthComponent = null
+				var enemy_base := enemy as BaseEnemy
+				if enemy_base != null:
+					if enemy_base._is_dying:
+						continue
+					hc = enemy_base.health_comp
+				elif enemy is TestEnemy:
+					hc = (enemy as TestEnemy).health_comp
+				else:
+					hc = enemy.get_node_or_null("HealthComponent") as HealthComponent
+
 				if hc != null:
 					hc.crack_shield(4.0)
 					hc.apply_elemental_damage(
@@ -207,10 +227,16 @@ func _trigger_bounce_impact() -> void:
 						false,
 						"chain_pyro_overload"
 					)
-				if is_instance_valid(enemy) and enemy.has_method("apply_knockback"):
+				if is_instance_valid(enemy) and not enemy.is_queued_for_deletion():
 					var delta_vec := enemy.global_position - global_position
 					var push_dir := delta_vec.normalized() if delta_vec.length_squared() > 0.01 else Vector2.RIGHT
-					enemy.call("apply_knockback", push_dir * 240.0)
+					if enemy_base != null:
+						if not enemy_base._is_dying:
+							enemy_base.apply_knockback(push_dir * 240.0)
+					elif enemy is TestEnemy:
+						(enemy as TestEnemy).apply_knockback(push_dir * 240.0)
+					elif enemy.has_method("apply_knockback"):
+						enemy.call("apply_knockback", push_dir * 240.0)
 
 	_burst_rings.append({
 		"world_pos": global_position,

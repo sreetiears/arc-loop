@@ -5,6 +5,9 @@ extends Node2D
 @export var base_lightning_damage: float = 55.0
 
 var _polygon: PackedVector2Array = PackedVector2Array()
+var _raw_loop_aabb: Rect2 = Rect2()
+var _loop_aabb: Rect2 = Rect2()
+var _loop_aabb_margin: float = 0.0
 var _centroid: Vector2 = Vector2.ZERO
 var _quality: float = 0.0
 var _circularity: float = 0.0
@@ -52,6 +55,7 @@ func setup(
 	_duration = maxf(0.35, duration)
 	_strike_interval = maxf(0.15, strike_interval)
 	_centroid = _compute_centroid(_polygon)
+	_update_loop_aabb()
 
 	match _grade:
 		"PERFECT":
@@ -177,29 +181,39 @@ func _process(delta: float) -> void:
 
 
 func _execute_strike() -> void:
-	var enemies := get_tree().get_nodes_in_group("enemies")
+	_refresh_loop_aabb_if_needed()
+	var enemies: Array[Node2D] = []
+	if EnemySpatialGrid != null and not _polygon.is_empty():
+		enemies = EnemySpatialGrid.query_aabb(_loop_aabb)
 	var hit_any := false
 	var hit_enemy_count := 0
 	var bolts_spawned := 0
 	var dmg := base_lightning_damage * _multiplier
 
-	for node in enemies:
-		var enemy := node as Node2D
-		if enemy == null or not is_instance_valid(enemy):
-			continue
+	for enemy in enemies:
 		var enemy_radius := 18.0
-		if enemy.has_method("get_hit_radius"):
+		var enemy_base := enemy as BaseEnemy
+		if enemy_base != null:
+			if enemy_base._is_dying:
+				continue
+			enemy_radius = enemy_base.hit_radius
+		elif enemy is TestEnemy:
+			enemy_radius = (enemy as TestEnemy).hit_radius
+		elif enemy.has_method("get_hit_radius"):
 			enemy_radius = float(enemy.call("get_hit_radius"))
 
 		if _is_point_covered_by_loop(enemy.global_position, enemy_radius + 8.0):
 			hit_any = true
 			hit_enemy_count += 1
-			if enemy is BaseEnemy:
-				enemy.call("apply_lightning_strike", dmg, _grade)
+			var enemy_pos := enemy.global_position
+			if enemy_base != null:
+				enemy_base.apply_lightning_strike(dmg, _grade)
+			elif enemy is TestEnemy:
+				(enemy as TestEnemy).apply_lightning_strike(dmg)
 			elif enemy.has_method("apply_lightning_strike"):
 				enemy.call("apply_lightning_strike", dmg)
 			if bolts_spawned < 4:
-				_spawn_bolt_visual(enemy.global_position)
+				_spawn_bolt_visual(enemy_pos)
 				bolts_spawned += 1
 
 	if hit_enemy_count > 0 and GameManager != null and GameManager.has_upgrade("rope_rapid_recharge"):
@@ -240,34 +254,89 @@ func _execute_strike() -> void:
 
 
 func _execute_ember_tick() -> void:
-	var tree := get_tree()
-	if tree == null:
+	_refresh_loop_aabb_if_needed()
+	if EnemySpatialGrid == null or _polygon.is_empty():
 		return
 	var ember_dmg := base_lightning_damage * 0.45
 	var bolts_spawned := 0
-	for node in tree.get_nodes_in_group("enemies"):
-		var enemy := node as Node2D
-		if enemy == null or not is_instance_valid(enemy):
-			continue
+	for enemy in EnemySpatialGrid.query_aabb(_loop_aabb):
 		var enemy_radius := 18.0
-		if enemy.has_method("get_hit_radius"):
-			enemy_radius = float(enemy.call("get_hit_radius"))
-		if not _is_point_covered_by_loop(enemy.global_position, enemy_radius + 8.0):
+		var ec: ElementalComponent = null
+		var hc: HealthComponent = null
+		var enemy_base := enemy as BaseEnemy
+		if enemy_base != null:
+			if enemy_base._is_dying:
+				continue
+			enemy_radius = enemy_base.hit_radius
+			ec = enemy_base.elemental_comp
+			hc = enemy_base.health_comp
+		elif enemy is TestEnemy:
+			var te := enemy as TestEnemy
+			enemy_radius = te.hit_radius
+			ec = te.elemental_comp
+			hc = te.health_comp
+		else:
+			if enemy.has_method("get_hit_radius"):
+				enemy_radius = float(enemy.call("get_hit_radius"))
+			ec = enemy.get_node_or_null("ElementalComponent") as ElementalComponent
+			hc = enemy.get_node_or_null("HealthComponent") as HealthComponent
+
+		var enemy_pos := enemy.global_position
+		if not _is_point_covered_by_loop(enemy_pos, enemy_radius + 8.0):
 			continue
-		var ec := enemy.get_node_or_null("ElementalComponent") as ElementalComponent
 		var icd_ok := false
 		if ec != null:
 			var res := ec.apply_element(ElementalComponent.Element.ELECTRO, 1.0, "ember_grid", false, self)
 			icd_ok = bool(res.get("icd_passed", false))
-		var hc := enemy.get_node_or_null("HealthComponent") as HealthComponent
-		if hc != null:
+		if hc != null and is_instance_valid(enemy) and not enemy.is_queued_for_deletion() and (enemy_base == null or not enemy_base._is_dying):
 			hc.apply_electro_damage(ember_dmg, 1, false, icd_ok)
 		if bolts_spawned < 4:
-			_spawn_bolt_visual(enemy.global_position)
+			_spawn_bolt_visual(enemy_pos)
 			bolts_spawned += 1
 
 
+func _update_loop_aabb() -> void:
+	if _polygon.is_empty():
+		_raw_loop_aabb = Rect2()
+		_loop_aabb = Rect2()
+		_loop_aabb_margin = 0.0
+		return
+	var min_x := _polygon[0].x
+	var max_x := min_x
+	var min_y := _polygon[0].y
+	var max_y := min_y
+	for i in range(1, _polygon.size()):
+		var pt := _polygon[i]
+		if pt.x < min_x:
+			min_x = pt.x
+		elif pt.x > max_x:
+			max_x = pt.x
+		if pt.y < min_y:
+			min_y = pt.y
+		elif pt.y > max_y:
+			max_y = pt.y
+	_raw_loop_aabb = Rect2(min_x, min_y, max_x - min_x, max_y - min_y)
+	_loop_aabb_margin = (EnemySpatialGrid.get_max_hit_radius() if EnemySpatialGrid != null else 56.0) + 8.0
+	_loop_aabb = _raw_loop_aabb.grow(_loop_aabb_margin)
+
+
+func _refresh_loop_aabb_if_needed() -> void:
+	if _polygon.is_empty():
+		return
+	var desired_margin := (EnemySpatialGrid.get_max_hit_radius() if EnemySpatialGrid != null else 56.0) + 8.0
+	if desired_margin > _loop_aabb_margin:
+		_loop_aabb_margin = desired_margin
+		_loop_aabb = _raw_loop_aabb.grow(_loop_aabb_margin)
+
+
 func _is_point_covered_by_loop(point: Vector2, edge_tolerance: float) -> bool:
+	if _polygon.is_empty():
+		return false
+	if edge_tolerance <= _loop_aabb_margin:
+		if not _loop_aabb.has_point(point):
+			return false
+	elif not _raw_loop_aabb.grow(edge_tolerance).has_point(point):
+		return false
 	if Geometry2D.is_point_in_polygon(point, _polygon):
 		return true
 	var tol_sq := edge_tolerance * edge_tolerance

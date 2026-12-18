@@ -23,6 +23,7 @@ var _traveled: float = 0.0
 var _linger_timer: float = 0.0
 var _is_lingering: bool = false
 var _anim_time: float = 0.0
+var _elapsed_time: float = 0.0
 var _base_vortex_radius: float = -1.0
 var _swirled_enemies: Dictionary = {}
 var _hit_pylons: Dictionary = {}
@@ -42,6 +43,7 @@ func setup(origin: Vector2, dir: Vector2, p_travel_distance: float = 320.0) -> v
 	_traveled = 0.0
 	_linger_timer = 0.0
 	_is_lingering = false
+	_elapsed_time = 0.0
 	infused_element = ElementalComponent.Element.NONE
 	_swirled_enemies.clear()
 	_hit_pylons.clear()
@@ -50,6 +52,7 @@ func setup(origin: Vector2, dir: Vector2, p_travel_distance: float = 320.0) -> v
 
 func _physics_process(delta: float) -> void:
 	_anim_time += delta
+	_elapsed_time += delta
 
 	if not _is_lingering:
 		var step := minf(travel_speed * delta, travel_distance - _traveled)
@@ -64,23 +67,8 @@ func _physics_process(delta: float) -> void:
 			queue_free()
 			return
 
-	_tick_enemy_swirl_cooldowns(delta)
 	_process_vortex_interactions(delta)
 	queue_redraw()
-
-
-func _tick_enemy_swirl_cooldowns(delta: float) -> void:
-	if _swirled_enemies.is_empty():
-		return
-	var expired: Array[int] = []
-	for key in _swirled_enemies.keys():
-		var t := float(_swirled_enemies[key]) - delta
-		if t <= 0.0:
-			expired.append(int(key))
-		else:
-			_swirled_enemies[key] = t
-	for key in expired:
-		_swirled_enemies.erase(key)
 
 
 func _process_vortex_interactions(delta: float) -> void:
@@ -91,38 +79,55 @@ func _process_vortex_interactions(delta: float) -> void:
 	var r_sq := vortex_radius * vortex_radius
 
 	# 1. 牵引非木桩敌人并触发扩散/染色
-	for enemy in tree.get_nodes_in_group("enemies"):
-		var enemy_node := enemy as Node2D
-		if enemy_node == null or not is_instance_valid(enemy_node):
-			continue
-		if enemy_node.global_position.distance_squared_to(global_position) > r_sq:
-			continue
+	if EnemySpatialGrid != null:
+		for enemy_node in EnemySpatialGrid.query_radius(global_position, vortex_radius):
+			if enemy_node.global_position.distance_squared_to(global_position) > r_sq:
+				continue
 
-		if not bool(enemy_node.get("is_dummy")):
-			var delta_vec := global_position - enemy_node.global_position
-			var dist := delta_vec.length()
-			if dist > 14.0:
-				enemy_node.global_position += (delta_vec / dist) * minf(dist - 12.0, pull_strength * delta)
+			var is_dummy_target := false
+			var ec: ElementalComponent = null
+			var hc: HealthComponent = null
+			var enemy_base := enemy_node as BaseEnemy
+			if enemy_base != null:
+				if enemy_base._is_dying:
+					continue
+				is_dummy_target = enemy_base.is_dummy
+				ec = enemy_base.elemental_comp
+				hc = enemy_base.health_comp
+			elif enemy_node is TestEnemy:
+				var te := enemy_node as TestEnemy
+				is_dummy_target = te.is_dummy
+				ec = te.elemental_comp
+				hc = te.health_comp
+			else:
+				is_dummy_target = bool(enemy_node.get("is_dummy"))
+				ec = enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
+				hc = enemy_node.get_node_or_null("HealthComponent") as HealthComponent
 
-		var eid := enemy_node.get_instance_id()
-		if not _swirled_enemies.has(eid):
-			_swirled_enemies[eid] = 0.30
-			var ec := enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
-			if ec != null:
-				for p_elem in INFUSION_PRIORITY:
-					if ec.has_aura(p_elem):
-						_try_infuse_element(p_elem)
-						break
+			if not is_dummy_target:
+				var delta_vec := global_position - enemy_node.global_position
+				var dist := delta_vec.length()
+				if dist > 14.0:
+					enemy_node.global_position += (delta_vec / dist) * minf(dist - 12.0, pull_strength * delta)
 
-				var res := ec.apply_element(ElementalComponent.Element.ANEMO, 2.0, "wind_swirl", true, self)
-				var res_infused := int(res.get("infused_element", ElementalComponent.Element.NONE))
-				if res_infused != ElementalComponent.Element.NONE:
-					_try_infuse_element(res_infused)
-				elif infused_element != ElementalComponent.Element.NONE:
-					ec.apply_element(infused_element, 1.0, "wind_swirl", true, self)
-					var hc := enemy_node.get_node_or_null("HealthComponent") as HealthComponent
-					if hc != null:
-						hc.apply_elemental_damage(20.0, infused_element, false, true, false, false, false, "wind_infused")
+			var eid := enemy_node.get_instance_id()
+			var expire_at := float(_swirled_enemies.get(eid, -1.0))
+			if _elapsed_time >= expire_at:
+				_swirled_enemies[eid] = _elapsed_time + 0.30
+				if ec != null:
+					for p_elem in INFUSION_PRIORITY:
+						if ec.has_aura(p_elem):
+							_try_infuse_element(p_elem)
+							break
+
+					var res := ec.apply_element(ElementalComponent.Element.ANEMO, 2.0, "wind_swirl", true, self)
+					var res_infused := int(res.get("infused_element", ElementalComponent.Element.NONE))
+					if res_infused != ElementalComponent.Element.NONE:
+						_try_infuse_element(res_infused)
+					elif infused_element != ElementalComponent.Element.NONE:
+						ec.apply_element(infused_element, 1.0, "wind_swirl", true, self)
+						if hc != null and is_instance_valid(enemy_node) and not enemy_node.is_queued_for_deletion() and (enemy_base == null or not enemy_base._is_dying):
+							hc.apply_elemental_damage(20.0, infused_element, false, true, false, false, false, "wind_infused")
 
 	# 2. 吸附草种子
 	for seed_node in tree.get_nodes_in_group("dendro_cores"):

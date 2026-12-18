@@ -148,16 +148,24 @@ func _pull_tornado_targets(delta: float) -> void:
 		return
 	var r_sq := radius * radius
 
-	for node in tree.get_nodes_in_group("enemies"):
-		var enemy := node as Node2D
-		if enemy == null or not is_instance_valid(enemy):
-			continue
-		if bool(enemy.get("is_dummy")):
-			continue
-		var d_sq := enemy.global_position.distance_squared_to(global_position)
-		if d_sq > r_sq or d_sq <= 484.0:
-			continue
-		enemy.global_position = enemy.global_position.move_toward(global_position, 195.0 * delta)
+	if EnemySpatialGrid != null:
+		for enemy in EnemySpatialGrid.query_radius(global_position, radius):
+			var is_dummy_target := false
+			var enemy_base := enemy as BaseEnemy
+			if enemy_base != null:
+				if enemy_base._is_dying:
+					continue
+				is_dummy_target = enemy_base.is_dummy
+			elif enemy is TestEnemy:
+				is_dummy_target = (enemy as TestEnemy).is_dummy
+			else:
+				is_dummy_target = bool(enemy.get("is_dummy"))
+			if is_dummy_target:
+				continue
+			var d_sq := enemy.global_position.distance_squared_to(global_position)
+			if d_sq > r_sq or d_sq <= 484.0:
+				continue
+			enemy.global_position = enemy.global_position.move_toward(global_position, 195.0 * delta)
 
 	for node in tree.get_nodes_in_group("dendro_cores"):
 		if node == null or not is_instance_valid(node) or not (node is Node2D):
@@ -183,58 +191,78 @@ func _execute_tick() -> void:
 
 	match zone_type:
 		ZONE_FIRE_FIELD:
-			for node in tree.get_nodes_in_group("enemies"):
-				var enemy := node as Node2D
-				if enemy == null or not is_instance_valid(enemy):
-					continue
-				if enemy.global_position.distance_squared_to(global_position) > r_sq:
-					continue
-				var ec := enemy.get_node_or_null("ElementalComponent") as ElementalComponent
-				if ec != null:
-					ec.apply_element(
-						ElementalComponent.Element.PYRO,
-						ElementalComponent.GAUGE_WEAK,
-						"pylon_pulse",
-						true,
-						self
-					)
-				if is_instance_valid(enemy):
-					var hc := enemy.get_node_or_null("HealthComponent") as HealthComponent
-					if hc != null:
-						hc.apply_elemental_damage(
-							18.0,
+			if EnemySpatialGrid != null:
+				for enemy in EnemySpatialGrid.query_radius(global_position, radius):
+					if enemy.global_position.distance_squared_to(global_position) > r_sq:
+						continue
+					var ec: ElementalComponent = null
+					var hc: HealthComponent = null
+					var enemy_base := enemy as BaseEnemy
+					if enemy_base != null:
+						if enemy_base._is_dying:
+							continue
+						ec = enemy_base.elemental_comp
+						hc = enemy_base.health_comp
+					elif enemy is TestEnemy:
+						var te := enemy as TestEnemy
+						ec = te.elemental_comp
+						hc = te.health_comp
+					else:
+						ec = enemy.get_node_or_null("ElementalComponent") as ElementalComponent
+						hc = enemy.get_node_or_null("HealthComponent") as HealthComponent
+
+					if ec != null:
+						ec.apply_element(
 							ElementalComponent.Element.PYRO,
-							false,
+							ElementalComponent.GAUGE_WEAK,
+							"pylon_pulse",
 							true,
-							false,
-							false,
-							false,
-							"fire_field"
+							self
 						)
+					if is_instance_valid(enemy) and not enemy.is_queued_for_deletion() and (enemy_base == null or not enemy_base._is_dying):
+						if hc != null:
+							hc.apply_elemental_damage(
+								18.0,
+								ElementalComponent.Element.PYRO,
+								false,
+								true,
+								false,
+								false,
+								false,
+								"fire_field"
+							)
 
 		ZONE_WATER_PUDDLE:
 			var ec_targets: Array[Vector2] = []
 			var ec_tick_fired := false
-			for node in tree.get_nodes_in_group("enemies"):
-				var enemy := node as Node2D
-				if enemy == null or not is_instance_valid(enemy):
-					continue
-				if enemy.global_position.distance_squared_to(global_position) > r_sq:
-					continue
-				var ec := enemy.get_node_or_null("ElementalComponent") as ElementalComponent
-				if ec != null:
-					ec.apply_element(
-						ElementalComponent.Element.HYDRO,
-						ElementalComponent.GAUGE_WEAK,
-						"pylon_pulse",
-						true,
-						self
-					)
-					if ec.has_aura(ElementalComponent.Element.HYDRO) and ec.has_aura(ElementalComponent.Element.ELECTRO):
-						ec_targets.append(enemy.global_position)
-						if ec.can_trigger_immediate_ec():
-							ec_tick_fired = true
-							ReactionResolver.process_electro_charged_tick(enemy, ec)
+			if EnemySpatialGrid != null:
+				for enemy in EnemySpatialGrid.query_radius(global_position, radius):
+					if enemy.global_position.distance_squared_to(global_position) > r_sq:
+						continue
+					var ec: ElementalComponent = null
+					var enemy_base := enemy as BaseEnemy
+					if enemy_base != null:
+						if enemy_base._is_dying:
+							continue
+						ec = enemy_base.elemental_comp
+					elif enemy is TestEnemy:
+						ec = (enemy as TestEnemy).elemental_comp
+					else:
+						ec = enemy.get_node_or_null("ElementalComponent") as ElementalComponent
+
+					if ec != null:
+						ec.apply_element(
+							ElementalComponent.Element.HYDRO,
+							ElementalComponent.GAUGE_WEAK,
+							"pylon_pulse",
+							true,
+							self
+						)
+						if ec.has_aura(ElementalComponent.Element.HYDRO) and ec.has_aura(ElementalComponent.Element.ELECTRO):
+							ec_targets.append(enemy.global_position)
+							if ec.can_trigger_immediate_ec():
+								ec_tick_fired = true
+								ReactionResolver.process_electro_charged_tick(enemy, ec)
 			for t_pos in ec_targets:
 				var local_end := to_local(t_pos)
 				var seg_dir := local_end.normalized() if local_end.length_squared() > 0.01 else Vector2.RIGHT
@@ -254,53 +282,79 @@ func _execute_tick() -> void:
 			var swirl_r := minf(radius, 220.0)
 			var swirl_r_sq := swirl_r * swirl_r
 			var swirled_any := false
-			for node in tree.get_nodes_in_group("enemies"):
-				var enemy := node as Node2D
-				if enemy == null or not is_instance_valid(enemy):
-					continue
-				if enemy.global_position.distance_squared_to(global_position) > swirl_r_sq:
-					continue
-				var ec := enemy.get_node_or_null("ElementalComponent") as ElementalComponent
-				if ec != null:
-					var res := ec.apply_element(
-						ElementalComponent.Element.ANEMO,
-						ElementalComponent.GAUGE_WEAK,
-						"wind_swirl",
-						true,
-						self
-					)
-					if bool(res.get("applied", false)):
-						swirled_any = true
-						var inf := int(res.get("infused_element", ElementalComponent.Element.NONE))
-						if inf != ElementalComponent.Element.NONE:
-							_infused_element = _pick_higher_priority(_infused_element, inf)
+			if EnemySpatialGrid != null:
+				for enemy in EnemySpatialGrid.query_radius(global_position, swirl_r):
+					if enemy.global_position.distance_squared_to(global_position) > swirl_r_sq:
+						continue
+					var ec: ElementalComponent = null
+					var enemy_base := enemy as BaseEnemy
+					if enemy_base != null:
+						if enemy_base._is_dying:
+							continue
+						ec = enemy_base.elemental_comp
+					elif enemy is TestEnemy:
+						ec = (enemy as TestEnemy).elemental_comp
+					else:
+						ec = enemy.get_node_or_null("ElementalComponent") as ElementalComponent
+
+					if ec != null:
+						var res := ec.apply_element(
+							ElementalComponent.Element.ANEMO,
+							ElementalComponent.GAUGE_WEAK,
+							"wind_swirl",
+							true,
+							self
+						)
+						if bool(res.get("applied", false)):
+							swirled_any = true
+							var inf := int(res.get("infused_element", ElementalComponent.Element.NONE))
+							if inf != ElementalComponent.Element.NONE:
+								_infused_element = _pick_higher_priority(_infused_element, inf)
 			if not swirled_any and _infused_element != ElementalComponent.Element.NONE:
 				ReactionResolver.trigger_swirl_at_point(global_position, _infused_element, 160.0, 24.0, null)
 			_check_tornado_infusion_burst()
 
 
 func _refresh_tornado_infusion(tree: SceneTree, r_sq: float) -> void:
+	var present_mask: int = 0
+	var pyro_bit := 1 << ElementalComponent.Element.PYRO
+
+	if EnemySpatialGrid != null:
+		for enemy in EnemySpatialGrid.query_radius(global_position, radius):
+			var ec: ElementalComponent = null
+			var enemy_base := enemy as BaseEnemy
+			if enemy_base != null:
+				if enemy_base._is_dying:
+					continue
+				ec = enemy_base.elemental_comp
+			elif enemy is TestEnemy:
+				ec = (enemy as TestEnemy).elemental_comp
+			else:
+				ec = enemy.get_node_or_null("ElementalComponent") as ElementalComponent
+
+			if ec != null:
+				present_mask |= ec.get_aura_mask()
+				if (present_mask & pyro_bit) != 0:
+					_infused_element = _pick_higher_priority(_infused_element, ElementalComponent.Element.PYRO)
+					return
+
+	for p_node in tree.get_nodes_in_group("pylons"):
+		var pylon := p_node as Node2D
+		if pylon == null or not is_instance_valid(pylon):
+			continue
+		if pylon.global_position.distance_squared_to(global_position) > r_sq:
+			continue
+		var p_elem := (pylon as ElementalPylon).element if pylon is ElementalPylon else int(pylon.get("element"))
+		if p_elem > ElementalComponent.Element.NONE and p_elem < ElementalComponent.ELEMENT_COUNT:
+			present_mask |= (1 << p_elem)
+			if p_elem == ElementalComponent.Element.PYRO:
+				_infused_element = _pick_higher_priority(_infused_element, ElementalComponent.Element.PYRO)
+				return
+
 	for elem in SWIRL_PRIORITY:
-		for node in tree.get_nodes_in_group("enemies"):
-			var enemy := node as Node2D
-			if enemy == null or not is_instance_valid(enemy):
-				continue
-			if enemy.global_position.distance_squared_to(global_position) > r_sq:
-				continue
-			var ec := enemy.get_node_or_null("ElementalComponent") as ElementalComponent
-			if ec != null and ec.has_aura(elem):
-				_infused_element = _pick_higher_priority(_infused_element, elem)
-				return
-		for p_node in tree.get_nodes_in_group("pylons"):
-			var pylon := p_node as Node2D
-			if pylon == null or not is_instance_valid(pylon):
-				continue
-			if pylon.global_position.distance_squared_to(global_position) > r_sq:
-				continue
-			var p_elem := int(pylon.get("element"))
-			if p_elem == elem:
-				_infused_element = _pick_higher_priority(_infused_element, elem)
-				return
+		if (present_mask & (1 << elem)) != 0:
+			_infused_element = _pick_higher_priority(_infused_element, elem)
+			return
 
 
 static func _pick_higher_priority(current_elem: int, candidate: int) -> int:

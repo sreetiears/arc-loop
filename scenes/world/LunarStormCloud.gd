@@ -273,7 +273,20 @@ func _execute_lunar_bolt() -> void:
 
 	if _is_valid_target_enemy(strike_target):
 		impact_pos = strike_target.global_position
-		var hc := strike_target.get_node_or_null("HealthComponent") as HealthComponent
+		var hc: HealthComponent = null
+		var ec: ElementalComponent = null
+		var strike_base := strike_target as BaseEnemy
+		if strike_base != null:
+			hc = strike_base.health_comp
+			ec = strike_base.elemental_comp
+		elif strike_target is TestEnemy:
+			var te := strike_target as TestEnemy
+			hc = te.health_comp
+			ec = te.elemental_comp
+		else:
+			hc = strike_target.get_node_or_null("HealthComponent") as HealthComponent
+			ec = strike_target.get_node_or_null("ElementalComponent") as ElementalComponent
+
 		if hc != null:
 			hc.apply_elemental_damage(
 				raw_dmg,
@@ -285,8 +298,7 @@ func _execute_lunar_bolt() -> void:
 				false,
 				"lunar_bolt"
 			)
-		if is_instance_valid(strike_target):
-			var ec := strike_target.get_node_or_null("ElementalComponent") as ElementalComponent
+		if is_instance_valid(strike_target) and not strike_target.is_queued_for_deletion() and (strike_base == null or not strike_base._is_dying):
 			if ec != null:
 				ec.apply_element(ElementalComponent.Element.ELECTRO, ElementalComponent.GAUGE_WEAK, "lunar_bolt", true, self)
 
@@ -381,23 +393,26 @@ func _draw() -> void:
 
 
 func _find_nearest_enemy(origin: Vector2, max_radius: float) -> Node2D:
-	var tree := get_tree()
-	if tree == null:
+	if EnemySpatialGrid == null:
 		return null
 	var best: Node2D = null
 	var best_score := INF
 	var r_sq := max_radius * max_radius
-	for node in tree.get_nodes_in_group("enemies"):
-		if not _is_valid_target_enemy(node):
-			continue
-		var enemy := node as Node2D
-		if enemy == null:
+	for enemy in EnemySpatialGrid.query_radius(origin, max_radius):
+		if not _is_valid_target_enemy(enemy):
 			continue
 		var d_sq := enemy.global_position.distance_squared_to(origin)
 		if d_sq > r_sq:
 			continue
 		var bonus := 0.0
-		var ec := enemy.get_node_or_null("ElementalComponent") as ElementalComponent
+		var ec: ElementalComponent = null
+		var enemy_base := enemy as BaseEnemy
+		if enemy_base != null:
+			ec = enemy_base.elemental_comp
+		elif enemy is TestEnemy:
+			ec = (enemy as TestEnemy).elemental_comp
+		else:
+			ec = enemy.get_node_or_null("ElementalComponent") as ElementalComponent
 		if ec != null and (ec.has_aura(ElementalComponent.Element.HYDRO) or ec.has_aura(ElementalComponent.Element.ELECTRO)):
 			bonus = -10000.0
 		var score := d_sq + bonus
@@ -408,7 +423,17 @@ func _find_nearest_enemy(origin: Vector2, max_radius: float) -> Node2D:
 
 
 static func _is_valid_target_enemy(node: Variant) -> bool:
-	if node == null or not is_instance_valid(node) or not (node is Node):
+	if node == null or not is_instance_valid(node):
+		return false
+	var enemy_base := node as BaseEnemy
+	if enemy_base != null:
+		return (
+			not enemy_base.is_queued_for_deletion()
+			and enemy_base.process_mode != Node.PROCESS_MODE_DISABLED
+			and not enemy_base._is_dying
+			and enemy_base.is_in_group("enemies")
+		)
+	if not (node is Node):
 		return false
 	var n := node as Node
 	return (

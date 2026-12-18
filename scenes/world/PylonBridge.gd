@@ -166,31 +166,52 @@ func _tick_vaporize_overload(a: Vector2, b: Vector2) -> void:
 	var seg_vec := b - a
 	var seg_dir := seg_vec.normalized() if seg_vec.length_squared() > 0.01 else Vector2.RIGHT
 	var perp := Vector2(-seg_dir.y, seg_dir.x)
-	for enemy in _get_enemies():
-		var enemy_node := enemy as Node2D
-		if enemy_node == null or not is_instance_valid(enemy_node):
-			continue
-		var closest := Geometry2D.get_closest_point_to_segment(enemy_node.global_position, a, b)
-		var hit_r := LINE_HIT_WIDTH + _get_enemy_radius(enemy_node)
-		if enemy_node.global_position.distance_to(closest) > hit_r:
+	for enemy_node in _get_enemies_in_segment(a, b, LINE_HIT_WIDTH, true):
+		var enemy_radius := 18.0
+		var ec: ElementalComponent = null
+		var hc: HealthComponent = null
+		var enemy_base := enemy_node as BaseEnemy
+		if enemy_base != null:
+			if enemy_base._is_dying:
+				continue
+			enemy_radius = enemy_base.hit_radius
+			ec = enemy_base.elemental_comp
+			hc = enemy_base.health_comp
+		elif enemy_node is TestEnemy:
+			var te := enemy_node as TestEnemy
+			enemy_radius = te.hit_radius
+			ec = te.elemental_comp
+			hc = te.health_comp
+		else:
+			enemy_radius = _get_enemy_radius(enemy_node)
+			ec = enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
+			hc = enemy_node.get_node_or_null("HealthComponent") as HealthComponent
+
+		var enemy_pos := enemy_node.global_position
+		var closest := Geometry2D.get_closest_point_to_segment(enemy_pos, a, b)
+		var hit_r := LINE_HIT_WIDTH + enemy_radius
+		if enemy_pos.distance_to(closest) > hit_r:
 			continue
 
-		var ec := enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
 		if ec != null:
 			ec.apply_element(ElementalComponent.Element.HYDRO, 1.0, "pylon_bridge", true, self)
 			ec.apply_element(ElementalComponent.Element.ELECTRO, 1.0, "pylon_bridge", true, self)
 
-		if enemy_node.has_method("apply_knockback"):
+		if is_instance_valid(enemy_node) and not enemy_node.is_queued_for_deletion() and (enemy_base == null or not enemy_base._is_dying):
 			var away := enemy_node.global_position - closest
 			var push_dir := away.normalized() if away.length_squared() > 0.01 else perp
-			enemy_node.call("apply_knockback", push_dir * 360.0)
+			if enemy_base != null:
+				enemy_base.apply_knockback(push_dir * 360.0)
+			elif enemy_node is TestEnemy:
+				(enemy_node as TestEnemy).apply_knockback(push_dir * 360.0)
+			elif enemy_node.has_method("apply_knockback"):
+				enemy_node.call("apply_knockback", push_dir * 360.0)
 
-		var hc := enemy_node.get_node_or_null("HealthComponent") as HealthComponent
-		if hc != null:
-			hc.apply_elemental_damage(45.0 * 1.5, ElementalComponent.Element.PYRO, false, true, false, false, false, "vaporize_overload")
+			if hc != null:
+				hc.apply_elemental_damage(45.0 * 1.5, ElementalComponent.Element.PYRO, false, true, false, false, false, "vaporize_overload")
 
 		EventBus.reaction_triggered.emit(
-			enemy_node.global_position,
+			enemy_pos,
 			"vaporize_overload",
 			"蒸汽过载",
 			Color(1.0, 0.62, 0.35, 1.0),
@@ -199,45 +220,75 @@ func _tick_vaporize_overload(a: Vector2, b: Vector2) -> void:
 
 
 func _tick_burning_thorns(a: Vector2, b: Vector2) -> void:
-	for enemy in _get_enemies():
-		var enemy_node := enemy as Node2D
-		if enemy_node == null or not is_instance_valid(enemy_node):
-			continue
+	for enemy_node in _get_enemies_in_segment(a, b, LINE_HIT_WIDTH, true):
+		var enemy_radius := 18.0
+		var ec: ElementalComponent = null
+		var enemy_base := enemy_node as BaseEnemy
+		if enemy_base != null:
+			if enemy_base._is_dying:
+				continue
+			enemy_radius = enemy_base.hit_radius
+			ec = enemy_base.elemental_comp
+		elif enemy_node is TestEnemy:
+			var te := enemy_node as TestEnemy
+			enemy_radius = te.hit_radius
+			ec = te.elemental_comp
+		else:
+			enemy_radius = _get_enemy_radius(enemy_node)
+			ec = enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
+
 		var closest := Geometry2D.get_closest_point_to_segment(enemy_node.global_position, a, b)
-		var hit_r := LINE_HIT_WIDTH + _get_enemy_radius(enemy_node)
+		var hit_r := LINE_HIT_WIDTH + enemy_radius
 		if enemy_node.global_position.distance_to(closest) > hit_r:
 			continue
 
-		var ec := enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
 		if ec != null:
 			ec.apply_element(ElementalComponent.Element.DENDRO, 1.0, "pylon_bridge", true, self)
-			ec.apply_element(ElementalComponent.Element.PYRO, 1.0, "pylon_bridge", true, self)
-			ec.apply_element(ElementalComponent.Element.ELECTRO, 1.0, "pylon_bridge", true, self)
+			if is_instance_valid(enemy_node) and not enemy_node.is_queued_for_deletion() and (enemy_base == null or not enemy_base._is_dying):
+				ec.apply_element(ElementalComponent.Element.PYRO, 1.0, "pylon_bridge", true, self)
+			if is_instance_valid(enemy_node) and not enemy_node.is_queued_for_deletion() and (enemy_base == null or not enemy_base._is_dying):
+				ec.apply_element(ElementalComponent.Element.ELECTRO, 1.0, "pylon_bridge", true, self)
 
 
 func _tick_permafrost_shatter(a: Vector2, b: Vector2) -> void:
-	for enemy in _get_enemies():
-		var enemy_node := enemy as Node2D
-		if enemy_node == null or not is_instance_valid(enemy_node):
-			continue
-		var closest := Geometry2D.get_closest_point_to_segment(enemy_node.global_position, a, b)
-		var hit_r := LINE_HIT_WIDTH + _get_enemy_radius(enemy_node)
-		if enemy_node.global_position.distance_to(closest) > hit_r:
+	for enemy_node in _get_enemies_in_segment(a, b, LINE_HIT_WIDTH, true):
+		var enemy_radius := 18.0
+		var ec: ElementalComponent = null
+		var hc: HealthComponent = null
+		var enemy_base := enemy_node as BaseEnemy
+		if enemy_base != null:
+			if enemy_base._is_dying:
+				continue
+			enemy_radius = enemy_base.hit_radius
+			ec = enemy_base.elemental_comp
+			hc = enemy_base.health_comp
+		elif enemy_node is TestEnemy:
+			var te := enemy_node as TestEnemy
+			enemy_radius = te.hit_radius
+			ec = te.elemental_comp
+			hc = te.health_comp
+		else:
+			enemy_radius = _get_enemy_radius(enemy_node)
+			ec = enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
+			hc = enemy_node.get_node_or_null("HealthComponent") as HealthComponent
+
+		var enemy_pos := enemy_node.global_position
+		var closest := Geometry2D.get_closest_point_to_segment(enemy_pos, a, b)
+		var hit_r := LINE_HIT_WIDTH + enemy_radius
+		if enemy_pos.distance_to(closest) > hit_r:
 			continue
 
-		var ec := enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
 		if ec != null:
 			ec.apply_freeze(1.8)
 			ec.apply_slow(0.40, 3.5)
 
-		var hc := enemy_node.get_node_or_null("HealthComponent") as HealthComponent
 		if hc != null:
 			hc.apply_superconduct_debuff(6.0)
 			hc.next_lightning_double = true
 			hc.apply_elemental_damage(42.0, ElementalComponent.Element.CRYO, false, true, false, false, true, "permafrost_shatter")
 
 		EventBus.reaction_triggered.emit(
-			enemy_node.global_position,
+			enemy_pos,
 			"permafrost_shatter",
 			"永冻碎冰",
 			ElementalComponent.get_element_color(ElementalComponent.Element.CRYO),
@@ -246,15 +297,27 @@ func _tick_permafrost_shatter(a: Vector2, b: Vector2) -> void:
 
 
 func _execute_thermal_melt_burst(a: Vector2, b: Vector2) -> void:
-	for enemy in _get_enemies():
-		var enemy_node := enemy as Node2D
-		if enemy_node == null or not is_instance_valid(enemy_node):
-			continue
+	for enemy_node in _get_enemies_in_segment(a, b, 65.0, true):
+		var enemy_radius := 18.0
+		var hc: HealthComponent = null
+		var enemy_base := enemy_node as BaseEnemy
+		if enemy_base != null:
+			if enemy_base._is_dying:
+				continue
+			enemy_radius = enemy_base.hit_radius
+			hc = enemy_base.health_comp
+		elif enemy_node is TestEnemy:
+			var te := enemy_node as TestEnemy
+			enemy_radius = te.hit_radius
+			hc = te.health_comp
+		else:
+			enemy_radius = _get_enemy_radius(enemy_node)
+			hc = enemy_node.get_node_or_null("HealthComponent") as HealthComponent
+
 		var closest := Geometry2D.get_closest_point_to_segment(enemy_node.global_position, a, b)
-		var hit_r := 65.0 + _get_enemy_radius(enemy_node)
+		var hit_r := 65.0 + enemy_radius
 		if enemy_node.global_position.distance_to(closest) > hit_r:
 			continue
-		var hc := enemy_node.get_node_or_null("HealthComponent") as HealthComponent
 		if hc != null:
 			hc.apply_elemental_damage(135.0, ElementalComponent.Element.PYRO, true, true, true, false, true, "thermal_melt_burst")
 
@@ -294,24 +357,40 @@ func _execute_thermal_melt_burst(a: Vector2, b: Vector2) -> void:
 
 
 func _tick_rime_spore_array(a: Vector2, b: Vector2) -> void:
-	for enemy in _get_enemies():
-		var enemy_node := enemy as Node2D
-		if enemy_node == null or not is_instance_valid(enemy_node):
-			continue
+	for enemy_node in _get_enemies_in_segment(a, b, 120.0, true):
+		var enemy_radius := 18.0
+		var ec: ElementalComponent = null
+		var hc: HealthComponent = null
+		var enemy_base := enemy_node as BaseEnemy
+		if enemy_base != null:
+			if enemy_base._is_dying:
+				continue
+			enemy_radius = enemy_base.hit_radius
+			ec = enemy_base.elemental_comp
+			hc = enemy_base.health_comp
+		elif enemy_node is TestEnemy:
+			var te := enemy_node as TestEnemy
+			enemy_radius = te.hit_radius
+			ec = te.elemental_comp
+			hc = te.health_comp
+		else:
+			enemy_radius = _get_enemy_radius(enemy_node)
+			ec = enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
+			hc = enemy_node.get_node_or_null("HealthComponent") as HealthComponent
+
 		var closest := Geometry2D.get_closest_point_to_segment(enemy_node.global_position, a, b)
-		var hit_r := 120.0 + _get_enemy_radius(enemy_node)
+		var hit_r := 120.0 + enemy_radius
 		if enemy_node.global_position.distance_to(closest) > hit_r:
 			continue
 
-		var ec := enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
 		if ec != null:
 			ec.apply_element(ElementalComponent.Element.CRYO, 1.0, "pylon_bridge", true, self)
 			ec.apply_slow(0.50, 3.5)
 
-		var hc := enemy_node.get_node_or_null("HealthComponent") as HealthComponent
-		if hc != null:
-			hc.apply_superconduct_debuff(6.0)
-			hc.apply_elemental_damage(24.0, ElementalComponent.Element.CRYO, false, true, false, false, false, "rime_spore")
+		if is_instance_valid(enemy_node) and not enemy_node.is_queued_for_deletion() and (enemy_base == null or not enemy_base._is_dying):
+			if hc != null:
+				hc.apply_superconduct_debuff(6.0)
+				hc.apply_elemental_damage(24.0, ElementalComponent.Element.CRYO, false, true, false, false, false, "rime_spore")
 
 	var spawn_pos := a.lerp(b, randf_range(0.25, 0.75)) + Vector2(randf_range(-20.0, 20.0), randf_range(-20.0, 20.0))
 	var seed_node := _spawn_grass_seed()
@@ -325,11 +404,18 @@ func _pull_toward_corridor(a: Vector2, b: Vector2, pull_radius: float, delta: fl
 		return
 	var pull_speed := 320.0
 
-	for enemy in tree.get_nodes_in_group("enemies"):
-		var enemy_node := enemy as Node2D
-		if enemy_node == null or not is_instance_valid(enemy_node):
-			continue
-		if bool(enemy_node.get("is_dummy")):
+	for enemy_node in _get_enemies_in_segment(a, b, pull_radius, false):
+		var is_dummy_target := false
+		var enemy_base := enemy_node as BaseEnemy
+		if enemy_base != null:
+			if enemy_base._is_dying:
+				continue
+			is_dummy_target = enemy_base.is_dummy
+		elif enemy_node is TestEnemy:
+			is_dummy_target = (enemy_node as TestEnemy).is_dummy
+		else:
+			is_dummy_target = bool(enemy_node.get("is_dummy"))
+		if is_dummy_target:
 			continue
 		var closest := Geometry2D.get_closest_point_to_segment(enemy_node.global_position, a, b)
 		var delta_vec := closest - enemy_node.global_position
@@ -364,35 +450,61 @@ func _tick_anemo_corridor(a: Vector2, b: Vector2) -> void:
 		for t in [0.25, 0.5, 0.75]:
 			ReactionResolver.trigger_swirl_at_point(a.lerp(b, t), infused_element, 140.0)
 	elif infused_element != ElementalComponent.Element.NONE:
-		for enemy in _get_enemies():
-			var enemy_node := enemy as Node2D
-			if enemy_node == null or not is_instance_valid(enemy_node):
-				continue
+		for enemy_node in _get_enemies_in_segment(a, b, 140.0, false):
+			var ec: ElementalComponent = null
+			var hc: HealthComponent = null
+			var enemy_base := enemy_node as BaseEnemy
+			if enemy_base != null:
+				if enemy_base._is_dying:
+					continue
+				ec = enemy_base.elemental_comp
+				hc = enemy_base.health_comp
+			elif enemy_node is TestEnemy:
+				var te := enemy_node as TestEnemy
+				ec = te.elemental_comp
+				hc = te.health_comp
+			else:
+				ec = enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
+				hc = enemy_node.get_node_or_null("HealthComponent") as HealthComponent
+
 			var closest := Geometry2D.get_closest_point_to_segment(enemy_node.global_position, a, b)
 			if enemy_node.global_position.distance_to(closest) <= 140.0:
-				var ec := enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
 				if ec != null:
 					ec.apply_element(infused_element, 1.0, "pylon_bridge", true, self)
-				var hc := enemy_node.get_node_or_null("HealthComponent") as HealthComponent
-				if hc != null:
+				if hc != null and is_instance_valid(enemy_node) and not enemy_node.is_queued_for_deletion() and (enemy_base == null or not enemy_base._is_dying):
 					hc.apply_elemental_damage(24.0, infused_element, false, true, false, false, false, "anemo_corridor")
 
 
 func _tick_same_element_overclock(a: Vector2, b: Vector2) -> void:
-	for enemy in _get_enemies():
-		var enemy_node := enemy as Node2D
-		if enemy_node == null or not is_instance_valid(enemy_node):
-			continue
+	for enemy_node in _get_enemies_in_segment(a, b, LINE_HIT_WIDTH, true):
+		var enemy_radius := 18.0
+		var ec: ElementalComponent = null
+		var hc: HealthComponent = null
+		var enemy_base := enemy_node as BaseEnemy
+		if enemy_base != null:
+			if enemy_base._is_dying:
+				continue
+			enemy_radius = enemy_base.hit_radius
+			ec = enemy_base.elemental_comp
+			hc = enemy_base.health_comp
+		elif enemy_node is TestEnemy:
+			var te := enemy_node as TestEnemy
+			enemy_radius = te.hit_radius
+			ec = te.elemental_comp
+			hc = te.health_comp
+		else:
+			enemy_radius = _get_enemy_radius(enemy_node)
+			ec = enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
+			hc = enemy_node.get_node_or_null("HealthComponent") as HealthComponent
+
 		var closest := Geometry2D.get_closest_point_to_segment(enemy_node.global_position, a, b)
-		var hit_r := LINE_HIT_WIDTH + _get_enemy_radius(enemy_node)
+		var hit_r := LINE_HIT_WIDTH + enemy_radius
 		if enemy_node.global_position.distance_to(closest) > hit_r:
 			continue
 
-		var ec := enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
 		if ec != null and infused_element != ElementalComponent.Element.NONE:
 			ec.apply_element(infused_element, 1.0, "pylon_bridge", true, self)
-		var hc := enemy_node.get_node_or_null("HealthComponent") as HealthComponent
-		if hc != null:
+		if hc != null and is_instance_valid(enemy_node) and not enemy_node.is_queued_for_deletion() and (enemy_base == null or not enemy_base._is_dying):
 			hc.apply_elemental_damage(24.0, infused_element, false, true, false, false, false, "same_element_overclock")
 
 
@@ -411,14 +523,33 @@ func _spawn_grass_seed() -> Node2D:
 	return seed_node
 
 
+static func _segment_aabb(a: Vector2, b: Vector2, expand: float) -> Rect2:
+	var min_x := minf(a.x, b.x) - expand
+	var min_y := minf(a.y, b.y) - expand
+	var max_x := maxf(a.x, b.x) + expand
+	var max_y := maxf(a.y, b.y) + expand
+	return Rect2(min_x, min_y, max_x - min_x, max_y - min_y)
+
+
+func _get_enemies_in_segment(a: Vector2, b: Vector2, bridge_radius: float, include_hit_radius: bool = true) -> Array[Node2D]:
+	if EnemySpatialGrid == null:
+		var empty: Array[Node2D] = []
+		return empty
+	var expand := bridge_radius + (EnemySpatialGrid.get_max_hit_radius() if include_hit_radius else 0.0)
+	return EnemySpatialGrid.query_aabb(_segment_aabb(a, b, expand))
+
+
 func _get_enemies() -> Array:
-	var tree := get_tree()
-	if tree == null:
+	if EnemySpatialGrid == null:
 		return []
-	return tree.get_nodes_in_group("enemies")
+	return EnemySpatialGrid.get_active_enemies()
 
 
 func _get_enemy_radius(enemy_node: Node2D) -> float:
+	if enemy_node is BaseEnemy:
+		return (enemy_node as BaseEnemy).hit_radius
+	if enemy_node is TestEnemy:
+		return (enemy_node as TestEnemy).hit_radius
 	if enemy_node.has_method("get_hit_radius"):
 		return float(enemy_node.call("get_hit_radius"))
 	return 18.0

@@ -162,7 +162,12 @@ func _process(delta: float) -> void:
 			var to_target := _target.global_position - global_position
 			var dist := to_target.length()
 			var hit_thresh := 20.0
-			if _target.has_method("get_hit_radius"):
+			var target_base := _target as BaseEnemy
+			if target_base != null:
+				hit_thresh = maxf(16.0, target_base.hit_radius + 6.0)
+			elif _target is TestEnemy:
+				hit_thresh = maxf(16.0, (_target as TestEnemy).hit_radius + 6.0)
+			elif _target.has_method("get_hit_radius"):
 				hit_thresh = maxf(16.0, float(_target.call("get_hit_radius")) + 6.0)
 			if dist <= hit_thresh:
 				_explode()
@@ -205,23 +210,33 @@ func _explode() -> void:
 	if _is_valid_target_enemy(_target):
 		_hit_target_ids[_target.get_instance_id()] = true
 
-	var tree := get_tree()
-	if tree != null:
-		for node in tree.get_nodes_in_group("enemies"):
-			if not _is_valid_target_enemy(node):
-				continue
-			var enemy := node as Node2D
-			if enemy == null:
+	if EnemySpatialGrid != null:
+		var query_r := radius + EnemySpatialGrid.get_max_hit_radius()
+		for enemy in EnemySpatialGrid.query_radius(global_position, query_r):
+			if not _is_valid_target_enemy(enemy):
 				continue
 			if enemy.global_position.distance_squared_to(global_position) > r_sq:
 				continue
 			if hit_target == null:
 				hit_target = enemy
 			_hit_target_ids[enemy.get_instance_id()] = true
-			var ec := enemy.get_node_or_null("ElementalComponent") as ElementalComponent
+
+			var ec: ElementalComponent = null
+			var hc: HealthComponent = null
+			var enemy_base := enemy as BaseEnemy
+			if enemy_base != null:
+				ec = enemy_base.elemental_comp
+				hc = enemy_base.health_comp
+			elif enemy is TestEnemy:
+				var te := enemy as TestEnemy
+				ec = te.elemental_comp
+				hc = te.health_comp
+			else:
+				ec = enemy.get_node_or_null("ElementalComponent") as ElementalComponent
+				hc = enemy.get_node_or_null("HealthComponent") as HealthComponent
+
 			if is_frost and ec != null:
 				ec.apply_freeze(FROST_FREEZE_DURATION)
-			var hc := enemy.get_node_or_null("HealthComponent") as HealthComponent
 			if hc != null:
 				hc.apply_elemental_damage(
 					dmg,
@@ -233,7 +248,7 @@ func _explode() -> void:
 					false,
 					"hyperbloom"
 				)
-			if is_instance_valid(enemy) and ec != null:
+			if is_instance_valid(enemy) and not enemy.is_queued_for_deletion() and (enemy_base == null or not enemy_base._is_dying) and ec != null:
 				ec.apply_element(
 					ElementalComponent.Element.ELECTRO,
 					ElementalComponent.GAUGE_WEAK,
@@ -274,17 +289,34 @@ func _explode() -> void:
 
 
 func _find_nearest_enemy(exclude_ids: Dictionary = {}, max_radius: float = INF) -> Node2D:
-	var tree := get_tree()
-	if tree == null:
+	if EnemySpatialGrid == null:
 		return null
+	if exclude_ids.is_empty():
+		var search_r := max_radius if max_radius < INF else 600.0
+		var nearest := EnemySpatialGrid.query_nearest(global_position, search_r)
+		if nearest != null or max_radius < INF:
+			return nearest
+		var best_fallback: Node2D = null
+		var best_fallback_d_sq := INF
+		for enemy in EnemySpatialGrid.get_active_enemies():
+			if not _is_valid_target_enemy(enemy):
+				continue
+			var d_sq := enemy.global_position.distance_squared_to(global_position)
+			if d_sq < best_fallback_d_sq:
+				best_fallback_d_sq = d_sq
+				best_fallback = enemy
+		return best_fallback
+
+	var candidates: Array[Node2D] = (
+		EnemySpatialGrid.query_radius(global_position, max_radius)
+		if max_radius < INF
+		else EnemySpatialGrid.get_active_enemies()
+	)
 	var best: Node2D = null
 	var best_d_sq := INF
 	var max_r_sq := max_radius * max_radius if max_radius < INF else INF
-	for node in tree.get_nodes_in_group("enemies"):
-		if not _is_valid_target_enemy(node):
-			continue
-		var enemy := node as Node2D
-		if enemy == null:
+	for enemy in candidates:
+		if not _is_valid_target_enemy(enemy):
 			continue
 		if exclude_ids.has(enemy.get_instance_id()):
 			continue
@@ -296,7 +328,17 @@ func _find_nearest_enemy(exclude_ids: Dictionary = {}, max_radius: float = INF) 
 
 
 static func _is_valid_target_enemy(node: Variant) -> bool:
-	if node == null or not is_instance_valid(node) or not (node is Node):
+	if node == null or not is_instance_valid(node):
+		return false
+	var enemy_base := node as BaseEnemy
+	if enemy_base != null:
+		return (
+			not enemy_base.is_queued_for_deletion()
+			and enemy_base.process_mode != Node.PROCESS_MODE_DISABLED
+			and not enemy_base._is_dying
+			and enemy_base.is_in_group("enemies")
+		)
+	if not (node is Node):
 		return false
 	var n := node as Node
 	return (

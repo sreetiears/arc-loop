@@ -244,16 +244,16 @@ func _pyro_normal() -> void:
 
 	var candidates: Array[Dictionary] = []
 	var range_sq := PYRO_LOCK_RANGE * PYRO_LOCK_RANGE
-	for enemy in _get_enemies():
-		var enemy_node := enemy as Node2D
-		if not _is_valid_blast_enemy(enemy_node):
-			continue
-		var d_sq := enemy_node.global_position.distance_squared_to(global_position)
-		if d_sq <= range_sq:
-			candidates.append({
-				"pos": enemy_node.global_position,
-				"dist_sq": d_sq,
-			})
+	if EnemySpatialGrid != null:
+		for enemy_node in EnemySpatialGrid.query_radius(global_position, PYRO_LOCK_RANGE):
+			if not _is_valid_blast_enemy(enemy_node):
+				continue
+			var d_sq := enemy_node.global_position.distance_squared_to(global_position)
+			if d_sq <= range_sq:
+				candidates.append({
+					"pos": enemy_node.global_position,
+					"dist_sq": d_sq,
+				})
 
 	candidates.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return float(a["dist_sq"]) < float(b["dist_sq"])
@@ -336,6 +336,18 @@ func _pyro_ultimate() -> void:
 func _is_valid_blast_enemy(enemy_node: Node2D) -> bool:
 	if enemy_node == null or not is_instance_valid(enemy_node):
 		return false
+	var enemy_base := enemy_node as BaseEnemy
+	if enemy_base != null:
+		return (
+			not enemy_base.is_queued_for_deletion()
+			and enemy_base.process_mode != Node.PROCESS_MODE_DISABLED
+			and not enemy_base._is_dying
+		)
+	if enemy_node is TestEnemy:
+		return (
+			not enemy_node.is_queued_for_deletion()
+			and enemy_node.process_mode != Node.PROCESS_MODE_DISABLED
+		)
 	return (
 		not enemy_node.is_queued_for_deletion()
 		and enemy_node.process_mode != Node.PROCESS_MODE_DISABLED
@@ -354,22 +366,39 @@ func _detonate_pyro_blast(
 	is_ult: bool
 ) -> void:
 	var r_sq := radius * radius
-	for enemy in _get_enemies():
-		var enemy_node := enemy as Node2D
-		if not _is_valid_blast_enemy(enemy_node):
-			continue
-		if enemy_node.global_position.distance_squared_to(center) > r_sq:
-			continue
-		var ec := enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
-		if ec != null:
-			ec.apply_element(ElementalComponent.Element.PYRO, gauge, "pylon_pulse", true, self)
-		if knockback_strength > 0.0 and enemy_node.has_method("apply_knockback"):
-			var delta_vec := enemy_node.global_position - center
-			var dir := delta_vec.normalized() if delta_vec.length_squared() > 0.01 else Vector2.RIGHT
-			enemy_node.call("apply_knockback", dir * knockback_strength)
-		if dmg > 0.0:
-			var hc := enemy_node.get_node_or_null("HealthComponent") as HealthComponent
-			if hc != null:
+	if EnemySpatialGrid != null:
+		for enemy_node in EnemySpatialGrid.query_radius(center, radius):
+			if not _is_valid_blast_enemy(enemy_node):
+				continue
+			if enemy_node.global_position.distance_squared_to(center) > r_sq:
+				continue
+			var ec: ElementalComponent = null
+			var hc: HealthComponent = null
+			var enemy_base := enemy_node as BaseEnemy
+			if enemy_base != null:
+				ec = enemy_base.elemental_comp
+				hc = enemy_base.health_comp
+			elif enemy_node is TestEnemy:
+				var te := enemy_node as TestEnemy
+				ec = te.elemental_comp
+				hc = te.health_comp
+			else:
+				ec = enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
+				hc = enemy_node.get_node_or_null("HealthComponent") as HealthComponent
+
+			if ec != null:
+				ec.apply_element(ElementalComponent.Element.PYRO, gauge, "pylon_pulse", true, self)
+			if knockback_strength > 0.0 and is_instance_valid(enemy_node) and not enemy_node.is_queued_for_deletion():
+				var delta_vec := enemy_node.global_position - center
+				var dir := delta_vec.normalized() if delta_vec.length_squared() > 0.01 else Vector2.RIGHT
+				if enemy_base != null:
+					if not enemy_base._is_dying:
+						enemy_base.apply_knockback(dir * knockback_strength)
+				elif enemy_node is TestEnemy:
+					(enemy_node as TestEnemy).apply_knockback(dir * knockback_strength)
+				elif enemy_node.has_method("apply_knockback"):
+					enemy_node.call("apply_knockback", dir * knockback_strength)
+			if dmg > 0.0 and hc != null and is_instance_valid(enemy_node) and not enemy_node.is_queued_for_deletion() and (enemy_base == null or not enemy_base._is_dying):
 				hc.apply_elemental_damage(dmg, ElementalComponent.Element.PYRO, false, true, false, false, false, reaction_tag)
 				if not is_inside_tree():
 					return
@@ -433,20 +462,32 @@ func _hydro_ultimate() -> void:
 
 func _cryo_normal() -> void:
 	var r_sq := 160.0 * 160.0
-	for enemy in _get_enemies():
-		var enemy_node := enemy as Node2D
-		if enemy_node == null or not is_instance_valid(enemy_node):
-			continue
-		if enemy_node.global_position.distance_squared_to(global_position) > r_sq:
-			continue
-		var ec := enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
-		if ec != null:
-			ec.apply_element(ElementalComponent.Element.CRYO, 1.0, "pylon_pulse", true, self)
-			ec.apply_slow(0.40, 3.5)
-		var hc := enemy_node.get_node_or_null("HealthComponent") as HealthComponent
-		if hc != null:
-			hc.apply_superconduct_debuff(6.0)
-			hc.apply_elemental_damage(30.0, ElementalComponent.Element.CRYO, false, true, false, false, false, "pylon_cryo")
+	if EnemySpatialGrid != null:
+		for enemy_node in EnemySpatialGrid.query_radius(global_position, 160.0):
+			if enemy_node.global_position.distance_squared_to(global_position) > r_sq:
+				continue
+			var ec: ElementalComponent = null
+			var hc: HealthComponent = null
+			var enemy_base := enemy_node as BaseEnemy
+			if enemy_base != null:
+				if enemy_base._is_dying:
+					continue
+				ec = enemy_base.elemental_comp
+				hc = enemy_base.health_comp
+			elif enemy_node is TestEnemy:
+				var te := enemy_node as TestEnemy
+				ec = te.elemental_comp
+				hc = te.health_comp
+			else:
+				ec = enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
+				hc = enemy_node.get_node_or_null("HealthComponent") as HealthComponent
+
+			if ec != null:
+				ec.apply_element(ElementalComponent.Element.CRYO, 1.0, "pylon_pulse", true, self)
+				ec.apply_slow(0.40, 3.5)
+			if hc != null and is_instance_valid(enemy_node) and not enemy_node.is_queued_for_deletion() and (enemy_base == null or not enemy_base._is_dying):
+				hc.apply_superconduct_debuff(6.0)
+				hc.apply_elemental_damage(30.0, ElementalComponent.Element.CRYO, false, true, false, false, false, "pylon_cryo")
 
 	EventBus.reaction_triggered.emit(
 		global_position,
@@ -459,20 +500,32 @@ func _cryo_normal() -> void:
 
 func _cryo_ultimate() -> void:
 	var r_sq := 220.0 * 220.0
-	for enemy in _get_enemies():
-		var enemy_node := enemy as Node2D
-		if enemy_node == null or not is_instance_valid(enemy_node):
-			continue
-		if enemy_node.global_position.distance_squared_to(global_position) > r_sq:
-			continue
-		var ec := enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
-		if ec != null:
-			ec.apply_element(ElementalComponent.Element.CRYO, 2.0, "pylon_pulse", true, self)
-			ec.apply_freeze(2.5)
-		var hc := enemy_node.get_node_or_null("HealthComponent") as HealthComponent
-		if hc != null:
-			hc.next_lightning_double = true
-			hc.apply_elemental_damage(75.0, ElementalComponent.Element.CRYO, false, true, false, false, false, "absolute_zero")
+	if EnemySpatialGrid != null:
+		for enemy_node in EnemySpatialGrid.query_radius(global_position, 220.0):
+			if enemy_node.global_position.distance_squared_to(global_position) > r_sq:
+				continue
+			var ec: ElementalComponent = null
+			var hc: HealthComponent = null
+			var enemy_base := enemy_node as BaseEnemy
+			if enemy_base != null:
+				if enemy_base._is_dying:
+					continue
+				ec = enemy_base.elemental_comp
+				hc = enemy_base.health_comp
+			elif enemy_node is TestEnemy:
+				var te := enemy_node as TestEnemy
+				ec = te.elemental_comp
+				hc = te.health_comp
+			else:
+				ec = enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
+				hc = enemy_node.get_node_or_null("HealthComponent") as HealthComponent
+
+			if ec != null:
+				ec.apply_element(ElementalComponent.Element.CRYO, 2.0, "pylon_pulse", true, self)
+				ec.apply_freeze(2.5)
+			if hc != null and is_instance_valid(enemy_node) and not enemy_node.is_queued_for_deletion() and (enemy_base == null or not enemy_base._is_dying):
+				hc.next_lightning_double = true
+				hc.apply_elemental_damage(75.0, ElementalComponent.Element.CRYO, false, true, false, false, false, "absolute_zero")
 
 	EventBus.hitstop_requested.emit(0.08, 0.055)
 	EventBus.camera_shake_requested.emit(10.0, 0.25)
@@ -532,20 +585,33 @@ func _anemo_normal() -> void:
 	var pull_r_sq := pull_r * pull_r
 	var tree := get_tree()
 	if tree != null:
-		for enemy in tree.get_nodes_in_group("enemies"):
-			var enemy_node := enemy as Node2D
-			if enemy_node == null or not is_instance_valid(enemy_node):
-				continue
-			if enemy_node.global_position.distance_squared_to(global_position) > pull_r_sq:
-				continue
-			if not bool(enemy_node.get("is_dummy")):
-				var delta_vec := global_position - enemy_node.global_position
-				var dist := delta_vec.length()
-				if dist > 20.0:
-					enemy_node.global_position += (delta_vec / dist) * minf(dist - 16.0, 72.0)
-			var ec := enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
-			if ec != null:
-				ec.apply_element(ElementalComponent.Element.ANEMO, 1.0, "pylon_pulse", true, self)
+		if EnemySpatialGrid != null:
+			for enemy_node in EnemySpatialGrid.query_radius(global_position, pull_r):
+				if enemy_node.global_position.distance_squared_to(global_position) > pull_r_sq:
+					continue
+				var is_dummy_target := false
+				var ec: ElementalComponent = null
+				var enemy_base := enemy_node as BaseEnemy
+				if enemy_base != null:
+					if enemy_base._is_dying:
+						continue
+					is_dummy_target = enemy_base.is_dummy
+					ec = enemy_base.elemental_comp
+				elif enemy_node is TestEnemy:
+					var te := enemy_node as TestEnemy
+					is_dummy_target = te.is_dummy
+					ec = te.elemental_comp
+				else:
+					is_dummy_target = bool(enemy_node.get("is_dummy"))
+					ec = enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
+
+				if not is_dummy_target:
+					var delta_vec := global_position - enemy_node.global_position
+					var dist := delta_vec.length()
+					if dist > 20.0:
+						enemy_node.global_position += (delta_vec / dist) * minf(dist - 16.0, 72.0)
+				if ec != null:
+					ec.apply_element(ElementalComponent.Element.ANEMO, 1.0, "pylon_pulse", true, self)
 
 		for seed_node in tree.get_nodes_in_group("dendro_cores"):
 			var s := seed_node as Node2D
@@ -595,39 +661,62 @@ func _aoe_damage_and_element(
 	knockback_strength: float
 ) -> void:
 	var r_sq := radius * radius
-	for enemy in _get_enemies():
-		var enemy_node := enemy as Node2D
-		if enemy_node == null or not is_instance_valid(enemy_node):
-			continue
+	if EnemySpatialGrid == null:
+		return
+	for enemy_node in EnemySpatialGrid.query_radius(global_position, radius):
 		if enemy_node.global_position.distance_squared_to(global_position) > r_sq:
 			continue
-		var ec := enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
+		var ec: ElementalComponent = null
+		var hc: HealthComponent = null
+		var enemy_base := enemy_node as BaseEnemy
+		if enemy_base != null:
+			if enemy_base._is_dying:
+				continue
+			ec = enemy_base.elemental_comp
+			hc = enemy_base.health_comp
+		elif enemy_node is TestEnemy:
+			var te := enemy_node as TestEnemy
+			ec = te.elemental_comp
+			hc = te.health_comp
+		else:
+			ec = enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
+			hc = enemy_node.get_node_or_null("HealthComponent") as HealthComponent
+
 		if ec != null:
 			ec.apply_element(elem, gauge, "pylon_pulse", true, self)
-		if knockback_strength > 0.0 and enemy_node.has_method("apply_knockback"):
+		if knockback_strength > 0.0 and is_instance_valid(enemy_node) and not enemy_node.is_queued_for_deletion():
 			var delta_vec := enemy_node.global_position - global_position
 			var dir := delta_vec.normalized() if delta_vec.length_squared() > 0.01 else Vector2.RIGHT
-			enemy_node.call("apply_knockback", dir * knockback_strength)
-		if dmg > 0.0:
-			var hc := enemy_node.get_node_or_null("HealthComponent") as HealthComponent
-			if hc != null:
-				hc.apply_elemental_damage(dmg, elem, is_lightning, true, false, false, false, reaction_tag)
+			if enemy_base != null:
+				if not enemy_base._is_dying:
+					enemy_base.apply_knockback(dir * knockback_strength)
+			elif enemy_node is TestEnemy:
+				(enemy_node as TestEnemy).apply_knockback(dir * knockback_strength)
+			elif enemy_node.has_method("apply_knockback"):
+				enemy_node.call("apply_knockback", dir * knockback_strength)
+		if dmg > 0.0 and hc != null and is_instance_valid(enemy_node) and not enemy_node.is_queued_for_deletion() and (enemy_base == null or not enemy_base._is_dying):
+			hc.apply_elemental_damage(dmg, elem, is_lightning, true, false, false, false, reaction_tag)
 
 
 func _find_lunar_storm_target() -> Node2D:
+	if EnemySpatialGrid == null:
+		return null
 	var best_ec_target: Node2D = null
 	var best_ec_dist := INF
 	var closest_target: Node2D = null
 	var closest_dist := INF
-	for enemy in _get_enemies():
-		var enemy_node := enemy as Node2D
-		if enemy_node == null or not is_instance_valid(enemy_node):
-			continue
+	for enemy_node in EnemySpatialGrid.get_active_enemies():
 		var d := enemy_node.global_position.distance_squared_to(global_position)
 		if d < closest_dist:
 			closest_dist = d
 			closest_target = enemy_node
-		var ec := enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
+		var ec: ElementalComponent = null
+		if enemy_node is BaseEnemy:
+			ec = (enemy_node as BaseEnemy).elemental_comp
+		elif enemy_node is TestEnemy:
+			ec = (enemy_node as TestEnemy).elemental_comp
+		else:
+			ec = enemy_node.get_node_or_null("ElementalComponent") as ElementalComponent
 		if ec != null and (ec.has_aura(ElementalComponent.Element.HYDRO) or ec.has_aura(ElementalComponent.Element.ELECTRO)):
 			if d < best_ec_dist:
 				best_ec_dist = d
@@ -664,12 +753,9 @@ func _get_spawn_host() -> Node:
 
 
 func _get_enemies() -> Array:
-	if not is_inside_tree():
+	if not is_inside_tree() or EnemySpatialGrid == null:
 		return []
-	var tree := get_tree()
-	if tree == null:
-		return []
-	return tree.get_nodes_in_group("enemies")
+	return EnemySpatialGrid.get_active_enemies()
 
 
 static func spawn_wild_pylons(
