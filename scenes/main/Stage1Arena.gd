@@ -4,6 +4,7 @@ extends Node2D
 const ARENA_HALF_W: float = 900.0
 const ARENA_HALF_H: float = 600.0
 const ENEMY_SCENE: PackedScene = preload("res://scenes/enemies/TestEnemy.tscn")
+const DAMAGE_POPUP_SCRIPT_PATH: String = "res://scenes/world/DamagePopup.gd"
 const GRID_SHADER_PATH: String = "res://shaders/grid_bg.gdshader"
 
 @onready var player: Player = $Player
@@ -17,11 +18,13 @@ var _shake_phase: float = 0.0
 var _grid_backdrop: ColorRect = null
 var _grid_material: ShaderMaterial = null
 var _pulse_strength: float = 0.0
+var _object_pool: ObjectPool = null
 
 
 func _ready() -> void:
 	player.add_to_group("player")
 	_setup_grid_backdrop()
+	_setup_object_pools()
 	_build_arena_walls()
 	_spawn_initial_targets()
 	_spawn_wild_pylons()
@@ -143,22 +146,43 @@ func _on_debug_skip_requested() -> void:
 	_spawn_wild_pylons()
 
 
+func _setup_object_pools() -> void:
+	if _object_pool != null and is_instance_valid(_object_pool):
+		return
+	_object_pool = ObjectPool.new()
+	_object_pool.name = "ObjectPool"
+	add_child(_object_pool)
+	if ResourceLoader.exists(DAMAGE_POPUP_SCRIPT_PATH):
+		var popup_script := ResourceLoader.load(DAMAGE_POPUP_SCRIPT_PATH)
+		_object_pool.register_pool("damage_popup", popup_script, 16, self)
+
+
+func _acquire_popup() -> DamagePopup:
+	if _object_pool != null and is_instance_valid(_object_pool):
+		var p := _object_pool.acquire("damage_popup") as DamagePopup
+		if p != null:
+			return p
+	var fallback := DamagePopup.new()
+	add_child(fallback)
+	return fallback
+
+
 func _on_enemy_damaged(world_pos: Vector2, amount: float, is_lightning: bool, icd_applied: bool) -> void:
-	var popup := DamagePopup.new()
-	add_child(popup)
-	popup.setup(world_pos, amount, is_lightning, icd_applied)
+	var popup := _acquire_popup()
+	if popup != null:
+		popup.setup(world_pos, amount, is_lightning, icd_applied)
 
 
 func _on_reaction_triggered(world_pos: Vector2, _reaction_id: String, display_name: String, color: Color, _target: Node) -> void:
-	var popup := DamagePopup.new()
-	add_child(popup)
-	popup.setup_reaction(world_pos, display_name, color)
+	var popup := _acquire_popup()
+	if popup != null:
+		popup.setup_reaction(world_pos, display_name, color)
 
 
 func _on_lunar_bolt_struck(world_pos: Vector2, damage: float, is_crit: bool) -> void:
-	var popup := DamagePopup.new()
-	add_child(popup)
-	popup.setup_lunar(world_pos, damage, is_crit)
+	var popup := _acquire_popup()
+	if popup != null:
+		popup.setup_lunar(world_pos, damage, is_crit)
 
 
 func _on_camera_shake_requested(intensity: float, duration: float) -> void:

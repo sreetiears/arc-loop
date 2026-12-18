@@ -34,13 +34,25 @@ func register_pool(key: String, scene_or_script: Variant, prewarm_count: int = 0
 		node.set_meta("_pool_is_pooled", true)
 		node.set_meta("_pool_prewarming", true)
 		_attach_node_to_host(node, resolved_host)
-		if node.is_in_group("enemies") or node.is_in_group("enemy_projectiles"):
+		if (
+			node.is_in_group("enemies")
+			or node.is_in_group("enemy_projectiles")
+			or node.is_in_group("dendro_cores")
+			or node.is_in_group("fireballs")
+			or node is GrassSeed
+			or node is BouncingFireball
+			or node is DamagePopup
+		):
 			if node.has_method("on_pool_release"):
 				node.call("on_pool_release")
-			if node.is_in_group("enemies"):
-				node.remove_from_group("enemies")
-			if node.is_in_group("enemy_projectiles"):
-				node.remove_from_group("enemy_projectiles")
+		if node.is_in_group("enemies"):
+			node.remove_from_group("enemies")
+		if node.is_in_group("enemy_projectiles"):
+			node.remove_from_group("enemy_projectiles")
+		if node.is_in_group("dendro_cores"):
+			node.remove_from_group("dendro_cores")
+		if node.is_in_group("fireballs"):
+			node.remove_from_group("fireballs")
 		_deactivate_node(node)
 		node.remove_meta("_pool_prewarming")
 		var pooled_arr: Array = _pools[key]["pooled"]
