@@ -23,6 +23,43 @@ var _trail: Array[Vector2] = []
 var _burst_rings: Array[Dictionary] = []
 
 
+func reset_for_pool() -> void:
+	_velocity = Vector2.RIGHT * 240.0
+	_bounces_left = 2
+	_bounce_timer = 0.0
+	_contact_cooldown = 0.0
+	_age = 0.0
+	_done = false
+	_trail.clear()
+	_burst_rings.clear()
+	rotation = 0.0
+	scale = Vector2.ONE
+	modulate = Color.WHITE
+	queue_redraw()
+
+
+func on_pool_acquire() -> void:
+	reset_for_pool()
+	if is_inside_tree():
+		add_to_group("fireballs")
+		_resolve_arena_bounds()
+
+
+func on_pool_release() -> void:
+	reset_for_pool()
+	if is_in_group("fireballs"):
+		remove_from_group("fireballs")
+
+
+func _release_or_free() -> void:
+	if has_meta("_pool_owner") and has_meta("_pool_key"):
+		var pool := get_meta("_pool_owner") as ObjectPool
+		if pool != null and is_instance_valid(pool):
+			pool.release(str(get_meta("_pool_key")), self)
+			return
+	queue_free()
+
+
 func setup(origin: Vector2, initial_vel: Vector2, bounces_left: int = 2) -> void:
 	global_position = origin
 	_velocity = initial_vel if initial_vel.length_squared() > 1.0 else Vector2.RIGHT * 240.0
@@ -33,13 +70,17 @@ func setup(origin: Vector2, initial_vel: Vector2, bounces_left: int = 2) -> void
 	_done = false
 	_trail.clear()
 	_trail.append(origin)
+	_burst_rings.clear()
 	if is_inside_tree():
 		add_to_group("fireballs")
 		_resolve_arena_bounds()
+	queue_redraw()
 
 
 func _ready() -> void:
 	z_index = 9
+	if has_meta("_pool_prewarming"):
+		return
 	add_to_group("fireballs")
 	_resolve_arena_bounds()
 
@@ -77,7 +118,7 @@ func _process(delta: float) -> void:
 	if _done:
 		queue_redraw()
 		if _burst_rings.is_empty():
-			queue_free()
+			_release_or_free()
 		return
 
 	_age += delta

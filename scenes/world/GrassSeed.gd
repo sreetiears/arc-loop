@@ -14,6 +14,7 @@ const INK_COLOR: Color = Color(0.07, 0.06, 0.09, 1.0)
 const VFXManagerScript := preload("res://autoload/VFXManager.gd")
 
 static var _next_seq: int = 0
+static var _active_cores: Array[GrassSeed] = []
 
 var is_enhanced: bool = false
 var is_frost: bool = false
@@ -40,6 +41,64 @@ func _init() -> void:
 	_spawn_seq = _next_seq
 
 
+func reset_for_pool() -> void:
+	is_enhanced = false
+	is_frost = false
+	_age = 0.0
+	_auto_hyperbloom_delay = -1.0
+	_auto_hyperbloom_timer = -1.0
+	_is_homing = false
+	_exploded = false
+	_explode_fx_ttl = 0.0
+	_homing_elapsed = 0.0
+	_target = null
+	_flight_dir = Vector2.UP
+	_trail_points.clear()
+	_trail_spark_timer = 0.0
+	_ricochets_left = 0
+	_hit_target_ids.clear()
+	_ricochet_fx.clear()
+	rotation = 0.0
+	scale = Vector2.ONE
+	modulate = Color.WHITE
+	queue_redraw()
+
+
+func on_pool_acquire() -> void:
+	reset_for_pool()
+	_next_seq += 1
+	_spawn_seq = _next_seq
+	if is_inside_tree():
+		add_to_group("dendro_cores")
+		_register_active_core()
+		_enforce_world_cap()
+
+
+func on_pool_release() -> void:
+	reset_for_pool()
+	if is_in_group("dendro_cores"):
+		remove_from_group("dendro_cores")
+	_active_cores.erase(self)
+
+
+func _exit_tree() -> void:
+	_active_cores.erase(self)
+
+
+func _register_active_core() -> void:
+	if not _active_cores.has(self):
+		_active_cores.append(self)
+
+
+func _release_or_free() -> void:
+	if has_meta("_pool_owner") and has_meta("_pool_key"):
+		var pool := get_meta("_pool_owner") as ObjectPool
+		if pool != null and is_instance_valid(pool):
+			pool.release(str(get_meta("_pool_key")), self)
+			return
+	queue_free()
+
+
 func setup(origin: Vector2, p_is_enhanced: bool = false, p_is_frost: bool = false, auto_hyperbloom_delay: float = -1.0) -> void:
 	global_position = origin
 	is_enhanced = p_is_enhanced
@@ -58,38 +117,37 @@ func setup(origin: Vector2, p_is_enhanced: bool = false, p_is_frost: bool = fals
 	_hit_target_ids.clear()
 	_ricochet_fx.clear()
 	_trail_points.clear()
+	rotation = 0.0
+	scale = Vector2.ONE
+	modulate = Color.WHITE
 	if is_inside_tree():
 		add_to_group("dendro_cores")
+		_register_active_core()
 		_enforce_world_cap()
+	queue_redraw()
 
 
 func _ready() -> void:
 	z_index = 6
+	if has_meta("_pool_prewarming"):
+		return
 	add_to_group("dendro_cores")
+	_register_active_core()
 	_enforce_world_cap()
 
 
 func _enforce_world_cap() -> void:
-	var tree := get_tree()
-	if tree == null:
-		return
-	var cores := tree.get_nodes_in_group("dendro_cores")
-	if cores.size() <= MAX_WORLD_CORES:
-		return
-	var candidates: Array[Node] = []
-	for c in cores:
-		if c != self and is_instance_valid(c) and not c.is_queued_for_deletion():
-			candidates.append(c)
-	candidates.sort_custom(func(a: Node, b: Node) -> bool:
-		var seq_a := int(a.get("_spawn_seq")) if a.get("_spawn_seq") != null else 0
-		var seq_b := int(b.get("_spawn_seq")) if b.get("_spawn_seq") != null else 0
-		return seq_a < seq_b
-	)
-	var excess := cores.size() - MAX_WORLD_CORES
-	for i in range(mini(excess, candidates.size())):
-		var oldest := candidates[i]
+	while _active_cores.size() > MAX_WORLD_CORES:
+		var oldest := _active_cores.pop_front() as GrassSeed
+		if oldest == null or not is_instance_valid(oldest) or oldest.is_queued_for_deletion():
+			continue
+		if oldest == self:
+			_active_cores.append(self)
+			break
+		if oldest.has_meta("_pool_is_pooled") and bool(oldest.get_meta("_pool_is_pooled")):
+			continue
 		oldest.remove_from_group("dendro_cores")
-		oldest.queue_free()
+		oldest._release_or_free()
 
 
 func apply_pull(target_pos: Vector2, pull_speed: float, delta: float) -> void:
@@ -138,7 +196,7 @@ func _process(delta: float) -> void:
 		_explode_fx_ttl -= delta
 		queue_redraw()
 		if _explode_fx_ttl <= 0.0 and _ricochet_fx.is_empty():
-			queue_free()
+			_release_or_free()
 		return
 
 	if not _is_homing:
@@ -151,7 +209,8 @@ func _process(delta: float) -> void:
 				return
 		if _age >= MAX_LIFETIME:
 			remove_from_group("dendro_cores")
-			queue_free()
+			_active_cores.erase(self)
+			_release_or_free()
 			return
 	else:
 		_homing_elapsed += delta
@@ -286,6 +345,7 @@ func _explode() -> void:
 	_exploded = true
 	_explode_fx_ttl = 0.24
 	remove_from_group("dendro_cores")
+	_active_cores.erase(self)
 
 
 func _find_nearest_enemy(exclude_ids: Dictionary = {}, max_radius: float = INF) -> Node2D:
