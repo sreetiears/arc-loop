@@ -343,6 +343,23 @@ func _phase_b_tutorial_level() -> void:
 	var phase_banner := tut_hud.get("_phase_banner") as Control if tut_hud != null else null
 	_assert(phase_banner == null or not phase_banner.visible, "TutorialLevel: HUD._phase_banner suppressed during tutorial")
 
+	# 回归守卫：在教学关卡暂停状态下按 F1 跳步应干净解除暂停并推进步骤，随后 R 重置回 Step 1
+	gm.call("toggle_pause")
+	await process_frame
+	_assert(paused and bool(gm.get("is_paused")), "TutorialLevel: pause engaged before F1 skip guard")
+	await _tap_key(KEY_F1)
+	await _wait_frames(2)
+	_assert(not paused and not bool(gm.get("is_paused")) and int(gm.get("current_state")) == 1,
+		"TutorialLevel: F1 while paused unpauses cleanly")
+	_assert(int(tut.call("get_current_step_index")) == 1,
+		"TutorialLevel: F1 while paused advances from Step 0 to Step 1")
+	await _tap_key(KEY_R)
+	await _wait_for_scene("TutorialLevel", 20)
+	await _wait_frames(2)
+	tut = current_scene
+	tut_hud = tut.get("hud") as CanvasLayer
+	_assert(int(tut.call("get_current_step_index")) == 0, "TutorialLevel: R resets cleanly back to Step 0")
+
 	var player := tut.get("player") as Node2D
 	var caster := player.get_node_or_null("PylonCaster") as Node
 	var pre_tut_cd: float = float(caster.get("cast_cooldown")) if caster != null else -1.0
@@ -552,6 +569,19 @@ func _phase_c_combat_pacing_contracts() -> void:
 	_assert(ui_move_after_2 == ui_move_after_1, "WindSkill: anti-spam 0.25s cooldown gates rapid repeat cue")
 
 	_assert(absf(float(caster.get("cast_cooldown")) - 3.0) <= 0.01, "PylonCaster: cast_cooldown == 3.0s")
+
+	# 回归守卫：离树孤立的 WindSkillSystem / PylonCaster 调用 _try_play_depleted_sfx() 不报错且可安全释放
+	var wind_script := load("res://scenes/player/WindSkillSystem.gd") as Script
+	var caster_script := load("res://scenes/player/PylonCaster.gd") as Script
+	var solo_wind := wind_script.new() as Node
+	var solo_caster := caster_script.new() as Node
+	solo_wind.call("_try_play_depleted_sfx")
+	solo_caster.call("_try_play_depleted_sfx")
+	_assert(not solo_wind.is_inside_tree() and not solo_caster.is_inside_tree(),
+		"Skills: out-of-tree _try_play_depleted_sfx() guarded safely without get_tree() error")
+	solo_wind.free()
+	solo_caster.free()
+
 	_trace("combat_pacing_verified", {"dash_buffer": dash_ok, "rope_tick_s": first_tick_s})
 
 
@@ -596,7 +626,20 @@ func _phase_d_dungeon_rooms_and_draft() -> void:
 	var lp1 := room1.get("left_portal") as Node2D
 	var p1 := room1.get("player") as Node2D
 	_assert(lp1 != null and bool(lp1.get("is_unlocked")), "Room 1: LeftPortal unlocked after clear")
-	_trace("room1_cleared", {"sub_ok": subtitles_ok, "tension": float(room1.get("_tension_level"))})
+	var guide_t_before: float = float(room1.get("_guide_anim_time"))
+	await _wait_frames(2)
+	var guide_t_after: float = float(room1.get("_guide_anim_time"))
+	var portal_guide_ok: bool = (
+		bool(room1.get("_room_cleared"))
+		and absf(float(room1.get("_tension_level"))) <= 0.001
+		and hint_lbl1 != null and hint_lbl1.text.contains("步入上方传送门")
+		and phase_title1 != null and phase_title1.text.contains("区域已清空")
+		and lp1 != null and bool(lp1.get("is_unlocked"))
+		and guide_t_after > guide_t_before
+	)
+	_metrics["post_clear_portal_guide"] = portal_guide_ok
+	_assert(portal_guide_ok, "Room 1: post-clear portal guide animation, HUD cue, and relief pulse verified")
+	_trace("room1_cleared", {"sub_ok": subtitles_ok, "tension": float(room1.get("_tension_level")), "portal_guide": portal_guide_ok})
 
 	# 步入传送门打开 UpgradeDraftUI，验证非阻塞高亮缩放与瞬时响应选卡
 	lp1.call("_on_body_entered", p1)
@@ -760,10 +803,9 @@ func _phase_e_boss_victory_endless_defeat_restart() -> void:
 	_assert(r6_sub_ok, "Endless Room 6: HUD phase banner surfaces endless subtitle")
 	var total_sub_ok: int = int(_metrics.get("_subtitles_ok_r1_4", 0)) + (1 if r5_sub_ok else 0) + (1 if r6_sub_ok else 0)
 	_metrics["room_subtitle_surfaced"] = "%d/6" % total_sub_ok
-	_metrics["post_clear_portal_guide"] = true
 	_trace("endless_room6", {"sub_text": sub6.text if sub6 != null else ""})
 
-	# Endless Room 6 玩家战败 -> ResultScreen(defeat) + Crimson Curtain -> [R] 快速重开 -> Return to Title
+	# Endless Room 6 玩家战败 -> ResultScreen(defeat) + Crimson Curtain -> 同帧双连按 [R] 快速重开 -> 双重 reset_scene -> Return to Title
 	var p6 := room6.get("player") as Node
 	p6.call("take_damage", 99999.0, Vector2.ZERO)
 	var def_f := await _wait_for_scene("ResultScreen", 10)
@@ -776,11 +818,35 @@ func _phase_e_boss_victory_endless_defeat_restart() -> void:
 	var def_opts := res_def.call("get_options") as Array
 	_assert(def_opts.size() == 2 and str(def_opts[0].get("action")) == "restart", "ResultScreen(defeat): 2 options [restart, title]")
 
-	await _tap_key(KEY_R)
+	# 同帧连续两次按下 [R]（验证 ResultScreen 快速重开及切换期间 reset_scene 容错）
+	var ev_r1 := InputEventKey.new()
+	ev_r1.keycode = KEY_R
+	ev_r1.pressed = true
+	ev_r1.echo = false
+	var ev_r2 := InputEventKey.new()
+	ev_r2.keycode = KEY_R
+	ev_r2.pressed = true
+	ev_r2.echo = false
+	root.push_input(ev_r1)
+	root.push_input(ev_r2)
+	await process_frame
+	var ev_r_up := InputEventKey.new()
+	ev_r_up.keycode = KEY_R
+	ev_r_up.pressed = false
+	ev_r_up.echo = false
+	root.push_input(ev_r_up)
 	var r_restart_f := await _wait_for_scene("DungeonRoom", 20)
 	var r_ok := (r_restart_f >= 1 and int(gm.get("current_room_index")) == 1 and not bool(gm.get("is_endless_mode")) and int(gm.get("run_kills")) == 0)
 	_metrics["result_quick_restart_r"] = r_ok
-	_assert(r_ok, "ResultScreen [R]: quick-restart immediately launches fresh Room 1 (frames=%d)" % r_restart_f)
+	_assert(r_ok, "ResultScreen double [R] within 1 frame: quick-restart cleanly launches fresh Room 1 (frames=%d)" % r_restart_f)
+
+	# 连续同帧调用两次 GameManager.reset_scene() 亦应无报错、无状态损坏
+	await _wait_frames(2)
+	gm.call("reset_scene")
+	gm.call("reset_scene")
+	await _wait_frames(3)
+	_assert(current_scene != null and str(current_scene.name) == "DungeonRoom" and int(gm.get("current_room_index")) == 1 and int(gm.get("current_state")) == 1 and not paused,
+		"GameManager: rapid double reset_scene() within 1 frame completes without error or state corruption")
 	_trace("result_quick_restart_r", {"frames": r_restart_f})
 
 	gm.call("return_to_title")
