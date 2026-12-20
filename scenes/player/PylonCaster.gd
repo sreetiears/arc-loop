@@ -4,7 +4,7 @@ extends Node
 
 const PYLON_SCENE_PATH: String = "res://scenes/world/ElementalPylon.tscn"
 
-@export var cast_cooldown: float = 3.5
+@export var cast_cooldown: float = 3.0
 @export var max_player_pylons: int = 3
 
 var unlocked_elements: Array[int] = [
@@ -16,6 +16,7 @@ var unlocked_elements: Array[int] = [
 var current_index: int = 0
 var cooldown_timer: float = 0.0
 var placed_pylons: Array[ElementalPylon] = []
+var _depleted_sfx_cd: float = 0.0
 
 
 func _ready() -> void:
@@ -25,6 +26,8 @@ func _ready() -> void:
 func _physics_process(delta: float) -> void:
 	if cooldown_timer > 0.0:
 		cooldown_timer = maxf(0.0, cooldown_timer - delta)
+	if _depleted_sfx_cd > 0.0:
+		_depleted_sfx_cd = maxf(0.0, _depleted_sfx_cd - delta)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -47,7 +50,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		select_element_index(3)
 		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("cast_pylon"):
-		try_cast_pylon()
+		if event.is_echo():
+			return
+		if cooldown_timer > 0.0:
+			_try_play_depleted_sfx()
+		else:
+			try_cast_pylon()
 		get_viewport().set_input_as_handled()
 
 
@@ -118,6 +126,20 @@ func try_cast_pylon() -> ElementalPylon:
 	EventBus.pylon_cast.emit(pylon, elem, placed_pylons.size(), max_player_pylons)
 	EventBus.pylon_element_changed.emit(get_current_element())
 	return pylon
+
+
+func _try_play_depleted_sfx() -> void:
+	if _depleted_sfx_cd > 0.0:
+		return
+	if GameManager == null or GameManager.is_paused or GameManager.current_state != GameManager.GameState.PLAYING:
+		return
+	_depleted_sfx_cd = 0.25
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return
+	var am := tree.root.get_node_or_null("AudioManager")
+	if am != null and am.has_method("play_sfx"):
+		am.call("play_sfx", "ui_move", 0.68, -6.0)
 
 
 func _prune_placed_pylons() -> void:

@@ -22,6 +22,7 @@ var _press_elapsed: float = 0.0
 var _aim_dir: Vector2 = Vector2.RIGHT
 var _handled_press_frame: int = -1
 var _was_wind_pressed: bool = false
+var _depleted_sfx_cd: float = 0.0
 
 
 func _ready() -> void:
@@ -72,6 +73,9 @@ func _sync_charges() -> void:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("wind_skill"):
+		if event.is_echo():
+			return
+		var was_pressed := _was_wind_pressed
 		_was_wind_pressed = true
 		if _handled_press_frame >= 0 and (int(Engine.get_process_frames()) - _handled_press_frame) <= 1:
 			_handled_press_frame = -1
@@ -80,7 +84,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		if _is_pressing:
 			return
 		_sync_charges()
-		if charges <= 0 or GameManager.is_paused or GameManager.current_state != GameManager.GameState.PLAYING:
+		if GameManager.is_paused or GameManager.current_state != GameManager.GameState.PLAYING:
+			return
+		if charges <= 0:
+			if not was_pressed:
+				_try_play_depleted_sfx()
+			get_viewport().set_input_as_handled()
 			return
 		_is_pressing = true
 		_is_aiming = false
@@ -98,12 +107,16 @@ func _poll_wind_input() -> void:
 	var pressed_now := Input.is_action_pressed("wind_skill")
 	if pressed_now and not _was_wind_pressed:
 		_was_wind_pressed = true
-		if not _is_pressing and charges > 0 and not GameManager.is_paused and GameManager.current_state == GameManager.GameState.PLAYING:
-			_is_pressing = true
-			_is_aiming = false
-			_press_elapsed = 0.0
-			_aim_dir = _get_player_facing_dir()
-			_handled_press_frame = int(Engine.get_process_frames())
+		if not _is_pressing and not GameManager.is_paused and GameManager.current_state == GameManager.GameState.PLAYING:
+			if charges > 0:
+				_is_pressing = true
+				_is_aiming = false
+				_press_elapsed = 0.0
+				_aim_dir = _get_player_facing_dir()
+				_handled_press_frame = int(Engine.get_process_frames())
+			else:
+				_try_play_depleted_sfx()
+				_handled_press_frame = int(Engine.get_process_frames())
 	elif not pressed_now:
 		_was_wind_pressed = false
 		if _is_pressing:
@@ -123,6 +136,10 @@ func _process(delta: float) -> void:
 			_cancel_aim_and_restore()
 		return
 
+	var unscaled_delta := delta / maxf(0.05, Engine.time_scale)
+	if _depleted_sfx_cd > 0.0:
+		_depleted_sfx_cd = maxf(0.0, _depleted_sfx_cd - unscaled_delta)
+
 	_sync_charges()
 	_poll_wind_input()
 
@@ -138,7 +155,6 @@ func _process(delta: float) -> void:
 		cooldown_timer = 0.0
 
 	if _is_pressing:
-		var unscaled_delta := delta / maxf(0.05, Engine.time_scale)
 		_press_elapsed += unscaled_delta
 		if not _is_aiming and _press_elapsed >= hold_threshold:
 			_enter_hold_aim()
@@ -321,6 +337,20 @@ func _resolve_spawn_host() -> Node:
 	return p
 
 
+func _try_play_depleted_sfx() -> void:
+	if _depleted_sfx_cd > 0.0:
+		return
+	if GameManager == null or GameManager.is_paused or GameManager.current_state != GameManager.GameState.PLAYING:
+		return
+	_depleted_sfx_cd = 0.25
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return
+	var am := tree.root.get_node_or_null("AudioManager")
+	if am != null and am.has_method("play_sfx"):
+		am.call("play_sfx", "ui_move", 0.68, -6.0)
+
+
 func _draw() -> void:
 	if not _is_aiming:
 		return
@@ -342,3 +372,21 @@ func _draw() -> void:
 	var base_ang := _aim_dir.angle()
 	var snap_rad := deg_to_rad(snap_angle_deg)
 	draw_arc(Vector2.ZERO, 95.0, base_ang - snap_rad, base_ang + snap_rad, 16, Color(anemo_col.r, anemo_col.g, anemo_col.b, 0.28), 1.2)
+
+	# 预测飓风落点范围与路径引导箭标（匹配 WindField.vortex_radius）
+	var preview_radius := 135.0 * (1.4 if GameManager != null and GameManager.has_upgrade("wind_twin_vortex") else 1.0)
+	var target_center := _aim_dir * travel_distance
+	for frac: float in [0.54, 0.68, 0.82, 0.94]:
+		var c_pos: Vector2 = _aim_dir * (travel_distance * frac)
+		var chev := PackedVector2Array([
+			c_pos - _aim_dir * 7.0 + perp * 8.0,
+			c_pos + _aim_dir * 6.0,
+			c_pos - _aim_dir * 7.0 - perp * 8.0,
+		])
+		draw_polyline(chev, Color(anemo_col.r, anemo_col.g, anemo_col.b, 0.62), 2.0, true)
+
+	draw_circle(target_center, preview_radius, Color(anemo_col.r, anemo_col.g, anemo_col.b, 0.08))
+	draw_arc(target_center, preview_radius, 0.0, TAU, 40, Color(0.07, 0.06, 0.09, 0.35), 3.0, true)
+	draw_arc(target_center, preview_radius, 0.0, TAU, 40, Color(anemo_col.r, anemo_col.g, anemo_col.b, 0.65), 1.8, true)
+	draw_arc(target_center, preview_radius * 0.45, 0.0, TAU, 24, Color(anemo_col.r, anemo_col.g, anemo_col.b, 0.32), 1.2, true)
+	draw_circle(target_center, 4.0, Color(anemo_col.r, anemo_col.g, anemo_col.b, 0.85))
