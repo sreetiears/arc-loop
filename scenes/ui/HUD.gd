@@ -5,6 +5,7 @@ extends CanvasLayer
 const UI := preload("res://scenes/ui/UITheme.gd")
 const HudViewBuilderScript := preload("res://scenes/ui/hud/HudViewBuilder.gd")
 const HudPresentersScript := preload("res://scenes/ui/hud/HudPresenters.gd")
+const DungeonArenaBuilderScript := preload("res://scenes/main/dungeon/DungeonArenaBuilder.gd")
 
 var _status_panel: PanelContainer
 var _hp_frame: Panel
@@ -19,6 +20,11 @@ var _upgrade_row: HFlowContainer
 
 var _hint_banner: PanelContainer
 var _hint_label: Label
+
+var _phase_banner: PanelContainer
+var _phase_title_label: Label
+var _phase_sub_label: Label
+var _phase_tween: Tween = null
 
 var _boss_panel: VBoxContainer
 var _boss_name_label: Label
@@ -119,6 +125,15 @@ func _ready() -> void:
 	_refresh_all()
 
 
+func _exit_tree() -> void:
+	if _phase_tween != null and _phase_tween.is_valid():
+		_phase_tween.kill()
+		_phase_tween = null
+	if _streak_tween != null and _streak_tween.is_valid():
+		_streak_tween.kill()
+		_streak_tween = null
+
+
 func _process(delta: float) -> void:
 	if _rope_overheat_timer > 0.0 and not GameManager.is_paused:
 		_rope_overheat_timer = maxf(0.0, _rope_overheat_timer - delta)
@@ -172,8 +187,13 @@ func _input(event: InputEvent) -> void:
 
 
 func set_wave_info(wave_idx: int, total_waves: int) -> void:
-	_wave_idx = maxi(1, wave_idx)
-	_total_waves = maxi(1, total_waves)
+	var next_wave := maxi(1, wave_idx)
+	var next_total := maxi(1, total_waves)
+	var should_banner := next_wave > 1 and next_wave != _wave_idx
+	_wave_idx = next_wave
+	_total_waves = next_total
+	if should_banner and (GameManager == null or not GameManager.is_tutorial_mode):
+		show_phase_banner("第 %d / %d 波增援来袭" % [_wave_idx, _total_waves], "保持走位闭合天雷，留意剪线与护盾", UI.GOLD, 2.0)
 
 
 func set_tutorial_hint(text: String) -> void:
@@ -181,6 +201,54 @@ func set_tutorial_hint(text: String) -> void:
 		return
 	_hint_label.text = text
 	_hint_banner.visible = not text.is_empty()
+	_layout_phase_banner()
+
+
+func show_phase_banner(title: String, subtitle: String = "", accent: Color = UI.GOLD, duration: float = 2.0) -> void:
+	if GameManager != null and GameManager.is_tutorial_mode:
+		return
+	if _phase_banner == null or _phase_title_label == null or _phase_sub_label == null:
+		return
+	if _phase_tween != null and _phase_tween.is_valid():
+		_phase_tween.kill()
+
+	_phase_title_label.text = title
+	_phase_title_label.add_theme_color_override("font_color", accent)
+	_phase_sub_label.text = subtitle
+	_phase_sub_label.visible = not subtitle.is_empty()
+
+	var sb := _phase_banner.get_theme_stylebox("panel") as StyleBoxFlat
+	if sb != null:
+		sb.border_color = accent
+
+	_layout_phase_banner()
+	_phase_banner.visible = true
+	_phase_banner.modulate = Color(1.0, 1.0, 1.0, 0.0)
+	var hold := maxf(0.4, duration - 0.50)
+	_phase_tween = create_tween()
+	_phase_tween.tween_property(_phase_banner, "modulate:a", 1.0, 0.16).set_ease(Tween.EASE_OUT)
+	_phase_tween.tween_interval(hold)
+	_phase_tween.tween_property(_phase_banner, "modulate:a", 0.0, 0.34).set_ease(Tween.EASE_IN)
+	_phase_tween.tween_callback(_hide_phase_banner)
+
+
+func _hide_phase_banner() -> void:
+	if _phase_banner != null and is_instance_valid(_phase_banner):
+		_phase_banner.visible = false
+
+
+func _layout_phase_banner() -> void:
+	if _phase_banner == null:
+		return
+	var top_y := 92.0
+	if _hint_banner != null and _hint_banner.visible:
+		var hint_top := 92.0 if (_boss_panel != null and _boss_panel.visible) else 18.0
+		var hint_h := maxf(46.0, _hint_banner.size.y)
+		top_y = hint_top + hint_h + 14.0
+	elif _boss_panel != null and _boss_panel.visible:
+		top_y = _boss_panel.offset_bottom + 14.0
+	_phase_banner.offset_top = top_y
+	_phase_banner.offset_bottom = top_y
 
 
 func is_debug_panel_visible() -> bool:
@@ -235,9 +303,37 @@ func _on_room_loaded(room_index: int, room_name: String, is_boss: bool, is_endle
 	if not is_boss:
 		_boss_panel.visible = false
 	_refresh_upgrade_badges()
+	if GameManager != null and GameManager.is_tutorial_mode:
+		return
+	var subtitle := _resolve_room_subtitle(room_index)
+	var prefix := "无尽 · " if is_endless else ""
+	var accent := UI.BOSS_HP.lightened(0.25) if is_boss else UI.GOLD
+	show_phase_banner("%s%s" % [prefix, room_name], subtitle, accent, 2.0)
+
+
+func _resolve_room_subtitle(room_index: int) -> String:
+	var scene_node := get_parent()
+	if scene_node == null or not ("room_config" in scene_node):
+		var tree := get_tree()
+		scene_node = tree.current_scene if tree != null else null
+	if scene_node != null and is_instance_valid(scene_node) and "room_config" in scene_node:
+		var cfg: Variant = scene_node.get("room_config")
+		if cfg != null and "subtitle" in cfg:
+			var sub := str(cfg.get("subtitle"))
+			if not sub.is_empty():
+				return sub
+	if GameManager != null and room_index >= 1 and room_index <= 5:
+		var room_cfg := GameManager.load_room_config(room_index)
+		if room_cfg != null and not room_cfg.subtitle.is_empty():
+			return room_cfg.subtitle
+	var endless_cfg := DungeonArenaBuilderScript.build_endless_room_config(room_index)
+	return endless_cfg.subtitle if endless_cfg != null else ""
 
 
 func _on_room_cleared(_room_index: int) -> void:
+	if GameManager == null or not GameManager.is_tutorial_mode:
+		set_tutorial_hint("区域已清空 · 步入上方传送门选择强化")
+		show_phase_banner("区域已清空", "选择上方任意强化传送门继续突破", UI.OK, 2.0)
 	_refresh_all()
 
 
@@ -439,6 +535,8 @@ func _refresh_all() -> void:
 
 	if _hint_banner != null and _boss_panel != null:
 		_hint_banner.offset_top = 92.0 if _boss_panel.visible else 18.0
+	if _phase_banner != null and _phase_banner.visible:
+		_layout_phase_banner()
 
 	_refresh_skill_bar(player)
 	_refresh_audio_and_streak()

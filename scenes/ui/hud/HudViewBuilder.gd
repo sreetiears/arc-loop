@@ -180,6 +180,50 @@ static func build_ui(hud: CanvasLayer) -> void:
 	hint_banner.add_child(hint_label)
 	hud._hint_label = hint_label
 
+	# 3b. 阶段/房间副标题瞬态横幅（非教学模式，零碰撞）
+	var phase_banner := PanelContainer.new()
+	phase_banner.name = "PhaseBanner"
+	phase_banner.anchor_left = 0.5
+	phase_banner.anchor_right = 0.5
+	phase_banner.offset_left = 0.0
+	phase_banner.offset_top = 156.0
+	phase_banner.offset_right = 0.0
+	phase_banner.offset_bottom = 156.0
+	phase_banner.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	phase_banner.grow_vertical = Control.GROW_DIRECTION_END
+	phase_banner.visible = false
+	phase_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var phase_sb := StyleBoxFlat.new()
+	phase_sb.bg_color = Color(0.05, 0.045, 0.06, 0.84)
+	phase_sb.border_color = UI.GOLD
+	phase_sb.border_width_top = 1
+	phase_sb.border_width_bottom = 1
+	phase_sb.border_width_left = 0
+	phase_sb.border_width_right = 0
+	phase_sb.content_margin_left = 28.0
+	phase_sb.content_margin_right = 28.0
+	phase_sb.content_margin_top = 8.0
+	phase_sb.content_margin_bottom = 8.0
+	phase_banner.add_theme_stylebox_override("panel", phase_sb)
+	hud.add_child(phase_banner)
+	hud._phase_banner = phase_banner
+
+	var phase_vbox := VBoxContainer.new()
+	phase_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	phase_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	phase_vbox.add_theme_constant_override("separation", 2)
+	phase_banner.add_child(phase_vbox)
+
+	var phase_title_label := UI.make_label("", 18, UI.GOLD, 4, true)
+	phase_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	phase_vbox.add_child(phase_title_label)
+	hud._phase_title_label = phase_title_label
+
+	var phase_sub_label := UI.make_label("", 13, UI.TEXT, 3)
+	phase_sub_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	phase_vbox.add_child(phase_sub_label)
+	hud._phase_sub_label = phase_sub_label
+
 	# 4. 左下角技能槽 + 元素菱形指示器
 	var skill_panel := HBoxContainer.new()
 	skill_panel.name = "SkillPanel"

@@ -103,7 +103,7 @@ func refresh_audio_and_streak(hud: CanvasLayer) -> void:
 func refresh_skill_bar(hud: CanvasLayer, player: Node) -> void:
 	var active_elem := int(hud._loaded_element)
 	var q_cd := 0.0
-	var q_max_cd := 3.5
+	var q_max_cd := 3.0
 	var q_active := 0
 	var q_max := 3
 	var e_cd := 0.0
