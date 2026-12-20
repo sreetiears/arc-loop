@@ -24,6 +24,8 @@ var _card_title_labels: Array[Label] = []
 var _card_desc_labels: Array[Label] = []
 var _card_meta_labels: Array[Label] = []
 var _fade_tween: Tween = null
+var _card_tweens: Array[Tween] = [null, null, null]
+var _confirm_tween: Tween = null
 
 
 func _ready() -> void:
@@ -31,6 +33,20 @@ func _ready() -> void:
 	layer = 30
 	visible = false
 	_build_ui()
+
+
+func _exit_tree() -> void:
+	if _fade_tween != null and _fade_tween.is_valid():
+		_fade_tween.kill()
+		_fade_tween = null
+	if _confirm_tween != null and _confirm_tween.is_valid():
+		_confirm_tween.kill()
+		_confirm_tween = null
+	for i in range(_card_tweens.size()):
+		var tw := _card_tweens[i]
+		if tw != null and tw.is_valid():
+			tw.kill()
+		_card_tweens[i] = null
 
 
 func _input(event: InputEvent) -> void:
@@ -92,7 +108,7 @@ func open_draft(portal_category: String = "rope") -> void:
 		tree.paused = true
 
 	_populate_cards()
-	_refresh_card_highlights()
+	_refresh_card_highlights(false)
 	visible = true
 
 	if _root_vbox != null:
@@ -100,6 +116,7 @@ func open_draft(portal_category: String = "rope") -> void:
 			_fade_tween.kill()
 		_root_vbox.modulate.a = 0.0
 		_fade_tween = create_tween()
+		_fade_tween.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
 		_fade_tween.tween_property(_root_vbox, "modulate:a", 1.0, 0.18).set_ease(Tween.EASE_OUT)
 
 
@@ -108,7 +125,7 @@ func select_card(idx: int) -> void:
 		return
 	selected_index = clampi(idx, 0, current_cards.size() - 1)
 	_play_ui_sfx("ui_move")
-	_refresh_card_highlights()
+	_refresh_card_highlights(true)
 
 
 func select_and_confirm_index(idx: int) -> UpgradeData:
@@ -129,7 +146,9 @@ func confirm_selection() -> UpgradeData:
 			GameManager.advance_to_next_room()
 		return null
 
-	var chosen := current_cards[clampi(selected_index, 0, current_cards.size() - 1)]
+	var sel_idx := clampi(selected_index, 0, current_cards.size() - 1)
+	var chosen := current_cards[sel_idx]
+	_play_confirm_flash(sel_idx)
 	visible = false
 	GameManager.apply_upgrade(chosen)
 	upgrade_selected.emit(chosen)
@@ -339,15 +358,47 @@ func _populate_cards() -> void:
 			_card_panels[i].visible = false
 
 
-func _refresh_card_highlights() -> void:
+func _refresh_card_highlights(animate: bool = false) -> void:
 	for i in range(_card_panels.size()):
 		if i >= current_cards.size():
 			continue
+		var panel := _card_panels[i]
 		var upg := current_cards[i]
 		var is_sel := (i == selected_index)
-		_card_panels[i].add_theme_stylebox_override("panel", UI.card_style(is_sel, upg.accent_color))
+		panel.add_theme_stylebox_override("panel", UI.card_style(is_sel, upg.accent_color))
 		_card_title_labels[i].add_theme_color_override(
 			"font_color",
 			upg.accent_color.lerp(UI.TEXT, 0.35) if is_sel else UI.TEXT
 		)
-		_card_panels[i].modulate = Color.WHITE if is_sel else Color(1.0, 1.0, 1.0, 0.72)
+		panel.modulate = Color.WHITE if is_sel else Color(1.0, 1.0, 1.0, 0.72)
+		panel.pivot_offset = panel.size * 0.5
+		if i < _card_tweens.size() and _card_tweens[i] != null and _card_tweens[i].is_valid():
+			_card_tweens[i].kill()
+		var target_scale := Vector2(1.03, 1.03) if is_sel else Vector2.ONE
+		if animate:
+			if is_sel:
+				panel.scale = Vector2(1.055, 1.055)
+			var tw := create_tween()
+			tw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+			tw.tween_property(panel, "scale", target_scale, 0.12).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+			if i < _card_tweens.size():
+				_card_tweens[i] = tw
+		else:
+			panel.scale = target_scale
+
+
+func _play_confirm_flash(idx: int) -> void:
+	if idx < 0 or idx >= _card_panels.size():
+		return
+	var panel := _card_panels[idx]
+	if panel == null or not is_instance_valid(panel):
+		return
+	panel.pivot_offset = panel.size * 0.5
+	panel.scale = Vector2(1.06, 1.06)
+	panel.modulate = Color(1.38, 1.30, 1.12, 1.0)
+	if _confirm_tween != null and _confirm_tween.is_valid():
+		_confirm_tween.kill()
+	_confirm_tween = create_tween()
+	_confirm_tween.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	_confirm_tween.tween_property(panel, "scale", Vector2(1.03, 1.03), 0.12).set_ease(Tween.EASE_OUT)
+	_confirm_tween.parallel().tween_property(panel, "modulate", Color.WHITE, 0.12).set_ease(Tween.EASE_OUT)

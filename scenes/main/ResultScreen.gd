@@ -9,6 +9,8 @@ var _options: Array[Dictionary] = []
 var _option_panels: Array[PanelContainer] = []
 var _option_labels: Array[Label] = []
 var _grid_backdrop: ColorRect = null
+var _reveal_nodes: Array[CanvasItem] = []
+var _reveal_tween: Tween = null
 
 
 func _ready() -> void:
@@ -16,6 +18,13 @@ func _ready() -> void:
 	_build_options()
 	_build_ui()
 	_refresh_selection()
+	_play_entry_reveal()
+
+
+func _exit_tree() -> void:
+	if _reveal_tween != null and _reveal_tween.is_valid():
+		_reveal_tween.kill()
+		_reveal_tween = null
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -44,6 +53,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		if vp != null:
 			vp.set_input_as_handled()
 		confirm_current()
+	elif key_ev.is_action_pressed("reset_arena") or key_ev.keycode == KEY_R:
+		if vp != null:
+			vp.set_input_as_handled()
+		_play_ui_sfx("ui_confirm")
+		GameManager.start_new_run()
 
 
 func get_options() -> Array[Dictionary]:
@@ -129,6 +143,7 @@ func _build_ui() -> void:
 	center_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	center_vbox.add_theme_constant_override("separation", 12)
 	add_child(center_vbox)
+	_reveal_nodes.clear()
 
 	var header := UI.make_label(
 		"回路闭合" if GameManager.run_victory else "回路中断",
@@ -139,10 +154,12 @@ func _build_ui() -> void:
 	)
 	header.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	center_vbox.add_child(header)
+	_reveal_nodes.append(header)
 
 	var eng_sub := UI.make_label("VICTORY" if GameManager.run_victory else "RUN TERMINATED", 14, UI.TEXT_FAINT)
 	eng_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	center_vbox.add_child(eng_sub)
+	_reveal_nodes.append(eng_sub)
 
 	var sub := UI.make_label(
 		"谐振核心已崩解，无尽回廊现已解锁！" if GameManager.run_victory else "电弧过载熄灭，调整构筑再次挑战！",
@@ -151,6 +168,7 @@ func _build_ui() -> void:
 	)
 	sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	center_vbox.add_child(sub)
+	_reveal_nodes.append(sub)
 
 	center_vbox.add_child(UI.make_divider(420.0))
 
@@ -159,6 +177,7 @@ func _build_ui() -> void:
 	stats_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	stats_panel.add_theme_stylebox_override("panel", UI.panel_style(UI.PANEL, UI.FRAME_DIM, 1, 16.0))
 	center_vbox.add_child(stats_panel)
+	_reveal_nodes.append(stats_panel)
 
 	var stats_grid := GridContainer.new()
 	stats_grid.columns = 2
@@ -190,6 +209,7 @@ func _build_ui() -> void:
 	upg_flow.add_theme_constant_override("h_separation", 6)
 	upg_flow.add_theme_constant_override("v_separation", 6)
 	center_vbox.add_child(upg_flow)
+	_reveal_nodes.append(upg_flow)
 
 	var seen: Dictionary = {}
 	var has_upg := false
@@ -212,6 +232,7 @@ func _build_ui() -> void:
 		btn_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		center_vbox.add_child(btn_panel)
 		_option_panels.append(btn_panel)
+		_reveal_nodes.append(btn_panel)
 
 		var lbl := UI.make_label(str(opt["label"]), 18, UI.TEXT_DIM, 3, true)
 		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -219,9 +240,26 @@ func _build_ui() -> void:
 		btn_panel.add_child(lbl)
 		_option_labels.append(lbl)
 
-	var nav_hint := UI.make_hint_row([["W/S", "选择"], ["Space", "确认"]])
+	var nav_hint := UI.make_hint_row([["W/S", "选择"], ["Space", "确认"], ["R", "重开"]])
 	nav_hint.alignment = BoxContainer.ALIGNMENT_CENTER
 	center_vbox.add_child(nav_hint)
+	_reveal_nodes.append(nav_hint)
+
+
+func _play_entry_reveal() -> void:
+	if _reveal_nodes.is_empty():
+		return
+	if _reveal_tween != null and _reveal_tween.is_valid():
+		_reveal_tween.kill()
+	_reveal_tween = create_tween()
+	var count := _reveal_nodes.size()
+	var stagger_step := 0.28 / float(maxi(1, count - 1)) if count > 1 else 0.0
+	for i in range(count):
+		var item := _reveal_nodes[i]
+		if item == null or not is_instance_valid(item):
+			continue
+		item.modulate.a = 0.0
+		_reveal_tween.parallel().tween_property(item, "modulate:a", 1.0, 0.16).set_delay(float(i) * stagger_step).set_ease(Tween.EASE_OUT)
 
 
 func _refresh_selection() -> void:
