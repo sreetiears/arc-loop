@@ -5,6 +5,7 @@ const TITLE_SCENE_PATH: String = "res://scenes/main/TitleScreen.tscn"
 const DUNGEON_SCENE_PATH: String = "res://scenes/main/DungeonRoom.tscn"
 const RESULT_SCENE_PATH: String = "res://scenes/main/ResultScreen.tscn"
 const SANDBOX_SCENE_PATH: String = "res://scenes/main/Stage1Arena.tscn"
+const TUTORIAL_SCENE_PATH: String = "res://scenes/main/TutorialLevel.tscn"
 const SETTINGS_PATH: String = "user://settings.cfg"
 
 const ROOM_CONFIG_PATHS: Dictionary = {
@@ -59,6 +60,7 @@ var is_paused: bool = false
 var current_room_index: int = 1
 var start_room_index: int = 1
 var is_endless_mode: bool = false
+var is_tutorial_mode: bool = false
 var endless_unlocked: bool = false
 var run_victory: bool = false
 var run_elapsed_sec: float = 0.0
@@ -135,6 +137,7 @@ func set_game_state(new_state: GameState) -> void:
 func start_new_run(start_room: int = 1, endless: bool = false) -> void:
 	_reset_runtime_flags()
 	reset_run_upgrades()
+	is_tutorial_mode = false
 	suppress_next_room_heal = false
 	start_room_index = maxi(1, start_room)
 	current_room_index = start_room_index
@@ -174,6 +177,7 @@ func enter_endless_mode() -> void:
 func enter_sandbox() -> void:
 	_reset_runtime_flags()
 	reset_run_upgrades()
+	is_tutorial_mode = false
 	run_loops = 0
 	run_player_hp = -1.0
 	suppress_next_room_heal = false
@@ -182,8 +186,25 @@ func enter_sandbox() -> void:
 	_change_scene(SANDBOX_SCENE_PATH)
 
 
+func enter_tutorial() -> void:
+	_reset_runtime_flags()
+	reset_run_upgrades()
+	is_tutorial_mode = true
+	is_endless_mode = false
+	suppress_next_room_heal = false
+	run_loops = 0
+	run_kills = 0
+	run_reactions = 0
+	run_elapsed_sec = 0.0
+	run_player_hp = -1.0
+	_reset_audio_run_state()
+	set_game_state(GameState.PLAYING)
+	_change_scene(TUTORIAL_SCENE_PATH)
+
+
 func finish_run(victory: bool) -> void:
 	_reset_runtime_flags()
+	is_tutorial_mode = false
 	suppress_next_room_heal = false
 	run_victory = victory
 	if victory:
@@ -195,6 +216,7 @@ func finish_run(victory: bool) -> void:
 func return_to_title() -> void:
 	_reset_runtime_flags()
 	reset_run_upgrades()
+	is_tutorial_mode = false
 	run_loops = 0
 	run_player_hp = -1.0
 	suppress_next_room_heal = false

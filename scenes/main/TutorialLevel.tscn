@@ -1,0 +1,46 @@
+[gd_scene load_steps=9 format=3]
+
+[ext_resource type="Script" path="res://scenes/main/TutorialLevel.gd" id="1_tutorial"]
+[ext_resource type="Script" path="res://components/ObjectPool.gd" id="2_pool"]
+[ext_resource type="PackedScene" path="res://scenes/player/Player.tscn" id="3_player"]
+[ext_resource type="PackedScene" path="res://scenes/world/RoomPortal.tscn" id="4_portal"]
+[ext_resource type="PackedScene" path="res://scenes/ui/HUD.tscn" id="5_hud"]
+[ext_resource type="Script" path="res://scenes/ui/TutorialOverlay.gd" id="6_overlay"]
+
+[sub_resource type="Environment" id="Environment_neon"]
+background_mode = 3
+glow_enabled = false
+glow_intensity = 0.0
+glow_strength = 0.0
+glow_bloom = 0.0
+glow_hdr_threshold = 1.15
+
+[node name="TutorialLevel" type="Node2D"]
+script = ExtResource("1_tutorial")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_neon")
+
+[node name="Camera2D" type="Camera2D" parent="."]
+zoom = Vector2(0.82, 0.82)
+
+[node name="ObjectPool" type="Node" parent="."]
+script = ExtResource("2_pool")
+
+[node name="ObstaclesLayer" type="Node2D" parent="."]
+
+[node name="LeftPortal" parent="." instance=ExtResource("4_portal")]
+position = Vector2(-260, -340)
+portal_type = "tutorial_start_run"
+
+[node name="RightPortal" parent="." instance=ExtResource("4_portal")]
+position = Vector2(260, -340)
+portal_type = "tutorial_title"
+
+[node name="Player" parent="." instance=ExtResource("3_player")]
+position = Vector2(0, 200)
+
+[node name="HUD" parent="." instance=ExtResource("5_hud")]
+
+[node name="TutorialOverlay" type="CanvasLayer" parent="."]
+script = ExtResource("6_overlay")
