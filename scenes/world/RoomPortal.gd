@@ -9,6 +9,9 @@ const UNLOCK_MOTE_COUNT: int = 7
 
 @export var portal_type: String = "rope"
 @export var portal_radius: float = 44.0
+@export var custom_title: String = ""
+@export var custom_unlocked_sub: String = ""
+@export var custom_locked_sub: String = ""
 
 var is_unlocked: bool = false
 var _triggered: bool = false
@@ -69,6 +72,13 @@ func setup(p_portal_type: String, p_pos: Vector2) -> void:
 	global_position = p_pos
 	_ensure_children()
 	lock()
+	_refresh_visuals()
+
+
+func set_custom_labels(p_title: String, p_unlocked_sub: String = "", p_locked_sub: String = "") -> void:
+	custom_title = p_title
+	custom_unlocked_sub = p_unlocked_sub
+	custom_locked_sub = p_locked_sub
 	_refresh_visuals()
 
 
@@ -140,7 +150,7 @@ func _trigger_unlock_ceremony() -> void:
 
 
 func get_accent_color() -> Color:
-	if portal_type == "rope":
+	if portal_type == "rope" or portal_type == "tutorial_start_run":
 		return Color(0.88, 0.72, 0.36, 1.0)
 	return Color(0.36, 0.78, 0.62, 1.0)
 
@@ -183,7 +193,9 @@ func _ensure_children() -> void:
 func _refresh_visuals() -> void:
 	var accent := get_accent_color()
 	if _title_label != null:
-		if portal_type == "rope":
+		if not custom_title.is_empty():
+			_title_label.text = custom_title
+		elif portal_type == "rope":
 			_title_label.text = "雷绳分支门"
 		else:
 			_title_label.text = "元素 · 风场分支门"
@@ -192,10 +204,10 @@ func _refresh_visuals() -> void:
 
 	if _sub_label != null:
 		if is_unlocked:
-			_sub_label.text = "步入开启强化三选一"
+			_sub_label.text = custom_unlocked_sub if not custom_unlocked_sub.is_empty() else "步入开启强化三选一"
 			_sub_label.add_theme_color_override("font_color", Color(0.94, 0.90, 0.82, 0.95))
 		else:
-			_sub_label.text = "[锁定] 击败本室敌人后解锁"
+			_sub_label.text = custom_locked_sub if not custom_locked_sub.is_empty() else "[锁定] 击败本室敌人后解锁"
 			_sub_label.add_theme_color_override("font_color", Color(0.58, 0.54, 0.48, 0.72))
 
 
