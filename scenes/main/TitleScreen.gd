@@ -68,6 +68,8 @@ func confirm_current() -> void:
 			GameManager.enter_endless_mode()
 		2:
 			GameManager.enter_sandbox()
+		3:
+			GameManager.enter_tutorial()
 
 
 func _play_ui_sfx(sfx_id: String) -> void:
@@ -116,9 +118,9 @@ func _build_ui() -> void:
 	left_vbox.anchor_top = 0.5
 	left_vbox.anchor_bottom = 0.5
 	left_vbox.offset_left = 96.0
-	left_vbox.offset_top = -250.0
+	left_vbox.offset_top = -270.0
 	left_vbox.offset_right = 656.0
-	left_vbox.offset_bottom = 250.0
+	left_vbox.offset_bottom = 270.0
 	left_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
 	left_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	left_vbox.add_theme_constant_override("separation", 10)
@@ -141,11 +143,11 @@ func _build_ui() -> void:
 	left_vbox.add_child(sub_lbl)
 
 	var spacer := Control.new()
-	spacer.custom_minimum_size = Vector2(0.0, 20.0)
+	spacer.custom_minimum_size = Vector2(0.0, 14.0)
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	left_vbox.add_child(spacer)
 
-	for i in range(3):
+	for i in range(4):
 		var panel := PanelContainer.new()
 		panel.custom_minimum_size = Vector2(440.0, 46.0)
 		panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
@@ -243,6 +245,7 @@ func _refresh_menu() -> void:
 		"开始冒险      ‹ Room %d / 5 ›" % selected_start_room,
 		"无尽模式   %s" % endless_tag,
 		"自由训练场",
+		"新手教学      ·   交互式上手试炼",
 	]
 
 	for i in range(_menu_panels.size()):

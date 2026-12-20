@@ -379,7 +379,10 @@ func _execute_pause_option(idx: int) -> void:
 		0:
 			GameManager.toggle_pause()
 		1:
-			GameManager.start_new_run(GameManager.start_room_index, GameManager.is_endless_mode)
+			if GameManager.is_tutorial_mode:
+				GameManager.enter_tutorial()
+			else:
+				GameManager.start_new_run(GameManager.start_room_index, GameManager.is_endless_mode)
 		2:
 			GameManager.return_to_title()
 
@@ -415,7 +418,10 @@ func _refresh_all() -> void:
 		var prefix := "无尽 · " if _is_endless else ""
 		_room_label.text = "%s%s" % [prefix, _room_name]
 	if _wave_label != null:
-		_wave_label.text = "首领战" if _is_boss_room else "第 %d/%d 波" % [_wave_idx, _total_waves]
+		if GameManager != null and GameManager.is_tutorial_mode:
+			_wave_label.text = "教学 %d/%d" % [_wave_idx, _total_waves]
+		else:
+			_wave_label.text = "首领战" if _is_boss_room else "第 %d/%d 波" % [_wave_idx, _total_waves]
 
 	var alive_enemies := 0
 	if tree != null:
