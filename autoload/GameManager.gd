@@ -7,6 +7,10 @@ const RESULT_SCENE_PATH: String = "res://scenes/main/ResultScreen.tscn"
 const SANDBOX_SCENE_PATH: String = "res://scenes/main/Stage1Arena.tscn"
 const TUTORIAL_SCENE_PATH: String = "res://scenes/main/TutorialLevel.tscn"
 const SETTINGS_PATH: String = "user://settings.cfg"
+const CURTAIN_COLOR_NORMAL: Color = Color(0.035, 0.030, 0.040, 1.0)
+const CURTAIN_COLOR_VICTORY: Color = Color(0.84, 0.67, 0.38, 0.85)
+const CURTAIN_COLOR_DEFEAT: Color = Color(0.64, 0.14, 0.16, 0.85)
+const CURTAIN_FADE_DURATION: float = 0.24
 
 const ROOM_CONFIG_PATHS: Dictionary = {
 	1: "res://resources/data/rooms/room_1.tres",
@@ -79,12 +83,16 @@ var _hitstop_token: int = 0
 var _slowmo_active: bool = false
 var _slowmo_scale: float = 1.0
 var _hitstop_active: bool = false
+var _transition_layer: CanvasLayer = null
+var _transition_curtain: ColorRect = null
+var _transition_tween: Tween = null
 
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_load_user_settings()
 	_register_input_actions()
+	_ensure_transition_curtain()
 	EventBus.hitstop_requested.connect(_on_hitstop_requested)
 	EventBus.enemy_killed.connect(_on_enemy_killed)
 	EventBus.reaction_triggered.connect(_on_reaction_triggered)
@@ -97,6 +105,9 @@ func _process(delta: float) -> void:
 
 
 func _exit_tree() -> void:
+	if _transition_tween != null and _transition_tween.is_valid():
+		_transition_tween.kill()
+		_transition_tween = null
 	Engine.time_scale = 1.0
 	if get_tree() != null:
 		get_tree().paused = false
@@ -210,7 +221,7 @@ func finish_run(victory: bool) -> void:
 	if victory:
 		endless_unlocked = true
 	set_game_state(GameState.RESULT)
-	_change_scene(RESULT_SCENE_PATH)
+	_change_scene(RESULT_SCENE_PATH, CURTAIN_COLOR_VICTORY if victory else CURTAIN_COLOR_DEFEAT)
 
 
 func return_to_title() -> void:
@@ -303,6 +314,7 @@ func reset_scene() -> void:
 		if cur_scene != null and cur_scene.scene_file_path == DUNGEON_SCENE_PATH:
 			suppress_next_room_heal = true
 		tree.reload_current_scene()
+		_play_transition_curtain(CURTAIN_COLOR_NORMAL)
 
 
 func _reset_runtime_flags() -> void:
@@ -316,14 +328,54 @@ func _reset_runtime_flags() -> void:
 		get_tree().paused = false
 
 
-func _change_scene(scene_path: String) -> void:
+func _change_scene(scene_path: String, curtain_color: Color = CURTAIN_COLOR_NORMAL) -> void:
 	var tree := get_tree()
 	if tree == null:
 		return
 	if ResourceLoader.exists(scene_path):
 		tree.change_scene_to_file(scene_path)
+		_play_transition_curtain(curtain_color)
 	else:
 		push_warning("[GameManager] Scene not found: %s" % scene_path)
+
+
+func _ensure_transition_curtain() -> void:
+	if _transition_layer != null and is_instance_valid(_transition_layer) and _transition_curtain != null and is_instance_valid(_transition_curtain):
+		return
+	_transition_layer = CanvasLayer.new()
+	_transition_layer.name = "TransitionCurtainLayer"
+	_transition_layer.layer = 100
+	_transition_layer.process_mode = Node.PROCESS_MODE_ALWAYS
+	_transition_layer.visible = false
+	add_child(_transition_layer)
+
+	_transition_curtain = ColorRect.new()
+	_transition_curtain.name = "TransitionCurtain"
+	_transition_curtain.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_transition_curtain.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_transition_curtain.focus_mode = Control.FOCUS_NONE
+	_transition_curtain.color = CURTAIN_COLOR_NORMAL
+	_transition_layer.add_child(_transition_curtain)
+
+
+func _play_transition_curtain(tint: Color = CURTAIN_COLOR_NORMAL) -> void:
+	if not is_inside_tree():
+		return
+	_ensure_transition_curtain()
+	if _transition_tween != null and _transition_tween.is_valid():
+		_transition_tween.kill()
+	_transition_curtain.color = tint
+	_transition_curtain.modulate = Color(1.0, 1.0, 1.0, 1.0)
+	_transition_layer.visible = true
+	_transition_tween = create_tween()
+	_transition_tween.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+	_transition_tween.tween_property(_transition_curtain, "modulate:a", 0.0, CURTAIN_FADE_DURATION).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+	_transition_tween.tween_callback(_hide_transition_curtain)
+
+
+func _hide_transition_curtain() -> void:
+	if _transition_layer != null and is_instance_valid(_transition_layer):
+		_transition_layer.visible = false
 
 
 func _on_enemy_killed(_world_pos: Vector2) -> void:
