@@ -241,11 +241,14 @@ func _refresh_menu() -> void:
 	var room_title := room_cfg.room_name if room_cfg != null else "Room %d" % selected_start_room
 	var endless_tag := "[已通关解锁]" if GameManager.endless_unlocked else "[自由挑战]"
 
+	var is_first_play := (GameManager.best_room_reached <= 1 and not GameManager.endless_unlocked)
+	var tutorial_text := "新手教学   ·  交互试炼 · 推荐首玩" if is_first_play else "新手教学      ·   交互式上手试炼"
+
 	var texts := [
 		"开始冒险      ‹ Room %d / 5 ›" % selected_start_room,
 		"无尽模式   %s" % endless_tag,
 		"自由训练场",
-		"新手教学      ·   交互式上手试炼",
+		tutorial_text,
 	]
 
 	for i in range(_menu_panels.size()):
@@ -256,7 +259,18 @@ func _refresh_menu() -> void:
 		_menu_panels[i].add_theme_stylebox_override("panel", UI.band_style(is_sel))
 
 	if _room_hint_label != null:
-		_room_hint_label.text = "起始关卡: %s" % room_title
+		match selected_menu_idx:
+			0:
+				_room_hint_label.text = "起始关卡: %s" % room_title
+			1:
+				var endless_desc := "已通关解锁 · 6层起连续递增波次与循环Boss" if GameManager.endless_unlocked else "自由挑战 · 通关Room 5正式解锁（当前可提前试玩）"
+				_room_hint_label.text = "无尽模式: %s" % endless_desc
+			2:
+				_room_hint_label.text = "自由训练: 零压力召唤元素桩、木桩与Boss，演练元素反应连携"
+			3:
+				_room_hint_label.text = "新手教学: 移动画圈 -> 闭合落雷 -> 造桩连线 -> 飓风扩散 -> 实战"
+			_:
+				_room_hint_label.text = "起始关卡: %s" % room_title
 
 	if _record_badge_label != null:
 		var show_badge := (GameManager.best_room_reached > 1 or GameManager.endless_unlocked)
