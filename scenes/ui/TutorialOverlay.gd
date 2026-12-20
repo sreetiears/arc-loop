@@ -179,6 +179,17 @@ func set_step_data(
 	_rebuild_keycaps(key_hints)
 	_refresh_checklist(step_idx, step_titles, completed_count)
 
+	if _toast_tween != null and _toast_tween.is_valid():
+		_toast_tween.kill()
+		_toast_tween = null
+	if _toast_panel != null and _toast_panel.visible:
+		_toast_tween = create_tween()
+		_toast_tween.tween_property(_toast_panel, "modulate:a", 0.0, 0.10)
+		_toast_tween.tween_callback(func() -> void:
+			if _toast_panel != null and is_instance_valid(_toast_panel):
+				_toast_panel.visible = false
+		)
+
 
 func update_progress(progress_text: String, instruction_override: String = "") -> void:
 	if _progress_label != null:
@@ -203,9 +214,9 @@ func show_step_cleared(banner_text: String) -> void:
 	_toast_panel.scale = Vector2(1.08, 1.08)
 
 	_toast_tween = create_tween()
-	_toast_tween.tween_property(_toast_panel, "scale", Vector2.ONE, 0.16).set_ease(Tween.EASE_OUT)
-	_toast_tween.tween_interval(1.0)
-	_toast_tween.tween_property(_toast_panel, "modulate:a", 0.0, 0.35)
+	_toast_tween.tween_property(_toast_panel, "scale", Vector2.ONE, 0.14).set_ease(Tween.EASE_OUT)
+	_toast_tween.tween_interval(0.55)
+	_toast_tween.tween_property(_toast_panel, "modulate:a", 0.0, 0.20)
 	_toast_tween.tween_callback(func() -> void:
 		if _toast_panel != null and is_instance_valid(_toast_panel):
 			_toast_panel.visible = false

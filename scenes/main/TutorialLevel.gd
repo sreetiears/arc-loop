@@ -16,7 +16,8 @@ const TutorialFloorGuide := preload("res://scenes/main/tutorial/TutorialFloorGui
 const TutorialOverlayScript := preload("res://scenes/ui/TutorialOverlay.gd")
 
 const TOTAL_STEPS: int = 6
-const STEP_TRANSITION_DELAY: float = 0.85
+const STEP_TRANSITION_DELAY: float = 0.95
+const STEP5_TRANSITION_DELAY: float = 1.35
 const STEP_TITLES: Array[String] = [
 	"雷绳持续电击",
 	"冲刺与画圈落雷",
@@ -95,6 +96,7 @@ var _world_guide_labels: Array[Label] = []
 var _step_entities: Array[Node] = []
 var _step3_hydro_pylon: ElementalPylon = null
 var _step3_hydro_label: Label = null
+var _saved_pylon_cast_cooldown: float = -1.0
 
 
 func _ready() -> void:
@@ -110,6 +112,9 @@ func _ready() -> void:
 		player.global_position = Vector2(0.0, 200.0)
 		player.current_health = player.max_health
 		EventBus.player_health_changed.emit(player.current_health, player.max_health)
+		var init_caster := player.get_node_or_null("PylonCaster") as PylonCaster
+		if init_caster != null:
+			_saved_pylon_cast_cooldown = init_caster.cast_cooldown
 
 	_setup_grid_backdrop()
 	_setup_object_pools()
@@ -340,6 +345,9 @@ func _enter_step(step_idx: int) -> void:
 		5:
 			_setup_step_6_combat_trial()
 
+	if _current_step > 0 and player != null and is_instance_valid(player):
+		_trigger_grid_pulse(player.global_position, 0.55)
+
 	queue_redraw()
 
 
@@ -429,6 +437,8 @@ func _setup_step_4_cast_pylon_and_bridge() -> void:
 	if player != null and is_instance_valid(player):
 		var caster := player.get_node_or_null("PylonCaster") as PylonCaster
 		if caster != null:
+			if _saved_pylon_cast_cooldown < 0.0:
+				_saved_pylon_cast_cooldown = caster.cast_cooldown
 			caster.cast_cooldown = 1.2
 			caster.cooldown_timer = 0.0
 			caster.select_element_index(3) # DENDRO，与野生水桩组成「超绽放流水线」
@@ -500,7 +510,7 @@ func _setup_step_6_combat_trial() -> void:
 		)
 
 
-func _complete_current_step(toast_text: String) -> void:
+func _complete_current_step(toast_text: String, delay_override: float = -1.0) -> void:
 	if _step_completed or _tutorial_finished:
 		return
 	_step_completed = true
@@ -508,7 +518,7 @@ func _complete_current_step(toast_text: String) -> void:
 	_play_sfx("portal_unlock", 1.15)
 	if tutorial_overlay != null:
 		tutorial_overlay.show_step_cleared(toast_text)
-	_step_transition_timer = STEP_TRANSITION_DELAY
+	_step_transition_timer = delay_override if delay_override > 0.0 else STEP_TRANSITION_DELAY
 
 
 func _finish_tutorial() -> void:
@@ -592,6 +602,13 @@ func _on_pylon_charged(pylon: Node, _charges: int, _max_charges: int, is_ultimat
 
 	if _current_step != 2 or _step_completed or _tutorial_finished:
 		return
+	if pylon != null and pylon != _step3_hydro_pylon:
+		if tutorial_overlay != null:
+			tutorial_overlay.update_progress(
+				"充能 %d / 2" % _s3_pylon_charges,
+				"请电击右侧蓝色水桩召唤「月感电·雷暴云」！"
+			)
+		return
 	_s3_pylon_charges = mini(2, _s3_pylon_charges + 1)
 	if tutorial_overlay != null:
 		tutorial_overlay.update_progress("充能 %d / 2" % _s3_pylon_charges)
@@ -646,7 +663,7 @@ func _on_wind_cast(_origin: Vector2, _dir: Vector2, _infused_element: int) -> vo
 	_s5_wind_cast = true
 	if tutorial_overlay != null:
 		tutorial_overlay.update_progress("风场 1 / 1 ✓")
-	_complete_current_step("✓ 风场释放成功！最终演练：破盾与护线")
+	_complete_current_step("✓ 风场释放成功！最终演练：破盾与护线", STEP5_TRANSITION_DELAY)
 
 
 func _on_debug_skip_requested() -> void:
@@ -833,8 +850,8 @@ func _clear_step_entities() -> void:
 func _restore_player_defaults() -> void:
 	if player != null and is_instance_valid(player):
 		var caster := player.get_node_or_null("PylonCaster") as PylonCaster
-		if caster != null:
-			caster.cast_cooldown = 3.5
+		if caster != null and _saved_pylon_cast_cooldown > 0.0:
+			caster.cast_cooldown = _saved_pylon_cast_cooldown
 
 
 func _count_alive_enemies() -> int:
