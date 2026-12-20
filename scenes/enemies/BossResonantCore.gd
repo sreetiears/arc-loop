@@ -69,6 +69,7 @@ class ElementalShieldState extends State:
 		_timer = 6.5
 		_fire_timer = 1.1
 		boss.activate_elemental_shield()
+		boss._spawn_shield_telegraph()
 
 	func exit() -> void:
 		var boss := actor as BossResonantCore
@@ -122,16 +123,17 @@ class SummonAddsState extends State:
 
 
 class StaggeredState extends State:
-	var _timer: float = 2.2
+	var _timer: float = 2.5
 
 	func enter(msg: Dictionary = {}) -> void:
-		_timer = float(msg.get("duration", 2.2))
+		_timer = float(msg.get("duration", 2.5))
 		var boss := actor as BossResonantCore
 		if boss != null:
 			boss.notify_shield_shattered("boss_elemental_shield")
 			boss.set_shield_state(0.0, ElementalComponent.Element.NONE)
 			boss.is_staggered = true
 			boss._stagger_arc_timer = 0.0
+			boss._spawn_stagger_callout()
 
 	func exit() -> void:
 		var boss := actor as BossResonantCore
@@ -266,20 +268,44 @@ func _trigger_phase_2_announcement() -> void:
 
 
 func _spawn_phase_2_popup() -> void:
+	_spawn_callout_popup("相位过载 · II", Color(0.92, 0.45, 1.0, 1.0), Vector2(0.0, -32.0))
+
+
+func _spawn_shield_telegraph() -> void:
+	if not is_inside_tree() or has_meta("_pool_prewarming") or shield_element == ElementalComponent.Element.NONE:
+		return
+	var elem_col := ElementalComponent.get_element_color(shield_element)
+	var elem_name := ElementalComponent.get_element_name(shield_element)
+	var vfx_mgr := get_node_or_null("/root/VFXManager")
+	if vfx_mgr != null and vfx_mgr.has_method("spawn_burst_ring"):
+		vfx_mgr.call("spawn_burst_ring", global_position, hit_radius * 0.9, hit_radius + 110.0, Color(elem_col.r, elem_col.g, elem_col.b, 0.88), 0.36, 1.0, 8, false)
+	_spawn_callout_popup("%s元素护盾 · 反应/PERFECT破盾" % elem_name, elem_col, Vector2(0.0, -40.0))
+
+
+func _spawn_stagger_callout() -> void:
+	_spawn_callout_popup("护盾击破 · 虚弱输出!", Color(0.96, 0.84, 0.36, 1.0), Vector2(0.0, -42.0))
+
+
+func _spawn_callout_popup(text: String, color: Color, offset: Vector2 = Vector2(0.0, -32.0)) -> void:
+	if not is_inside_tree() or has_meta("_pool_prewarming"):
+		return
 	var tree := get_tree()
 	var scene := tree.current_scene if tree != null else null
 	var popup: DamagePopup = null
 	if scene != null and scene.has_method("_acquire_popup"):
 		popup = scene.call("_acquire_popup") as DamagePopup
-	if popup == null:
-		popup = DamagePopup.new()
-		var host := scene if scene != null else get_parent()
-		if host != null:
-			host.add_child(popup)
-		else:
-			popup.queue_free()
+		if popup != null:
+			popup.setup_reaction(global_position + offset, text, color)
+			if scene.has_method("_register_active_popup"):
+				scene.call("_register_active_popup", popup)
 			return
-	popup.setup_reaction(global_position + Vector2(0.0, -32.0), "相位过载 · II", Color(0.92, 0.45, 1.0, 1.0))
+	popup = DamagePopup.new()
+	var host := scene if scene != null else get_parent()
+	if host != null and is_instance_valid(host):
+		host.add_child(popup)
+		popup.setup_reaction(global_position + offset, text, color)
+	else:
+		popup.queue_free()
 
 
 func _on_enemy_dying() -> void:
