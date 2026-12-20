@@ -231,7 +231,6 @@ func _start_rope() -> void:
 	trail_points.append(owner_player.global_position)
 	_check_pylon_magnetic_snap(owner_player.global_position)
 	_rebuild_arc_nodes()
-	_record_hit_node_pulse(owner_player.global_position, HIT_NODE_PULSE_TTL)
 	_sync_visual_lines()
 	_emit_rope_debug()
 	queue_redraw()
