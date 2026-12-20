@@ -304,17 +304,18 @@ func toggle_god_mode() -> void:
 
 
 func reset_scene() -> void:
+	var tree := get_tree()
+	if tree == null or tree.current_scene == null or not is_instance_valid(tree.current_scene):
+		return
 	_reset_runtime_flags()
 	if current_state == GameState.PAUSED:
 		set_game_state(GameState.PLAYING)
 	EventBus.pause_toggled.emit(false)
-	var tree := get_tree()
-	if tree != null:
-		var cur_scene := tree.current_scene
-		if cur_scene != null and cur_scene.scene_file_path == DUNGEON_SCENE_PATH:
-			suppress_next_room_heal = true
-		tree.reload_current_scene()
-		_play_transition_curtain(CURTAIN_COLOR_NORMAL)
+	var cur_scene := tree.current_scene
+	if cur_scene != null and cur_scene.scene_file_path == DUNGEON_SCENE_PATH:
+		suppress_next_room_heal = true
+	tree.reload_current_scene()
+	_play_transition_curtain(CURTAIN_COLOR_NORMAL)
 
 
 func _reset_runtime_flags() -> void:
