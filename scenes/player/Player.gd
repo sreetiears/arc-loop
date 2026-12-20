@@ -6,6 +6,7 @@ extends CharacterBody2D
 @export var dash_speed: float = 740.0
 @export var dash_duration: float = 0.16
 @export var dash_cooldown: float = 0.65
+@export var dash_buffer_duration: float = 0.12
 @export var max_health: float = 100.0
 @export var hit_invuln_duration: float = 0.65
 
@@ -22,6 +23,7 @@ class BodyVisualNode extends Node2D:
 var current_health: float = 100.0
 var _dash_timer: float = 0.0
 var _dash_cd_timer: float = 0.0
+var _dash_buffer_timer: float = 0.0
 var _dash_dir: Vector2 = Vector2.RIGHT
 var _facing_dir: Vector2 = Vector2.RIGHT
 var _aim_locked: bool = false
@@ -51,6 +53,7 @@ func _ready() -> void:
 	_hit_flash_max = 0.18
 	_update_hit_flash_shader()
 	_is_dead = false
+	_dash_buffer_timer = 0.0
 	current_health = max_health
 	if _is_in_dungeon_run() and GameManager != null and GameManager.run_player_hp >= 0.0:
 		current_health = clampf(GameManager.run_player_hp, 1.0, max_health)
@@ -182,6 +185,8 @@ func _sync_run_hp_if_dungeon() -> void:
 func _physics_process(delta: float) -> void:
 	if _dash_cd_timer > 0.0:
 		_dash_cd_timer = maxf(0.0, _dash_cd_timer - delta)
+	if _dash_buffer_timer > 0.0:
+		_dash_buffer_timer = maxf(0.0, _dash_buffer_timer - delta)
 	if _hit_invuln_timer > 0.0:
 		_hit_invuln_timer = maxf(0.0, _hit_invuln_timer - delta)
 	if _hit_flash_timer > 0.0:
@@ -193,6 +198,7 @@ func _physics_process(delta: float) -> void:
 		_knockback_vel = Vector2.ZERO
 
 	if _is_dead:
+		_dash_buffer_timer = 0.0
 		_visual_scale = Vector2.ONE
 		_visual_stretch_rot = 0.0
 		if _body_visual != null and is_instance_valid(_body_visual):
@@ -209,6 +215,7 @@ func _physics_process(delta: float) -> void:
 		_visual_stretch_rot = 0.0
 
 	if _aim_locked:
+		_dash_buffer_timer = 0.0
 		if _dash_timer > 0.0:
 			_dash_timer = 0.0
 			is_invulnerable = false
@@ -221,11 +228,22 @@ func _physics_process(delta: float) -> void:
 		queue_redraw()
 		return
 
+	var can_dash_now := (
+		GameManager == null
+		or (GameManager.current_state == GameManager.GameState.PLAYING and not GameManager.is_paused)
+	)
+	if not can_dash_now:
+		_dash_buffer_timer = 0.0
+
 	var input_dir := Input.get_vector("move_left", "move_right", "move_up", "move_down")
 	if input_dir.length_squared() > 0.01:
 		_facing_dir = input_dir.normalized()
 
-	if Input.is_action_just_pressed("dash") and _dash_cd_timer <= 0.0 and _dash_timer <= 0.0:
+	if Input.is_action_just_pressed("dash") and can_dash_now:
+		_dash_buffer_timer = dash_buffer_duration
+
+	if _dash_buffer_timer > 0.0 and can_dash_now and _dash_cd_timer <= 0.0 and _dash_timer <= 0.0:
+		_dash_buffer_timer = 0.0
 		_dash_dir = _facing_dir
 		_dash_timer = dash_duration
 		_dash_cd_timer = dash_cooldown
