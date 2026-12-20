@@ -225,14 +225,16 @@ func _start_rope() -> void:
 	if owner_player == null:
 		return
 	is_emitting = true
-	_tick_timer = 0.0
+	_tick_timer = tick_interval * 0.75
 	trail_points.clear()
 	_visited_pylons.clear()
 	trail_points.append(owner_player.global_position)
 	_check_pylon_magnetic_snap(owner_player.global_position)
 	_rebuild_arc_nodes()
+	_record_hit_node_pulse(owner_player.global_position, HIT_NODE_PULSE_TTL)
 	_sync_visual_lines()
 	_emit_rope_debug()
+	queue_redraw()
 
 
 func clear_rope() -> void:
