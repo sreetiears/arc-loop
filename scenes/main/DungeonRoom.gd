@@ -11,6 +11,7 @@ const GRID_SHADER_PATH: String = "res://shaders/grid_bg.gdshader"
 const DungeonAmbientAtmosphere := preload("res://scenes/main/dungeon/DungeonAmbientAtmosphere.gd")
 const DungeonPopupManager := preload("res://scenes/main/dungeon/DungeonPopupManager.gd")
 const DungeonArenaBuilder := preload("res://scenes/main/dungeon/DungeonArenaBuilder.gd")
+const EARLY_WAVE_BREATH_DELAY: float = 0.45
 
 @onready var camera: Camera2D = $Camera2D
 @onready var object_pool: ObjectPool = $ObjectPool
@@ -37,6 +38,7 @@ var _tension_level: float = 0.0
 
 var _current_wave_idx: int = 0
 var _wave_timer: float = 0.0
+var _early_wave_grace_timer: float = 0.0
 var _all_waves_spawned: bool = false
 var _room_cleared: bool = false
 var _spawned_enemy_count: int = 0
@@ -142,7 +144,7 @@ func _process(delta: float) -> void:
 		else:
 			camera.offset = Vector2.ZERO
 
-	if room_config != null and room_config.show_floor_guide:
+	if (room_config != null and room_config.show_floor_guide) or _room_cleared:
 		_guide_anim_time += delta
 		queue_redraw()
 
@@ -361,6 +363,7 @@ func _setup_floor_guide_labels() -> void:
 func _begin_wave_sequence() -> void:
 	_current_wave_idx = 0
 	_wave_timer = 0.0
+	_early_wave_grace_timer = 0.0
 	_all_waves_spawned = false
 	_room_cleared = false
 	_spawned_enemy_count = 0
@@ -384,8 +387,14 @@ func _update_waves_and_clear(delta: float) -> void:
 		if _current_wave_idx < room_config.waves.size():
 			_wave_timer += delta
 			var next_delay := float(room_config.waves[_current_wave_idx].get("delay", 0.0))
-			if _wave_timer >= next_delay or (_current_wave_idx > 0 and alive_count == 0):
+			if _wave_timer >= next_delay:
 				_spawn_next_wave()
+			elif _current_wave_idx > 0 and alive_count == 0:
+				_early_wave_grace_timer += delta
+				if _early_wave_grace_timer >= EARLY_WAVE_BREATH_DELAY:
+					_spawn_next_wave()
+			else:
+				_early_wave_grace_timer = 0.0
 		else:
 			_all_waves_spawned = true
 
@@ -411,6 +420,7 @@ func _spawn_next_wave() -> void:
 
 	_current_wave_idx += 1
 	_wave_timer = 0.0
+	_early_wave_grace_timer = 0.0
 	if hud != null:
 		hud.set_wave_info(_current_wave_idx, maxi(1, room_config.waves.size()))
 	if _current_wave_idx >= room_config.waves.size():
@@ -443,6 +453,7 @@ func _on_room_all_enemies_defeated() -> void:
 		return
 	_room_cleared = true
 	_sync_player_health_on_exit()
+	_trigger_grid_pulse(Vector2.ZERO, 0.55, 0.0)
 
 	if room_config != null and room_config.is_boss_room and not GameManager.is_endless_mode:
 		GameManager.finish_run(true)
@@ -453,6 +464,7 @@ func _on_room_all_enemies_defeated() -> void:
 		left_portal.unlock()
 	if right_portal != null:
 		right_portal.unlock()
+	queue_redraw()
 
 
 func _on_boss_defeated() -> void:
@@ -732,3 +744,18 @@ func _on_shield_broken(world_pos: Vector2, _enemy_node: Node, _source_tag: Strin
 func _draw() -> void:
 	var show_guide := room_config != null and room_config.show_floor_guide
 	DungeonArenaBuilder.draw_arena(self, arena_half_size, _obstacle_rects, show_guide, _guide_anim_time)
+	if _room_cleared:
+		var portal_targets: Array[Dictionary] = []
+		if left_portal != null and is_instance_valid(left_portal) and left_portal.visible and left_portal.is_unlocked:
+			portal_targets.append({
+				"pos": left_portal.position,
+				"color": Color(0.28, 0.85, 1.0, 1.0),
+			})
+		if right_portal != null and is_instance_valid(right_portal) and right_portal.visible and right_portal.is_unlocked:
+			portal_targets.append({
+				"pos": right_portal.position,
+				"color": Color(0.45, 0.98, 0.72, 1.0),
+			})
+		if not portal_targets.is_empty():
+			var origin := player.position if (player != null and is_instance_valid(player)) else Vector2(0.0, 80.0)
+			DungeonArenaBuilder.draw_portal_guides(self, origin, portal_targets, _guide_anim_time)

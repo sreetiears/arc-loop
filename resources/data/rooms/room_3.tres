@@ -38,7 +38,7 @@ waves = Array[Dictionary]([{
 "enemy_id": "tank"
 }]
 }, {
-"delay": 4.5,
+"delay": 5.8,
 "spawns": [{
 "count": 2,
 "enemy_id": "charger"

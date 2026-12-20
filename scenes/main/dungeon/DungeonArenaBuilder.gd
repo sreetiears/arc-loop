@@ -242,3 +242,38 @@ static func draw_arena(
 		canvas.draw_line(Vector2(hw, y_seam), Vector2(hw + wall_t, y_seam), seam_col, 1.5)
 		y_seam += 48.0
 	canvas.draw_rect(arena_rect, ink_col, false, 3.0)
+
+
+static func draw_portal_guides(
+	canvas: CanvasItem,
+	origin: Vector2,
+	portal_targets: Array[Dictionary],
+	guide_anim_time: float
+) -> void:
+	for entry in portal_targets:
+		var target_pos: Vector2 = entry.get("pos", Vector2.ZERO) as Vector2
+		var base_col: Color = entry.get("color", Color(0.35, 0.88, 1.0, 1.0)) as Color
+		var pulse_r := 54.0 + sin(guide_anim_time * 3.4) * 4.5
+		canvas.draw_arc(target_pos, pulse_r, 0.0, TAU, 32, Color(base_col.r, base_col.g, base_col.b, 0.24), 2.0)
+
+		var delta_vec := target_pos - origin
+		var dist := delta_vec.length()
+		if dist < 86.0:
+			continue
+		var dir := delta_vec / dist
+		var perp := Vector2(-dir.y, dir.x)
+		var start_dist := 44.0
+		var end_dist := maxf(start_dist + 24.0, dist - 58.0)
+		var span := end_dist - start_dist
+		var chevron_count := clampi(int(span / 84.0), 2, 5)
+		for i in range(chevron_count):
+			var phase := fmod(guide_anim_time * 1.15 + float(i) / float(chevron_count), 1.0)
+			var alpha := sin(phase * PI) * 0.72
+			if alpha <= 0.03:
+				continue
+			var pos := origin + dir * (start_dist + phase * span)
+			var tip := pos + dir * 9.0
+			var wing_l := pos - dir * 5.0 + perp * 11.0
+			var wing_r := pos - dir * 5.0 - perp * 11.0
+			var col := Color(base_col.r, base_col.g, base_col.b, alpha)
+			canvas.draw_polyline(PackedVector2Array([wing_l, tip, wing_r]), col, 2.4, true)
