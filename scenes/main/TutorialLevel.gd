@@ -667,6 +667,16 @@ func _on_wind_cast(_origin: Vector2, _dir: Vector2, _infused_element: int) -> vo
 
 
 func _on_debug_skip_requested() -> void:
+	if GameManager != null and GameManager.is_paused:
+		if GameManager.current_state == GameManager.GameState.PAUSED or GameManager.current_state == GameManager.GameState.PLAYING:
+			GameManager.toggle_pause()
+		else:
+			GameManager.is_paused = false
+			var pause_tree := get_tree()
+			if pause_tree != null:
+				pause_tree.paused = false
+			GameManager.set_game_state(GameManager.GameState.PLAYING)
+			EventBus.pause_toggled.emit(false)
 	if _tutorial_finished:
 		return
 	if _step_transition_timer > 0.0:
