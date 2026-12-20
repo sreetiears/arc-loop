@@ -133,6 +133,8 @@ func _try_play_depleted_sfx() -> void:
 		return
 	if GameManager == null or GameManager.is_paused or GameManager.current_state != GameManager.GameState.PLAYING:
 		return
+	if not is_inside_tree():
+		return
 	_depleted_sfx_cd = 0.25
 	var tree := get_tree()
 	if tree == null or tree.root == null:
