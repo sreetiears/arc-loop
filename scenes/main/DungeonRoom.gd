@@ -389,10 +389,14 @@ func _update_waves_and_clear(delta: float) -> void:
 			var next_delay := float(room_config.waves[_current_wave_idx].get("delay", 0.0))
 			if _wave_timer >= next_delay:
 				_spawn_next_wave()
+				alive_count = _count_alive_enemies()
+				return
 			elif _current_wave_idx > 0 and alive_count == 0:
 				_early_wave_grace_timer += delta
 				if _early_wave_grace_timer >= EARLY_WAVE_BREATH_DELAY:
 					_spawn_next_wave()
+					alive_count = _count_alive_enemies()
+					return
 			else:
 				_early_wave_grace_timer = 0.0
 		else:
