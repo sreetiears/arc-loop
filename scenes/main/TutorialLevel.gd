@@ -330,6 +330,9 @@ func _enter_step(step_idx: int) -> void:
 		var rope := player.get_node_or_null("ArcRopeSystem") as ArcRopeSystem
 		if rope != null:
 			rope.clear_rope()
+		var wind := player.get_node_or_null("WindSkillSystem") as WindSkillSystem
+		if wind != null and wind.has_method("_cancel_aim_and_restore"):
+			wind.call("_cancel_aim_and_restore")
 
 	match _current_step:
 		0:
@@ -879,6 +882,9 @@ func _clear_step_entities() -> void:
 		var rope := player.get_node_or_null("ArcRopeSystem") as ArcRopeSystem
 		if rope != null:
 			rope.clear_rope()
+		var wind := player.get_node_or_null("WindSkillSystem") as WindSkillSystem
+		if wind != null and wind.has_method("_cancel_aim_and_restore"):
+			wind.call("_cancel_aim_and_restore")
 
 	PylonLinkManager.prune_invalid_bridges()
 
