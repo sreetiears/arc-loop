@@ -182,6 +182,15 @@ func _sync_run_hp_if_dungeon() -> void:
 		GameManager.run_player_hp = current_health
 
 
+func _unhandled_input(event: InputEvent) -> void:
+	if _is_dead or _aim_locked:
+		return
+	if GameManager != null and (GameManager.is_paused or GameManager.current_state != GameManager.GameState.PLAYING):
+		return
+	if event.is_action_pressed("dash") and not event.is_echo():
+		_dash_buffer_timer = dash_buffer_duration
+
+
 func _physics_process(delta: float) -> void:
 	if _dash_cd_timer > 0.0:
 		_dash_cd_timer = maxf(0.0, _dash_cd_timer - delta)
