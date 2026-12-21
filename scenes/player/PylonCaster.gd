@@ -31,7 +31,10 @@ func _physics_process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if GameManager.is_paused:
+	if GameManager != null and (GameManager.is_paused or GameManager.current_state != GameManager.GameState.PLAYING):
+		return
+	var owner_player := get_parent()
+	if owner_player != null and bool(owner_player.get("_is_dead")):
 		return
 
 	if event.is_action_pressed("cycle_element"):
@@ -89,7 +92,12 @@ func select_element_index(index: int) -> void:
 
 
 func try_cast_pylon() -> ElementalPylon:
-	if cooldown_timer > 0.0 or GameManager.is_paused:
+	if cooldown_timer > 0.0:
+		return null
+	if GameManager != null and (GameManager.is_paused or GameManager.current_state != GameManager.GameState.PLAYING):
+		return null
+	var owner_player := get_parent()
+	if owner_player != null and bool(owner_player.get("_is_dead")):
 		return null
 
 	_prune_placed_pylons()

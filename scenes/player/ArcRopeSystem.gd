@@ -45,6 +45,7 @@ var _last_turning_deg: float = 0.0
 var _last_min_gap: float = -1.0
 var _last_cut_pos: Vector2 = Vector2.ZERO
 var _cut_fx_timer: float = 0.0
+var _wait_rope_release: bool = false
 
 const MAX_LOCAL_ZAPS: int = 10
 const HIT_NODE_PULSE_TTL: float = 0.14
@@ -86,7 +87,22 @@ func _ready() -> void:
 
 	if GameManager != null:
 		hold_mode = GameManager.rope_hold_mode
+	_wait_rope_release = Input.is_action_pressed("rope_hold")
+	EventBus.pause_toggled.connect(_on_pause_toggled)
+	EventBus.game_state_changed.connect(_on_game_state_changed)
 	EventBus.rope_mode_changed.emit(hold_mode)
+
+
+func _on_pause_toggled(paused: bool) -> void:
+	if not paused:
+		_wait_rope_release = Input.is_action_pressed("rope_hold")
+
+
+func _on_game_state_changed(new_state: int) -> void:
+	if GameManager != null and new_state == GameManager.GameState.PLAYING:
+		_wait_rope_release = Input.is_action_pressed("rope_hold")
+	elif is_emitting:
+		clear_rope()
 
 
 func _exit_tree() -> void:
@@ -96,6 +112,11 @@ func _exit_tree() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if GameManager != null and (GameManager.is_paused or GameManager.current_state != GameManager.GameState.PLAYING):
+		return
+	var owner_player := get_parent()
+	if owner_player != null and bool(owner_player.get("_is_dead")):
+		return
 	if event.is_action_pressed("toggle_rope_mode"):
 		hold_mode = not hold_mode
 		if GameManager != null:
@@ -108,6 +129,13 @@ func _unhandled_input(event: InputEvent) -> void:
 func _physics_process(delta: float) -> void:
 	var owner_player := get_parent() as Node2D
 	if owner_player == null:
+		return
+	if (
+		(GameManager != null and (GameManager.is_paused or GameManager.current_state != GameManager.GameState.PLAYING))
+		or bool(owner_player.get("_is_dead"))
+	):
+		if is_emitting:
+			clear_rope()
 		return
 
 	if _overheat_timer > 0.0:
@@ -137,6 +165,10 @@ func _physics_process(delta: float) -> void:
 			clear_rope()
 	elif hold_mode:
 		var want_emit := Input.is_action_pressed("rope_hold")
+		if _wait_rope_release:
+			if not want_emit:
+				_wait_rope_release = false
+			want_emit = false
 		if want_emit and not is_emitting:
 			_start_rope()
 		elif not want_emit and is_emitting:
