@@ -20,8 +20,12 @@ var _panel: PanelContainer
 var _info_label: Label
 var _action_bar: PanelContainer
 var _action_label: Label
+var _pause_backdrop: ColorRect
 var _pause_banner: PanelContainer
 var _pause_label: Label
+var _pause_buttons: Array[PanelContainer] = []
+var _pause_button_labels: Array[Label] = []
+var _pause_selected_idx: int = 0
 var _hint_label: Label
 
 var _hold_mode: bool = true
@@ -80,6 +84,31 @@ func _on_visibility_changed() -> void:
 		_refresh_text()
 
 
+func _input(event: InputEvent) -> void:
+	if _pause_banner != null and _pause_banner.visible:
+		if event is InputEventKey:
+			var key_ev := event as InputEventKey
+			if not key_ev.pressed or key_ev.echo:
+				return
+			var vp := get_viewport()
+			if key_ev.is_action_pressed("move_up") or key_ev.is_action_pressed("ui_up") or key_ev.keycode == KEY_W or key_ev.keycode == KEY_UP:
+				if vp != null:
+					vp.set_input_as_handled()
+				_pause_selected_idx = (_pause_selected_idx - 1 + _pause_buttons.size()) % _pause_buttons.size()
+				_play_ui_sfx("ui_move")
+				_refresh_pause_selection()
+			elif key_ev.is_action_pressed("move_down") or key_ev.is_action_pressed("ui_down") or key_ev.keycode == KEY_S or key_ev.keycode == KEY_DOWN:
+				if vp != null:
+					vp.set_input_as_handled()
+				_pause_selected_idx = (_pause_selected_idx + 1) % _pause_buttons.size()
+				_play_ui_sfx("ui_move")
+				_refresh_pause_selection()
+			elif key_ev.is_action_pressed("ui_confirm") or key_ev.keycode == KEY_SPACE or key_ev.keycode == KEY_ENTER or key_ev.keycode == KEY_KP_ENTER:
+				if vp != null:
+					vp.set_input_as_handled()
+				_execute_pause_option(_pause_selected_idx)
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("toggle_debug"):
 		toggle_debug()
@@ -127,28 +156,71 @@ func _build_ui() -> void:
 	_action_label.add_theme_color_override("font_color", UI.TEXT)
 	_action_bar.add_child(_action_label)
 
-	# 居中暂停横幅
+	# 暂停半透明遮罩与可导航暂停菜单（兼容 _pause_banner / _pause_label 属性）
+	_pause_backdrop = ColorRect.new()
+	_pause_backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_pause_backdrop.color = Color(0.03, 0.02, 0.05, 0.72)
+	_pause_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pause_backdrop.visible = GameManager.is_paused
+	add_child(_pause_backdrop)
+
 	_pause_banner = PanelContainer.new()
 	_pause_banner.anchor_left = 0.5
 	_pause_banner.anchor_right = 0.5
-	_pause_banner.offset_left = -130.0
-	_pause_banner.offset_top = 24.0
-	_pause_banner.offset_right = 130.0
-	_pause_banner.offset_bottom = 66.0
+	_pause_banner.anchor_top = 0.5
+	_pause_banner.anchor_bottom = 0.5
+	_pause_banner.offset_left = -180.0
+	_pause_banner.offset_top = -124.0
+	_pause_banner.offset_right = 180.0
+	_pause_banner.offset_bottom = 124.0
 	_pause_banner.visible = GameManager.is_paused
 	_pause_banner.focus_mode = Control.FOCUS_NONE
 	_pause_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_pause_banner.add_theme_stylebox_override("panel", UI.panel_style(UI.PANEL_SOLID, UI.GOLD, 2, 8.0))
+	_pause_banner.add_theme_stylebox_override("panel", UI.panel_style(UI.PANEL_SOLID, UI.GOLD, 2, 16.0))
 	add_child(_pause_banner)
+
+	var pause_vbox := VBoxContainer.new()
+	pause_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	pause_vbox.add_theme_constant_override("separation", 10)
+	_pause_banner.add_child(pause_vbox)
 
 	_pause_label = Label.new()
 	_pause_label.focus_mode = Control.FOCUS_NONE
 	_pause_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_pause_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_pause_label.text = "PAUSED [Esc]"
-	_pause_label.add_theme_font_size_override("font_size", 16)
+	_pause_label.text = "已暂停 · 自由训练场"
+	_pause_label.add_theme_font_size_override("font_size", 24)
 	_pause_label.add_theme_color_override("font_color", UI.GOLD)
-	_pause_banner.add_child(_pause_label)
+	pause_vbox.add_child(_pause_label)
+
+	var pause_sub := Label.new()
+	pause_sub.focus_mode = Control.FOCUS_NONE
+	pause_sub.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pause_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	pause_sub.text = "[W/S] 选择   [Space/Enter] 确认   [Esc] 继续"
+	pause_sub.add_theme_font_size_override("font_size", 12)
+	pause_sub.add_theme_color_override("font_color", UI.TEXT_DIM)
+	pause_vbox.add_child(pause_sub)
+
+	_pause_buttons.clear()
+	_pause_button_labels.clear()
+	for opt_text in ["继续训练", "重置训练场", "返回主菜单"]:
+		var btn_panel := PanelContainer.new()
+		btn_panel.focus_mode = Control.FOCUS_NONE
+		btn_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		btn_panel.custom_minimum_size = Vector2(260.0, 38.0)
+		var btn_lbl := Label.new()
+		btn_lbl.focus_mode = Control.FOCUS_NONE
+		btn_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		btn_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		btn_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		btn_lbl.text = opt_text
+		btn_lbl.add_theme_font_size_override("font_size", 18)
+		btn_panel.add_child(btn_lbl)
+		pause_vbox.add_child(btn_panel)
+		_pause_buttons.append(btn_panel)
+		_pause_button_labels.append(btn_lbl)
+	_refresh_pause_selection()
 
 	_hint_label = Label.new()
 	_hint_label.anchor_top = 1.0
@@ -164,7 +236,7 @@ func _build_ui() -> void:
 	_hint_label.add_theme_color_override("font_color", UI.TEXT_DIM)
 	_hint_label.add_theme_color_override("font_outline_color", UI.INK)
 	_hint_label.add_theme_constant_override("outline_size", 3)
-	_hint_label.text = "[WASD/方向键] 移动  |  [Space/J] 雷绳(T切换常驻)  |  [Shift/K] 冲刺  |  [Q/U] 插桩  |  [Tab/1-4/I] 换元素  |  [E/L] 风场(短按吸附/长按调角)  |  [Esc] 暂停  |  [R] 重开  |  [F1/F2/F3] 调试"
+	_hint_label.text = "[WASD/方向键] 移动  |  [Space/J] 雷绳(T切换常驻)  |  [Shift/K] 冲刺  |  [Q/U] 插桩  |  [Tab/1-4/I] 换元素  |  [E/L] 风场(短按吸附/长按调角)  |  [Esc] 暂停菜单  |  [R] 重开  |  [F1/F2/F3] 调试"
 	add_child(_hint_label)
 
 
@@ -211,8 +283,49 @@ func _on_lunar_bolt_struck(_pos: Vector2, _dmg: float, _is_crit: bool) -> void:
 
 
 func _on_pause_toggled(paused: bool) -> void:
+	_set_pause_visible(paused)
+
+
+func _set_pause_visible(paused: bool) -> void:
+	if _pause_backdrop != null:
+		_pause_backdrop.visible = paused
 	if _pause_banner != null:
+		var was_visible := _pause_banner.visible
 		_pause_banner.visible = paused
+		if paused and not was_visible:
+			_pause_selected_idx = 0
+			_refresh_pause_selection()
+
+
+func _refresh_pause_selection() -> void:
+	for i in range(_pause_buttons.size()):
+		var is_sel := (i == _pause_selected_idx)
+		_pause_buttons[i].add_theme_stylebox_override("panel", UI.band_style(is_sel))
+		_pause_button_labels[i].add_theme_font_size_override("font_size", 20 if is_sel else 18)
+		_pause_button_labels[i].add_theme_color_override(
+			"font_color",
+			UI.GOLD if is_sel else UI.TEXT_DIM
+		)
+
+
+func _execute_pause_option(idx: int) -> void:
+	_play_ui_sfx("ui_confirm")
+	match idx:
+		0:
+			GameManager.toggle_pause()
+		1:
+			GameManager.reset_scene()
+		2:
+			GameManager.return_to_title()
+
+
+func _play_ui_sfx(sfx_id: String) -> void:
+	var tree := get_tree()
+	if tree == null or tree.root == null:
+		return
+	var am := tree.root.get_node_or_null("AudioManager")
+	if am != null and am.has_method("play_sfx"):
+		am.call("play_sfx", sfx_id)
 
 
 func _on_god_mode_changed(_enabled: bool) -> void:
@@ -278,7 +391,7 @@ func _refresh_text() -> void:
 		)
 
 	if _pause_banner != null and _pause_banner.visible != GameManager.is_paused:
-		_pause_banner.visible = GameManager.is_paused
+		_set_pause_visible(GameManager.is_paused)
 
 	if _action_label != null:
 		var active_elem := _loaded_element
