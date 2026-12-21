@@ -13,6 +13,7 @@ const REACTION_VFX_CELL_SIZE: float = 48.0
 
 const INK_COLOR: Color = Color(0.07, 0.06, 0.09, 1.0)
 const MAX_VIGNETTE_ALPHA: float = 0.35
+const MAX_LETTERBOX_RATIO: float = 0.08
 
 const VfxDecalNode := preload("res://scenes/vfx/VfxDecalNode.gd")
 const VfxShardNode := preload("res://scenes/vfx/VfxShardNode.gd")
@@ -58,6 +59,30 @@ var _vignette_elapsed: float = 0.0
 var _vignette_duration: float = 0.0
 var _vignette_intensity: float = 0.0
 
+var _post_fx_layer: CanvasLayer = null
+var _post_fx_rect: ColorRect = null
+var _post_fx_mat: ShaderMaterial = null
+var _post_fx_impact_uv: Vector2 = Vector2(0.5, 0.5)
+var _post_fx_accent: Color = Color(1.0, 0.72, 0.28, 1.0)
+var _post_fx_aberr_elapsed: float = 0.0
+var _post_fx_aberr_dur: float = 0.0
+var _post_fx_aberr_peak: float = 0.0
+var _post_fx_wave_elapsed: float = 0.0
+var _post_fx_wave_dur: float = 0.0
+var _post_fx_wave_peak: float = 0.0
+var _post_fx_frame_elapsed: float = 0.0
+var _post_fx_frame_dur: float = 0.0
+var _post_fx_frame_peak: float = 0.0
+var _post_fx_vig_elapsed: float = 0.0
+var _post_fx_vig_dur: float = 0.0
+var _post_fx_vig_peak: float = 0.0
+var _post_fx_closeup_active: bool = false
+var _post_fx_closeup_elapsed: float = 0.0
+var _post_fx_closeup_dur: float = 0.0
+var _post_fx_closeup_world_pos: Vector2 = Vector2.ZERO
+var _post_fx_closeup_vig_peak: float = 0.0
+var _post_fx_closeup_bar_peak: float = 0.0
+
 var _reaction_frame_id: int = -1
 var _reaction_frame_burst_counts: Dictionary = {}
 var _reaction_frame_total: int = 0
@@ -67,6 +92,7 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_setup_idle_pool()
 	_setup_vignette_overlay()
+	_setup_post_fx_overlay()
 	_prewarm_caches()
 	_connect_signals()
 
@@ -84,12 +110,20 @@ func _process(delta: float) -> void:
 	if paused_or_non_playing:
 		return
 
+	var unscaled_dt := clampf(delta / maxf(Engine.time_scale, 0.02), 0.0, 0.05)
 	_step_vignette(delta)
+	_step_post_fx(unscaled_dt)
+
+	var fx_dt := delta
+	if GameManager != null and GameManager.has_method("is_hitstop_active") and bool(GameManager.call("is_hitstop_active")) and Engine.time_scale < 0.99:
+		var strength := clampf(float(GameManager.call("get_hitstop_strength")), 0.0, 1.0)
+		fx_dt = lerpf(delta, unscaled_dt * 0.42, strength)
+
 	_step_active_decals(delta)
-	_step_active_burst_rings(delta)
-	_step_active_shards(delta)
+	_step_active_burst_rings(fx_dt)
+	_step_active_shards(fx_dt)
 	_step_active_dash_ghosts(delta)
-	_step_active_fractal_arcs(delta)
+	_step_active_fractal_arcs(fx_dt)
 
 
 func _setup_idle_pool() -> void:
@@ -125,6 +159,34 @@ func _setup_vignette_overlay() -> void:
 	_vignette_layer.add_child(_vignette_rect)
 
 
+func _setup_post_fx_overlay() -> void:
+	if _post_fx_layer != null and is_instance_valid(_post_fx_layer):
+		return
+	var shader := _resource_cache.get_impact_post_fx_shader()
+	if shader == null:
+		return
+
+	_post_fx_layer = CanvasLayer.new()
+	_post_fx_layer.name = "VFXImpactPostFXLayer"
+	_post_fx_layer.layer = 6
+	_post_fx_layer.visible = false
+	_post_fx_layer.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(_post_fx_layer)
+
+	_post_fx_rect = ColorRect.new()
+	_post_fx_rect.name = "ImpactPostFXRect"
+	_post_fx_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_post_fx_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_post_fx_rect.focus_mode = Control.FOCUS_NONE
+	_post_fx_rect.color = Color(1.0, 1.0, 1.0, 1.0)
+
+	_post_fx_mat = ShaderMaterial.new()
+	_post_fx_mat.shader = shader
+	_post_fx_rect.material = _post_fx_mat
+	_post_fx_layer.add_child(_post_fx_rect)
+	_reset_post_fx()
+
+
 func _connect_signals() -> void:
 	if EventBus == null:
 		return
@@ -136,6 +198,10 @@ func _connect_signals() -> void:
 		EventBus.rope_cut.connect(_on_rope_cut)
 	if not EventBus.reaction_triggered.is_connected(_on_reaction_triggered):
 		EventBus.reaction_triggered.connect(_on_reaction_triggered)
+	if not EventBus.impact_hitstop_triggered.is_connected(_on_impact_hitstop_triggered):
+		EventBus.impact_hitstop_triggered.connect(_on_impact_hitstop_triggered)
+	if not EventBus.cinematic_closeup_started.is_connected(_on_cinematic_closeup_started):
+		EventBus.cinematic_closeup_started.connect(_on_cinematic_closeup_started)
 	if not EventBus.room_loaded.is_connected(_on_room_loaded):
 		EventBus.room_loaded.connect(_on_room_loaded)
 	if not EventBus.game_state_changed.is_connected(_on_game_state_changed):
@@ -186,6 +252,7 @@ func _on_world_layer_tree_exiting(exiting_layer: Node2D) -> void:
 	_vignette_duration = 0.0
 	if _vignette_layer != null and is_instance_valid(_vignette_layer):
 		_vignette_layer.visible = false
+	_reset_post_fx()
 
 
 # ------------------------------------------------------------------------------
@@ -198,6 +265,10 @@ func get_shared_noise_texture(variant: int = 0) -> NoiseTexture2D:
 
 func get_hazard_zone_shader() -> Shader:
 	return _resource_cache.get_hazard_zone_shader()
+
+
+func get_impact_post_fx_shader() -> Shader:
+	return _resource_cache.get_impact_post_fx_shader()
 
 
 func get_radial_glow_texture() -> ImageTexture:
@@ -393,6 +464,7 @@ func clear_all_active() -> void:
 	_vignette_intensity = 0.0
 	if _vignette_layer != null and is_instance_valid(_vignette_layer):
 		_vignette_layer.visible = false
+	_reset_post_fx()
 
 	if _world_layer != null:
 		var old_layer := _world_layer
@@ -425,6 +497,7 @@ func get_debug_stats() -> Dictionary:
 		"peak_fractal_arcs": _peak_fractal_arcs,
 		"world_layer_valid": layer_valid,
 		"world_layer_children": layer_children,
+		"post_fx_active": (_post_fx_layer != null and is_instance_valid(_post_fx_layer) and _post_fx_layer.visible),
 	}
 
 
@@ -451,6 +524,266 @@ func _on_rope_cut(world_pos: Vector2, _overheat_duration: float) -> void:
 	if world == null:
 		return
 	VfxPresets.spawn_rope_cut(self, world, world_pos)
+
+
+func _world_to_impact_uv(world_pos: Vector2) -> Vector2:
+	var tree := get_tree()
+	if tree != null:
+		var scene := tree.current_scene
+		if scene != null and is_instance_valid(scene) and scene.has_method("get_camera_director"):
+			var director: Variant = scene.call("get_camera_director")
+			if director != null and director.has_method("world_to_screen_uv"):
+				return director.call("world_to_screen_uv", world_pos, get_viewport()) as Vector2
+	return Vector2(0.5, 0.5)
+
+
+func _on_impact_hitstop_triggered(
+	world_pos: Vector2,
+	tier: int,
+	accent_color: Color,
+	radius: float,
+	direction: Vector2,
+	freeze_dur: float,
+	recover_dur: float
+) -> void:
+	var clamped_tier := clampi(tier, 0, 3)
+
+	# 1. 向爆点半径内的所有存活敌人派发非缩放高频颤抖与实体冲击帧
+	var amp := 3.5
+	match clamped_tier:
+		0: amp = 3.5
+		1: amp = 5.5
+		2: amp = 8.0
+		_: amp = 10.5
+	var shudder_dur := maxf(0.05, freeze_dur + recover_dur * 0.75)
+	var with_imp_frame := clamped_tier >= 2
+	if EnemySpatialGrid != null:
+		var query_r := maxf(radius, 64.0)
+		var buf := EnemySpatialGrid.acquire_query_buffer()
+		var hit_count := EnemySpatialGrid.query_radius_into(world_pos, query_r, buf)
+		for i in range(hit_count):
+			var enemy := buf[i]
+			if enemy == null or not is_instance_valid(enemy) or enemy.is_queued_for_deletion():
+				continue
+			if enemy.has_method("apply_impact_shudder"):
+				enemy.call("apply_impact_shudder", world_pos, amp, shudder_dur, accent_color, with_imp_frame)
+		EnemySpatialGrid.release_query_buffer(buf)
+
+	# 2. 池化冲击星芒几何体与定向高速火花（严格复用既有对象池预算）
+	var world := _ensure_world_layer()
+	if world != null:
+		if clamped_tier >= 1:
+			var flare := _acquire_burst_ring(world)
+			if flare != null and flare.has_method("setup_impact_flare"):
+				var flare_r := 44.0 + float(clamped_tier) * 18.0
+				flare.call("setup_impact_flare", world_pos, flare_r, accent_color, 0.19 + float(clamped_tier) * 0.03, 9)
+		if clamped_tier >= 2:
+			var spark_count := 6 if clamped_tier >= 3 else 4
+			var base_ang := direction.angle() if direction.length_squared() > 0.01 else randf_range(0.0, TAU)
+			for s_idx in range(spark_count):
+				var spread := (TAU / float(spark_count)) * float(s_idx) + randf_range(-0.22, 0.22)
+				var ang := base_ang + spread
+				var spd := randf_range(210.0, 340.0 if clamped_tier >= 3 else 280.0)
+				var s_col := accent_color if (s_idx % 2 == 0) else Color(1.0, 0.92, 0.72, 0.96)
+				spawn_shard(
+					world_pos + Vector2.from_angle(ang) * 8.0,
+					Vector2.from_angle(ang) * spd,
+					randf_range(4.8, 6.8),
+					s_col,
+					randf_range(0.22, 0.32),
+					VfxShardNode.Shape.SPARK,
+					5.5,
+					0.0,
+					9
+				)
+
+	# 3. 激活屏幕空间后处理（色散、空气折射波纹、克制冲击帧对比脉冲与聚焦暗角）
+	if _post_fx_layer == null or not is_instance_valid(_post_fx_layer):
+		_setup_post_fx_overlay()
+	if _post_fx_layer != null and _post_fx_mat != null:
+		_post_fx_impact_uv = _world_to_impact_uv(world_pos)
+		_post_fx_accent = accent_color
+		_post_fx_mat.set_shader_parameter("impact_uv", _post_fx_impact_uv)
+		_post_fx_mat.set_shader_parameter("accent_color", accent_color)
+
+		var aberr_peak := 0.18 + float(clamped_tier) * 0.24
+		_post_fx_aberr_peak = maxf(_post_fx_aberr_peak, clampf(aberr_peak, 0.0, 1.0))
+		_post_fx_aberr_dur = maxf(_post_fx_aberr_dur, 0.14 + float(clamped_tier) * 0.05)
+		_post_fx_aberr_elapsed = 0.0
+
+		if clamped_tier >= 1:
+			_post_fx_wave_peak = maxf(_post_fx_wave_peak, clampf(0.38 + float(clamped_tier) * 0.20, 0.0, 1.0))
+			_post_fx_wave_dur = maxf(_post_fx_wave_dur, 0.26 + float(clamped_tier) * 0.05)
+			_post_fx_wave_elapsed = 0.0
+
+		if clamped_tier >= 2:
+			_post_fx_frame_peak = maxf(_post_fx_frame_peak, 0.85 if clamped_tier >= 3 else 0.58)
+			_post_fx_frame_dur = maxf(_post_fx_frame_dur, 0.075 if clamped_tier >= 3 else 0.055)
+			_post_fx_frame_elapsed = 0.0
+
+		_post_fx_vig_peak = maxf(_post_fx_vig_peak, clampf(0.10 + float(clamped_tier) * 0.065, 0.0, MAX_VIGNETTE_ALPHA))
+		_post_fx_vig_dur = maxf(_post_fx_vig_dur, 0.18 + float(clamped_tier) * 0.06)
+		_post_fx_vig_elapsed = 0.0
+
+		_apply_post_fx_uniforms()
+		_post_fx_layer.visible = true
+
+
+func _on_cinematic_closeup_started(
+	world_pos: Vector2,
+	_zoom_mult: float,
+	_time_scale: float,
+	duration: float,
+	priority: int,
+	accent_color: Color,
+	_label: String
+) -> void:
+	if _post_fx_layer == null or not is_instance_valid(_post_fx_layer):
+		_setup_post_fx_overlay()
+	if _post_fx_layer == null or _post_fx_mat == null:
+		return
+
+	_post_fx_closeup_active = true
+	_post_fx_closeup_elapsed = 0.0
+	_post_fx_closeup_dur = clampf(duration, 0.18, 1.20)
+	_post_fx_closeup_world_pos = world_pos
+	_post_fx_impact_uv = _world_to_impact_uv(world_pos)
+	_post_fx_accent = accent_color
+	_post_fx_closeup_vig_peak = clampf(0.28 if priority >= 2 else 0.24, 0.0, 0.30)
+	_post_fx_closeup_bar_peak = clampf(0.048 if priority >= 3 else 0.046, 0.0, MAX_LETTERBOX_RATIO)
+	_post_fx_mat.set_shader_parameter("impact_uv", _post_fx_impact_uv)
+	_post_fx_mat.set_shader_parameter("accent_color", _post_fx_accent)
+	_apply_post_fx_uniforms()
+	_post_fx_layer.visible = true
+
+
+func _reset_post_fx() -> void:
+	_post_fx_aberr_elapsed = 0.0
+	_post_fx_aberr_dur = 0.0
+	_post_fx_aberr_peak = 0.0
+	_post_fx_wave_elapsed = 0.0
+	_post_fx_wave_dur = 0.0
+	_post_fx_wave_peak = 0.0
+	_post_fx_frame_elapsed = 0.0
+	_post_fx_frame_dur = 0.0
+	_post_fx_frame_peak = 0.0
+	_post_fx_vig_elapsed = 0.0
+	_post_fx_vig_dur = 0.0
+	_post_fx_vig_peak = 0.0
+	_post_fx_closeup_active = false
+	_post_fx_closeup_elapsed = 0.0
+	_post_fx_closeup_dur = 0.0
+	_post_fx_closeup_vig_peak = 0.0
+	_post_fx_closeup_bar_peak = 0.0
+	if _post_fx_mat != null:
+		_post_fx_mat.set_shader_parameter("aberration_strength", 0.0)
+		_post_fx_mat.set_shader_parameter("shockwave_progress", 0.0)
+		_post_fx_mat.set_shader_parameter("shockwave_strength", 0.0)
+		_post_fx_mat.set_shader_parameter("impact_frame_strength", 0.0)
+		_post_fx_mat.set_shader_parameter("focus_vignette", 0.0)
+		_post_fx_mat.set_shader_parameter("letterbox_ratio", 0.0)
+	if _post_fx_layer != null and is_instance_valid(_post_fx_layer):
+		_post_fx_layer.visible = false
+
+
+func _apply_post_fx_uniforms() -> void:
+	if _post_fx_mat == null:
+		return
+	var aberr := 0.0
+	if _post_fx_aberr_dur > 0.0:
+		var t := clampf(_post_fx_aberr_elapsed / _post_fx_aberr_dur, 0.0, 1.0)
+		aberr = _post_fx_aberr_peak * (1.0 - t) * (1.0 - t)
+
+	var wave_prog := 0.0
+	var wave_str := 0.0
+	if _post_fx_wave_dur > 0.0:
+		wave_prog = clampf(_post_fx_wave_elapsed / _post_fx_wave_dur, 0.0, 1.0)
+		wave_str = _post_fx_wave_peak * (1.0 - wave_prog)
+
+	var imp_frame := 0.0
+	if _post_fx_frame_dur > 0.0:
+		var ft := clampf(_post_fx_frame_elapsed / _post_fx_frame_dur, 0.0, 1.0)
+		imp_frame = _post_fx_frame_peak * (1.0 - ft)
+
+	var vig := 0.0
+	if _post_fx_vig_dur > 0.0:
+		var vt := clampf(_post_fx_vig_elapsed / _post_fx_vig_dur, 0.0, 1.0)
+		vig = _post_fx_vig_peak * (1.0 - vt)
+
+	var bar_ratio := 0.0
+	if _post_fx_closeup_active and _post_fx_closeup_dur > 0.0:
+		var p := clampf(_post_fx_closeup_elapsed / _post_fx_closeup_dur, 0.0, 1.0)
+		var env := 1.0
+		if p < 0.16:
+			var tin := p / 0.16
+			env = 1.0 - pow(1.0 - tin, 3.0)
+		elif p > 0.64:
+			var tout := (p - 0.64) / 0.36
+			env = 1.0 - (tout * tout * (3.0 - 2.0 * tout))
+		vig = maxf(vig, _post_fx_closeup_vig_peak * env)
+		bar_ratio = _post_fx_closeup_bar_peak * env
+
+	_post_fx_mat.set_shader_parameter("impact_uv", _post_fx_impact_uv)
+	_post_fx_mat.set_shader_parameter("aberration_strength", clampf(aberr, 0.0, 1.0))
+	_post_fx_mat.set_shader_parameter("shockwave_progress", clampf(wave_prog, 0.0, 1.0))
+	_post_fx_mat.set_shader_parameter("shockwave_strength", clampf(wave_str, 0.0, 1.0))
+	_post_fx_mat.set_shader_parameter("impact_frame_strength", clampf(imp_frame, 0.0, 1.0))
+	_post_fx_mat.set_shader_parameter("focus_vignette", clampf(vig, 0.0, MAX_VIGNETTE_ALPHA))
+	_post_fx_mat.set_shader_parameter("letterbox_ratio", clampf(bar_ratio, 0.0, MAX_LETTERBOX_RATIO))
+
+
+func _step_post_fx(unscaled_dt: float) -> void:
+	if _post_fx_layer == null or not is_instance_valid(_post_fx_layer) or not _post_fx_layer.visible:
+		return
+	var any_active := false
+
+	if _post_fx_aberr_dur > 0.0:
+		_post_fx_aberr_elapsed += unscaled_dt
+		if _post_fx_aberr_elapsed >= _post_fx_aberr_dur:
+			_post_fx_aberr_dur = 0.0
+			_post_fx_aberr_peak = 0.0
+		else:
+			any_active = true
+
+	if _post_fx_wave_dur > 0.0:
+		_post_fx_wave_elapsed += unscaled_dt
+		if _post_fx_wave_elapsed >= _post_fx_wave_dur:
+			_post_fx_wave_dur = 0.0
+			_post_fx_wave_peak = 0.0
+		else:
+			any_active = true
+
+	if _post_fx_frame_dur > 0.0:
+		_post_fx_frame_elapsed += unscaled_dt
+		if _post_fx_frame_elapsed >= _post_fx_frame_dur:
+			_post_fx_frame_dur = 0.0
+			_post_fx_frame_peak = 0.0
+		else:
+			any_active = true
+
+	if _post_fx_vig_dur > 0.0:
+		_post_fx_vig_elapsed += unscaled_dt
+		if _post_fx_vig_elapsed >= _post_fx_vig_dur:
+			_post_fx_vig_dur = 0.0
+			_post_fx_vig_peak = 0.0
+		else:
+			any_active = true
+
+	if _post_fx_closeup_active:
+		_post_fx_closeup_elapsed += unscaled_dt
+		if _post_fx_closeup_elapsed >= _post_fx_closeup_dur:
+			_post_fx_closeup_active = false
+			_post_fx_closeup_dur = 0.0
+			_post_fx_closeup_vig_peak = 0.0
+			_post_fx_closeup_bar_peak = 0.0
+		else:
+			_post_fx_impact_uv = _world_to_impact_uv(_post_fx_closeup_world_pos)
+			any_active = true
+
+	if any_active:
+		_apply_post_fx_uniforms()
+	else:
+		_reset_post_fx()
 
 
 func _reset_reaction_frame_state() -> void:
@@ -507,9 +840,12 @@ func _on_room_loaded(_room_index: int, _room_name: String, _is_boss: bool, _is_e
 
 func _on_game_state_changed(new_state: int) -> void:
 	var is_title := (new_state == GameManager.GameState.TITLE) if GameManager != null else (new_state == 0)
+	var is_draft := (new_state == GameManager.GameState.DRAFTING) if GameManager != null else (new_state == 2)
 	var is_result := (new_state == GameManager.GameState.RESULT) if GameManager != null else (new_state == 4)
 	if is_title or is_result:
 		clear_all_active()
+	elif is_draft:
+		_reset_post_fx()
 
 
 # ------------------------------------------------------------------------------

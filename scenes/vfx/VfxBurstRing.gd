@@ -14,6 +14,7 @@ enum Mode {
 	SWIRL_BLADES,
 	LEAF_VEIN,
 	BLOOM_PETALS,
+	IMPACT_FLARE,
 }
 
 const INK_COLOR: Color = Color(0.07, 0.06, 0.09, 1.0)
@@ -291,6 +292,30 @@ func setup_bloom_petals(
 	queue_redraw()
 
 
+func setup_impact_flare(
+	world_pos: Vector2,
+	p_radius: float = 58.0,
+	p_color: Color = Color(1.0, 0.72, 0.28, 0.96),
+	p_duration: float = 0.22,
+	p_z_index: int = 9
+) -> void:
+	mode = Mode.IMPACT_FLARE
+	global_position = world_pos
+	start_radius = maxf(10.0, p_radius * 0.28)
+	end_radius = maxf(24.0, p_radius)
+	ring_color = p_color
+	accent_color = Color(minf(1.0, p_color.r + 0.30), minf(1.0, p_color.g + 0.30), minf(1.0, p_color.b + 0.30), 0.98)
+	secondary_color = Color(0.98, 0.95, 0.88, 0.96)
+	detail_count = 8
+	duration = maxf(0.08, p_duration)
+	ring_scale_y = 1.0
+	z_index = p_z_index
+	with_starburst = false
+	base_rotation = randf_range(0.0, PI * 0.5)
+	elapsed = 0.0
+	queue_redraw()
+
+
 func reset_pool_state() -> void:
 	mode = Mode.RING
 	elapsed = 0.0
@@ -352,6 +377,8 @@ func _draw() -> void:
 			_draw_leaf_vein_mode(t, ease_out, alpha, ink, col)
 		Mode.BLOOM_PETALS:
 			_draw_bloom_petals_mode(t, ease_out, alpha, ink, col)
+		Mode.IMPACT_FLARE:
+			_draw_impact_flare_mode(t, ease_out, alpha, ink, col)
 
 
 func _draw_ring_mode(t: float, ease_out: float, alpha: float, ink: Color, col: Color) -> void:
@@ -680,3 +707,58 @@ func _draw_bloom_petals_mode(t: float, ease_out: float, alpha: float, ink: Color
 		draw_colored_polygon(petal, p_fill)
 		draw_polyline(petal_loop, ink, 1.6)
 		draw_line(center - fwd * (petal_len * 0.45), center + fwd * (petal_len * 0.50), Color(0.95, 1.0, 0.88, alpha * 0.75), 1.1)
+
+
+func _draw_impact_flare_mode(t: float, ease_out: float, alpha: float, ink: Color, col: Color) -> void:
+	# 1. 高速膨胀粗细双环（深墨衬边）
+	var r := lerpf(start_radius, end_radius * 0.96, ease_out)
+	var stroke := lerpf(4.6, 1.2, t)
+	draw_arc(Vector2.ZERO, r, 0.0, TAU, 28, ink, stroke + 2.2)
+	draw_arc(Vector2.ZERO, r, 0.0, TAU, 28, col, stroke)
+	if r > 12.0:
+		draw_arc(Vector2.ZERO, r * 0.68, 0.0, TAU, 22, Color(secondary_color.r, secondary_color.g, secondary_color.b, alpha * 0.55), maxf(1.0, stroke * 0.45))
+
+	# 2. 8 根放射状深墨/亮色速度刺（全生命周期高速冲刺后渐隐）
+	var spike_count := clampi(detail_count, 6, 8)
+	var inner_dist := lerpf(4.0, end_radius * 0.72, ease_out)
+	var outer_dist := inner_dist + lerpf(end_radius * 0.55, 6.0, t)
+	var spike_col := Color(accent_color.r, accent_color.g, accent_color.b, alpha * 0.92)
+	for i in range(spike_count):
+		var ang := base_rotation + (TAU / float(spike_count)) * float(i) + (0.14 if i % 2 == 0 else -0.09)
+		var dir := Vector2.from_angle(ang)
+		var p0 := dir * inner_dist
+		var p1 := dir * outer_dist
+		draw_line(p0, p1, ink, lerpf(3.4, 1.8, t))
+		draw_line(p0, p1, spike_col, lerpf(1.7, 0.8, t))
+
+	# 3. 阶段 0..45%：不对称 4 向星芒十字斩（经典冲击帧几何体，哑光实色 + 深墨描边）
+	if t < 0.45:
+		var ct := clampf(t / 0.45, 0.0, 1.0)
+		var c_alpha := clampf(1.0 - ct * ct, 0.0, 1.0)
+		var c_ink := Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, c_alpha)
+		var c_fill := Color(accent_color.r, accent_color.g, accent_color.b, c_alpha)
+		var c_core := Color(secondary_color.r, secondary_color.g, secondary_color.b, c_alpha)
+		var major_len := end_radius * lerpf(1.18, 0.38, ct)
+		var minor_len := end_radius * lerpf(0.76, 0.24, ct)
+		var half_w := maxf(2.0, end_radius * lerpf(0.14, 0.03, ct))
+		for axis_idx in range(2):
+			var ang := base_rotation + 0.22 + float(axis_idx) * (PI * 0.5)
+			var fwd := Vector2.from_angle(ang)
+			var side := Vector2(-fwd.y, fwd.x)
+			var arm_len := major_len if axis_idx == 0 else minor_len
+			var poly := PackedVector2Array([
+				fwd * arm_len,
+				side * half_w,
+				-fwd * (arm_len * 0.86),
+				-side * half_w,
+			])
+			var loop := PackedVector2Array([poly[0], poly[1], poly[2], poly[3], poly[0]])
+			draw_colored_polygon(poly, c_fill)
+			draw_polyline(loop, c_ink, 2.2)
+			var inner_poly := PackedVector2Array([
+				fwd * (arm_len * 0.65),
+				side * (half_w * 0.42),
+				-fwd * (arm_len * 0.55),
+				-side * (half_w * 0.42),
+			])
+			draw_colored_polygon(inner_poly, c_core)
