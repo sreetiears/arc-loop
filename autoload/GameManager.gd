@@ -57,6 +57,30 @@ enum GameState {
 	RESULT = 4,
 }
 
+enum ImpactTier {
+	LIGHT = 0,
+	MEDIUM = 1,
+	HEAVY = 2,
+	CLIMAX = 3,
+}
+
+enum CinematicPriority {
+	NONE = 0,
+	BURST = 1,
+	BOSS_MILESTONE = 2,
+	FINISHER = 3,
+}
+
+const IMPACT_TIER_CONFIG: Dictionary = {
+	ImpactTier.LIGHT: {"scale": 0.18, "freeze_dur": 0.030, "recover_dur": 0.035, "cooldown": 0.14},
+	ImpactTier.MEDIUM: {"scale": 0.09, "freeze_dur": 0.050, "recover_dur": 0.048, "cooldown": 0.14},
+	ImpactTier.HEAVY: {"scale": 0.045, "freeze_dur": 0.072, "recover_dur": 0.065, "cooldown": 0.10},
+	ImpactTier.CLIMAX: {"scale": 0.03, "freeze_dur": 0.092, "recover_dur": 0.085, "cooldown": 0.0},
+}
+
+const CINEMATIC_BURST_COOLDOWN: float = 4.5
+const CINEMATIC_BOSS_COOLDOWN: float = 1.8
+
 var current_state: GameState = GameState.PLAYING
 var god_mode: bool = false
 var is_paused: bool = false
@@ -83,6 +107,26 @@ var _hitstop_token: int = 0
 var _slowmo_active: bool = false
 var _slowmo_scale: float = 1.0
 var _hitstop_active: bool = false
+var _hitstop_tier: int = -1
+var _hitstop_elapsed: float = 0.0
+var _hitstop_freeze_dur: float = 0.0
+var _hitstop_recover_dur: float = 0.0
+var _hitstop_target_scale: float = 1.0
+var _hitstop_current_scale: float = 1.0
+var _hitstop_cooldown_timer: float = 0.0
+var _hitstop_impact_frame_id: int = -1
+
+var _cinematic_active: bool = false
+var _cinematic_priority: int = CinematicPriority.NONE
+var _cinematic_elapsed: float = 0.0
+var _cinematic_duration: float = 0.0
+var _cinematic_target_scale: float = 1.0
+var _cinematic_current_scale: float = 1.0
+var _cinematic_cooldown_timer: float = 0.0
+var _boss_cinematic_cd_timer: float = 0.0
+var _cinematic_label: String = ""
+var _tracked_scene_id: int = 0
+
 var _transition_layer: CanvasLayer = null
 var _transition_curtain: ColorRect = null
 var _transition_tween: Tween = null
@@ -94,20 +138,96 @@ func _ready() -> void:
 	_register_input_actions()
 	_ensure_transition_curtain()
 	EventBus.hitstop_requested.connect(_on_hitstop_requested)
+	EventBus.impact_hitstop_requested.connect(_on_impact_hitstop_requested)
+	EventBus.cinematic_closeup_requested.connect(_on_cinematic_closeup_requested)
+	EventBus.room_loaded.connect(_on_room_loaded_reset_time)
 	EventBus.enemy_killed.connect(_on_enemy_killed)
 	EventBus.reaction_triggered.connect(_on_reaction_triggered)
 	EventBus.loop_triggered.connect(_on_loop_triggered)
 
 
 func _process(delta: float) -> void:
-	if current_state == GameState.PLAYING and not is_paused:
-		run_elapsed_sec += delta
+	var tree := get_tree()
+	var cur_scene := tree.current_scene if tree != null else null
+	var cur_scene_id := cur_scene.get_instance_id() if (cur_scene != null and is_instance_valid(cur_scene)) else 0
+	if cur_scene_id != _tracked_scene_id:
+		_tracked_scene_id = cur_scene_id
+		if _hitstop_active or _cinematic_active or _hitstop_freeze_dur > 0.0:
+			_clear_impact_and_cinematic(true)
+
+	# 兼容外部测试直接写 _hitstop_active = false
+	if not _hitstop_active and (_hitstop_freeze_dur > 0.0 or _hitstop_recover_dur > 0.0 or _hitstop_current_scale < 0.999):
+		_reset_hitstop_curve()
+		_apply_effective_time_scale()
+
+	if is_paused or current_state != GameState.PLAYING:
+		if _hitstop_active or _cinematic_active or _hitstop_freeze_dur > 0.0:
+			_clear_impact_and_cinematic(true)
+		elif absf(Engine.time_scale - 1.0) > 0.001:
+			Engine.time_scale = 1.0
+		return
+
+	run_elapsed_sec += delta
+
+	var unscaled_dt := clampf(delta / maxf(Engine.time_scale, 0.02), 0.0, 0.1)
+	if unscaled_dt <= 0.0:
+		return
+
+	if _hitstop_cooldown_timer > 0.0:
+		_hitstop_cooldown_timer = maxf(0.0, _hitstop_cooldown_timer - unscaled_dt)
+		if _hitstop_cooldown_timer <= 0.0 and not _hitstop_active:
+			_hitstop_tier = -1
+
+	if _cinematic_cooldown_timer > 0.0:
+		_cinematic_cooldown_timer = maxf(0.0, _cinematic_cooldown_timer - unscaled_dt)
+	if _boss_cinematic_cd_timer > 0.0:
+		_boss_cinematic_cd_timer = maxf(0.0, _boss_cinematic_cd_timer - unscaled_dt)
+
+	var ts_changed := false
+	if _hitstop_active:
+		_hitstop_elapsed += unscaled_dt
+		var total_hs := _hitstop_freeze_dur + _hitstop_recover_dur
+		if _hitstop_elapsed < _hitstop_freeze_dur:
+			_hitstop_current_scale = _hitstop_target_scale
+			ts_changed = true
+		elif _hitstop_elapsed < total_hs and _hitstop_recover_dur > 0.0:
+			var t := clampf((_hitstop_elapsed - _hitstop_freeze_dur) / _hitstop_recover_dur, 0.0, 1.0)
+			# 弹性缓出回弹（Cubic Ease-Out）
+			var eased := 1.0 - pow(1.0 - t, 3.0)
+			_hitstop_current_scale = lerpf(_hitstop_target_scale, 1.0, eased)
+			ts_changed = true
+		else:
+			_reset_hitstop_curve()
+			ts_changed = true
+
+	if _cinematic_active:
+		_cinematic_elapsed += unscaled_dt
+		if _cinematic_duration <= 0.0 or _cinematic_elapsed >= _cinematic_duration:
+			_reset_cinematic_state()
+			ts_changed = true
+		else:
+			var p := clampf(_cinematic_elapsed / _cinematic_duration, 0.0, 1.0)
+			if p < 0.15:
+				var tin := p / 0.15
+				var eased_in := 1.0 - pow(1.0 - tin, 2.0)
+				_cinematic_current_scale = lerpf(1.0, _cinematic_target_scale, eased_in)
+			elif p < 0.62:
+				_cinematic_current_scale = _cinematic_target_scale
+			else:
+				var tout := (p - 0.62) / 0.38
+				var eased_out := tout * tout * tout
+				_cinematic_current_scale = lerpf(_cinematic_target_scale, 1.0, eased_out)
+			ts_changed = true
+
+	if ts_changed:
+		_apply_effective_time_scale()
 
 
 func _exit_tree() -> void:
 	if _transition_tween != null and _transition_tween.is_valid():
 		_transition_tween.kill()
 		_transition_tween = null
+	_clear_impact_and_cinematic(true)
 	Engine.time_scale = 1.0
 	if get_tree() != null:
 		get_tree().paused = false
@@ -139,6 +259,9 @@ func set_game_state(new_state: GameState) -> void:
 	if new_state == GameState.DRAFTING:
 		is_paused = false
 		set_slow_motion(false)
+		_clear_impact_and_cinematic(true)
+	elif new_state != GameState.PLAYING:
+		_clear_impact_and_cinematic(true)
 	if current_state == new_state:
 		return
 	current_state = new_state
@@ -284,17 +407,19 @@ func load_all_upgrades() -> Array[UpgradeData]:
 func set_slow_motion(active: bool, scale: float = 0.35) -> void:
 	_slowmo_active = active
 	_slowmo_scale = clampf(scale, 0.05, 1.0) if active else 1.0
-	if not _hitstop_active:
-		Engine.time_scale = _slowmo_scale if _slowmo_active else 1.0
+	_apply_effective_time_scale()
 
 
 func toggle_pause() -> void:
 	if current_state != GameState.PLAYING and current_state != GameState.PAUSED:
 		return
 	is_paused = not is_paused
+	if is_paused:
+		_clear_impact_and_cinematic(false)
 	if get_tree() != null:
 		get_tree().paused = is_paused
 	set_game_state(GameState.PAUSED if is_paused else GameState.PLAYING)
+	_apply_effective_time_scale()
 	EventBus.pause_toggled.emit(is_paused)
 
 
@@ -323,10 +448,112 @@ func _reset_runtime_flags() -> void:
 	is_paused = false
 	_slowmo_active = false
 	_slowmo_scale = 1.0
-	_hitstop_active = false
+	_clear_impact_and_cinematic(true)
 	_hitstop_token += 1
 	if get_tree() != null:
 		get_tree().paused = false
+
+
+func _reset_hitstop_curve() -> void:
+	_hitstop_active = false
+	_hitstop_elapsed = 0.0
+	_hitstop_freeze_dur = 0.0
+	_hitstop_recover_dur = 0.0
+	_hitstop_target_scale = 1.0
+	_hitstop_current_scale = 1.0
+	if _hitstop_cooldown_timer <= 0.0:
+		_hitstop_tier = -1
+
+
+func _reset_cinematic_state() -> void:
+	_cinematic_active = false
+	_cinematic_priority = CinematicPriority.NONE
+	_cinematic_elapsed = 0.0
+	_cinematic_duration = 0.0
+	_cinematic_target_scale = 1.0
+	_cinematic_current_scale = 1.0
+	_cinematic_label = ""
+
+
+func _clear_impact_and_cinematic(reset_cooldowns: bool = false) -> void:
+	_reset_hitstop_curve()
+	_reset_cinematic_state()
+	_hitstop_impact_frame_id = -1
+	if reset_cooldowns:
+		_hitstop_cooldown_timer = 0.0
+		_hitstop_tier = -1
+		_cinematic_cooldown_timer = 0.0
+		_boss_cinematic_cd_timer = 0.0
+	_apply_effective_time_scale()
+
+
+func _apply_effective_time_scale() -> void:
+	if is_paused or current_state != GameState.PLAYING:
+		Engine.time_scale = 1.0
+		return
+	var ts := 1.0
+	if _slowmo_active:
+		ts = minf(ts, _slowmo_scale)
+	if _cinematic_active:
+		ts = minf(ts, _cinematic_current_scale)
+	if _hitstop_active:
+		ts = minf(ts, _hitstop_current_scale)
+	Engine.time_scale = clampf(ts, 0.02, 1.0)
+
+
+func is_hitstop_active() -> bool:
+	return _hitstop_active
+
+
+func get_hitstop_tier() -> int:
+	return _hitstop_tier
+
+
+func get_hitstop_strength() -> float:
+	if not _hitstop_active:
+		return 0.0
+	var total := _hitstop_freeze_dur + _hitstop_recover_dur
+	if total <= 0.0001:
+		return 0.0
+	if _hitstop_elapsed < _hitstop_freeze_dur:
+		return 1.0
+	if _hitstop_recover_dur <= 0.0001:
+		return 0.0
+	var t := clampf((_hitstop_elapsed - _hitstop_freeze_dur) / _hitstop_recover_dur, 0.0, 1.0)
+	return clampf(1.0 - t, 0.0, 1.0)
+
+
+func is_cinematic_active() -> bool:
+	return _cinematic_active
+
+
+func get_cinematic_progress() -> float:
+	if not _cinematic_active or _cinematic_duration <= 0.0001:
+		return 0.0
+	return clampf(_cinematic_elapsed / _cinematic_duration, 0.0, 1.0)
+
+
+func get_cinematic_cooldown() -> float:
+	return _cinematic_cooldown_timer
+
+
+func get_cinematic_label() -> String:
+	return _cinematic_label
+
+
+func cancel_cinematic() -> void:
+	if not _cinematic_active:
+		return
+	_reset_cinematic_state()
+	_apply_effective_time_scale()
+
+
+func reset_impact_cooldowns() -> void:
+	_hitstop_cooldown_timer = 0.0
+	_hitstop_tier = -1
+	_cinematic_cooldown_timer = 0.0
+	_boss_cinematic_cd_timer = 0.0
+	_hitstop_impact_frame_id = -1
 
 
 func _change_scene(scene_path: String, curtain_color: Color = CURTAIN_COLOR_NORMAL) -> void:
@@ -470,15 +697,123 @@ func _add_mouse_button_to_action(action_name: String, button_index: MouseButton)
 	InputMap.action_add_event(action_name, ev)
 
 
-func _on_hitstop_requested(time_scale: float, duration: float) -> void:
+func _on_room_loaded_reset_time(_room_index: int, _room_name: String, _is_boss: bool, _is_endless: bool) -> void:
+	_clear_impact_and_cinematic(true)
+	var tree := get_tree()
+	var cur_scene := tree.current_scene if tree != null else null
+	_tracked_scene_id = cur_scene.get_instance_id() if (cur_scene != null and is_instance_valid(cur_scene)) else 0
+
+
+func _on_impact_hitstop_requested(world_pos: Vector2, tier: int, accent_color: Color, radius: float, direction: Vector2) -> void:
+	if is_paused or current_state != GameState.PLAYING:
+		return
+	var clamped_tier := clampi(tier, ImpactTier.LIGHT, ImpactTier.CLIMAX)
+	if (_hitstop_active or _hitstop_cooldown_timer > 0.0) and clamped_tier <= _hitstop_tier:
+		return
+
+	var cfg: Dictionary = IMPACT_TIER_CONFIG.get(clamped_tier, IMPACT_TIER_CONFIG[ImpactTier.MEDIUM])
+	var target_scale := clampf(float(cfg.get("scale", 0.09)), 0.02, 1.0)
+	var freeze_dur := maxf(0.01, float(cfg.get("freeze_dur", 0.05)))
+	var recover_dur := maxf(0.0, float(cfg.get("recover_dur", 0.048)))
+	var cooldown := maxf(0.0, float(cfg.get("cooldown", 0.14)))
+
 	_hitstop_token += 1
-	var my_token := _hitstop_token
 	_hitstop_active = true
-	Engine.time_scale = clampf(time_scale, 0.02, 1.0)
-	await get_tree().create_timer(duration, true, false, true).timeout
-	if my_token == _hitstop_token:
-		_hitstop_active = false
-		Engine.time_scale = _slowmo_scale if _slowmo_active else 1.0
+	_hitstop_tier = clamped_tier
+	_hitstop_elapsed = 0.0
+	_hitstop_freeze_dur = freeze_dur
+	_hitstop_recover_dur = recover_dur
+	_hitstop_target_scale = target_scale
+	_hitstop_current_scale = target_scale
+	_hitstop_cooldown_timer = maxf(_hitstop_cooldown_timer, cooldown)
+	_hitstop_impact_frame_id = int(Engine.get_process_frames())
+
+	var tree := get_tree()
+	var cur_scene := tree.current_scene if tree != null else null
+	_tracked_scene_id = cur_scene.get_instance_id() if (cur_scene != null and is_instance_valid(cur_scene)) else 0
+
+	_apply_effective_time_scale()
+	EventBus.impact_hitstop_triggered.emit(world_pos, clamped_tier, accent_color, radius, direction, freeze_dur, recover_dur)
+
+
+func _on_hitstop_requested(time_scale: float, duration: float) -> void:
+	if is_paused or current_state != GameState.PLAYING:
+		return
+	var clamped_scale := clampf(time_scale, 0.02, 1.0)
+	var cur_frame := int(Engine.get_process_frames())
+	if _hitstop_impact_frame_id == cur_frame and _hitstop_active and _hitstop_target_scale <= clamped_scale + 0.01:
+		return
+
+	var freeze_dur := maxf(0.01, duration)
+	var recover_dur := clampf(duration * 0.55, 0.025, 0.055)
+	_hitstop_token += 1
+	_hitstop_active = true
+	_hitstop_elapsed = 0.0
+	_hitstop_freeze_dur = freeze_dur
+	_hitstop_recover_dur = recover_dur
+	_hitstop_target_scale = clamped_scale
+	_hitstop_current_scale = clamped_scale
+	if _hitstop_tier < 0:
+		if clamped_scale <= 0.04:
+			_hitstop_tier = ImpactTier.CLIMAX
+		elif clamped_scale <= 0.06:
+			_hitstop_tier = ImpactTier.HEAVY
+		elif clamped_scale <= 0.12:
+			_hitstop_tier = ImpactTier.MEDIUM
+		else:
+			_hitstop_tier = ImpactTier.LIGHT
+
+	var tree := get_tree()
+	var cur_scene := tree.current_scene if tree != null else null
+	_tracked_scene_id = cur_scene.get_instance_id() if (cur_scene != null and is_instance_valid(cur_scene)) else 0
+
+	_apply_effective_time_scale()
+
+
+func _on_cinematic_closeup_requested(
+	world_pos: Vector2,
+	zoom_mult: float,
+	time_scale: float,
+	duration: float,
+	priority: int,
+	accent_color: Color,
+	label: String
+) -> void:
+	if is_paused or current_state != GameState.PLAYING:
+		return
+	var clamped_prio := clampi(priority, CinematicPriority.BURST, CinematicPriority.FINISHER)
+	if _cinematic_active and clamped_prio <= _cinematic_priority:
+		return
+	if not _cinematic_active:
+		if clamped_prio == CinematicPriority.BURST and _cinematic_cooldown_timer > 0.0:
+			return
+		if clamped_prio == CinematicPriority.BOSS_MILESTONE and _boss_cinematic_cd_timer > 0.0:
+			return
+
+	var clamped_zoom := clampf(zoom_mult, 1.05, 1.40)
+	var clamped_scale := clampf(time_scale, 0.10, 0.85)
+	var clamped_dur := clampf(duration, 0.18, 1.20)
+
+	_cinematic_active = true
+	_cinematic_priority = clamped_prio
+	_cinematic_elapsed = 0.0
+	_cinematic_duration = clamped_dur
+	_cinematic_target_scale = clamped_scale
+	_cinematic_current_scale = 1.0
+	_cinematic_label = label
+
+	if clamped_prio == CinematicPriority.BURST:
+		_cinematic_cooldown_timer = CINEMATIC_BURST_COOLDOWN
+	elif clamped_prio == CinematicPriority.BOSS_MILESTONE:
+		_boss_cinematic_cd_timer = CINEMATIC_BOSS_COOLDOWN
+		_cinematic_cooldown_timer = maxf(_cinematic_cooldown_timer, CINEMATIC_BOSS_COOLDOWN)
+
+	var tree := get_tree()
+	var cur_scene := tree.current_scene if tree != null else null
+	_tracked_scene_id = cur_scene.get_instance_id() if (cur_scene != null and is_instance_valid(cur_scene)) else 0
+
+	_apply_effective_time_scale()
+	EventBus.cinematic_closeup_started.emit(world_pos, clamped_zoom, clamped_scale, clamped_dur, clamped_prio, accent_color, label)
 
 
 func _load_user_settings() -> void:

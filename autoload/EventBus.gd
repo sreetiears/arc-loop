@@ -47,3 +47,9 @@ signal rope_tick_hit(world_pos: Vector2, hit_count: int)
 signal player_dashed(world_pos: Vector2, dir: Vector2)
 signal audio_mute_changed(muted: bool)
 signal shield_broken(world_pos: Vector2, enemy_node: Node, source_tag: String)
+
+# Stage 5 打击感卡肉与爆发特写契约
+signal impact_hitstop_requested(world_pos: Vector2, tier: int, accent_color: Color, radius: float, direction: Vector2)
+signal impact_hitstop_triggered(world_pos: Vector2, tier: int, accent_color: Color, radius: float, direction: Vector2, freeze_dur: float, recover_dur: float)
+signal cinematic_closeup_requested(world_pos: Vector2, zoom_mult: float, time_scale: float, duration: float, priority: int, accent_color: Color, label: String)
+signal cinematic_closeup_started(world_pos: Vector2, zoom_mult: float, time_scale: float, duration: float, priority: int, accent_color: Color, label: String)
