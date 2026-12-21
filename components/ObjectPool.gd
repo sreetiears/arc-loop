@@ -2,8 +2,21 @@ class_name ObjectPool
 extends Node
 ## 通用多键对象池：支持预热（prewarm）、acquire/release 生命周期钩子与 F3 调试统计。
 
-# key: String -> { "source": Variant, "parent_host": Node, "pooled": Array[Node], "active": Array[Node], "hits": int, "misses": int }
+# key: String -> { "source": Variant, "parent_host": Node, "pooled": Array[Node], "active": Array[Node], "active_idx": Dictionary, "hits": int, "misses": int }
 var _pools: Dictionary = {}
+
+const _PREWARM_GROUPS: Array[String] = [
+	"enemies",
+	"enemy_projectiles",
+	"dendro_cores",
+	"fireballs",
+	"wind_fields",
+	"hazard_zones",
+]
+
+
+func has_pool(key: String) -> bool:
+	return _pools.has(key)
 
 
 func register_pool(key: String, scene_or_script: Variant, prewarm_count: int = 0, parent_host: Node = null) -> void:
@@ -17,6 +30,7 @@ func register_pool(key: String, scene_or_script: Variant, prewarm_count: int = 0
 			"parent_host": resolved_host,
 			"pooled": [],
 			"active": [],
+			"active_idx": {},
 			"hits": 0,
 			"misses": 0,
 		}
@@ -34,25 +48,26 @@ func register_pool(key: String, scene_or_script: Variant, prewarm_count: int = 0
 		node.set_meta("_pool_is_pooled", true)
 		node.set_meta("_pool_prewarming", true)
 		_attach_node_to_host(node, resolved_host)
+		# Keep MockPoolItem (has on_pool_release without reset_for_pool) untouched during prewarm.
 		if (
-			node.is_in_group("enemies")
-			or node.is_in_group("enemy_projectiles")
-			or node.is_in_group("dendro_cores")
-			or node.is_in_group("fireballs")
+			node.has_method("reset_for_pool")
+			or node is WindField
+			or node is ElementalHazardZone
 			or node is GrassSeed
 			or node is BouncingFireball
 			or node is DamagePopup
+			or node.is_in_group("enemies")
+			or node.is_in_group("enemy_projectiles")
+			or node.is_in_group("dendro_cores")
+			or node.is_in_group("fireballs")
+			or node.is_in_group("wind_fields")
+			or node.is_in_group("hazard_zones")
 		):
 			if node.has_method("on_pool_release"):
 				node.call("on_pool_release")
-		if node.is_in_group("enemies"):
-			node.remove_from_group("enemies")
-		if node.is_in_group("enemy_projectiles"):
-			node.remove_from_group("enemy_projectiles")
-		if node.is_in_group("dendro_cores"):
-			node.remove_from_group("dendro_cores")
-		if node.is_in_group("fireballs"):
-			node.remove_from_group("fireballs")
+		for grp in _PREWARM_GROUPS:
+			if node.is_in_group(grp):
+				node.remove_from_group(grp)
 		_deactivate_node(node)
 		node.remove_meta("_pool_prewarming")
 		var pooled_arr: Array = _pools[key]["pooled"]
@@ -67,6 +82,7 @@ func acquire(key: String) -> Node:
 	var entry: Dictionary = _pools[key]
 	var pooled_arr: Array = entry["pooled"]
 	var active_arr: Array = entry["active"]
+	var active_idx: Dictionary = entry["active_idx"]
 	var node: Node = null
 
 	while not pooled_arr.is_empty():
@@ -91,7 +107,9 @@ func acquire(key: String) -> Node:
 
 	_mark_pool_meta(node, key)
 	node.set_meta("_pool_is_pooled", false)
-	if not active_arr.has(node):
+	var nid := node.get_instance_id()
+	if not active_idx.has(nid):
+		active_idx[nid] = active_arr.size()
 		active_arr.append(node)
 
 	_activate_node(node)
@@ -112,14 +130,27 @@ func release(key: String, node: Node) -> void:
 		return
 
 	# 防止重复 release 同一已入池节点
-	if node.has_meta("_pool_is_pooled") and bool(node.get_meta("_pool_is_pooled")):
+	if bool(node.get_meta("_pool_is_pooled", false)):
 		return
 
 	var entry: Dictionary = _pools[resolved_key]
 	var active_arr: Array = entry["active"]
+	var active_idx: Dictionary = entry["active_idx"]
 	var pooled_arr: Array = entry["pooled"]
 
-	active_arr.erase(node)
+	var nid := node.get_instance_id()
+	if active_idx.has(nid):
+		var idx := int(active_idx[nid])
+		var last_idx := active_arr.size() - 1
+		if idx >= 0 and idx <= last_idx:
+			if idx != last_idx:
+				var tail_node := active_arr[last_idx] as Node
+				active_arr[idx] = tail_node
+				if tail_node != null:
+					active_idx[tail_node.get_instance_id()] = idx
+			active_arr.pop_back()
+		active_idx.erase(nid)
+
 	_mark_pool_meta(node, resolved_key)
 	node.set_meta("_pool_is_pooled", true)
 	if node is CanvasItem:
@@ -132,7 +163,7 @@ func release(key: String, node: Node) -> void:
 	else:
 		_deactivate_node(node)
 
-	if not pooled_arr.has(node):
+	if bool(node.get_meta("_pool_is_pooled", false)):
 		pooled_arr.append(node)
 
 
@@ -151,7 +182,8 @@ func release_all(key: String = "") -> void:
 		var node := item as Node
 		if node != null and is_instance_valid(node):
 			release(key, node)
-	entry["active"].clear()
+	(entry["active"] as Array).clear()
+	(entry["active_idx"] as Dictionary).clear()
 
 
 func get_stats() -> Dictionary:
