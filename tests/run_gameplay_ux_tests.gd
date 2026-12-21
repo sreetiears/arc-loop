@@ -170,8 +170,12 @@ func _test_ux1_hud_room_label_no_nul() -> void:
 	await _wait_frames(2)
 
 	var sentinel := str(hud.get("_last_room_name_shown"))
-	_assert(not sentinel.contains("\u0000") and not bool(sentinel.length() == 1 and sentinel.unicode_at(0) == 0),
-		"UX-1: _last_room_name_shown 不包含 NUL 字符")
+	var has_nul := false
+	for i in range(sentinel.length()):
+		if sentinel.unicode_at(i) == 0:
+			has_nul = true
+			break
+	_assert(not has_nul, "UX-1: _last_room_name_shown 不包含 NUL 字符")
 	_assert(bool(hud.get("_room_label_inited")), "UX-1: HUD 初始化后 _room_label_inited == true")
 
 	var eb := _eb()
@@ -218,7 +222,7 @@ func _test_ux2_pause_clears_camera_and_post_fx() -> void:
 		if cam == null or director == null:
 			continue
 
-		eb.emit_signal("impact_hitstop_requested", Vector2(180.0, -90.0), 3, Color.GOLD, 220.0, Vector2.RIGHT, 0.08, 0.14)
+		eb.emit_signal("impact_hitstop_requested", Vector2(180.0, -90.0), 3, Color.GOLD, 220.0, Vector2.RIGHT)
 		eb.emit_signal("cinematic_closeup_requested", Vector2(180.0, -90.0), 1.30, 0.20, 0.55, 3, Color.GOLD, "UX2_CLOSEUP")
 		await _wait_frames(2)
 
