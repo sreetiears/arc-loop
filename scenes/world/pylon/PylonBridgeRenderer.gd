@@ -3,10 +3,26 @@ extends RefCounted
 
 const INK_COLOR: Color = Color(0.07, 0.06, 0.09, 1.0)
 
+static var _scratch_poly_a: PackedVector2Array = PackedVector2Array()
+static var _scratch_poly_b: PackedVector2Array = PackedVector2Array()
+static var _scratch_tri: PackedVector2Array = PackedVector2Array()
+static var _scratch_tri_loop: PackedVector2Array = PackedVector2Array()
+static var _scratch_quad: PackedVector2Array = PackedVector2Array()
+static var _scratch_quad_loop: PackedVector2Array = PackedVector2Array()
 
-static func draw_bridge(bridge: Node2D) -> void:
-	var pa := bridge.get("pylon_a") as Node2D
-	var pb := bridge.get("pylon_b") as Node2D
+
+static func draw_bridge(
+	bridge: Node2D,
+	pa: ElementalPylon,
+	pb: ElementalPylon,
+	recipe_id: String,
+	remaining_time: float,
+	anim_time: float,
+	melt_charge_timer: float,
+	infused_element: int
+) -> void:
+	if bridge == null or remaining_time <= 0.0:
+		return
 	if not is_instance_valid(pa) or not is_instance_valid(pb) or pa.is_queued_for_deletion() or pb.is_queued_for_deletion():
 		return
 
@@ -18,13 +34,8 @@ static func draw_bridge(bridge: Node2D) -> void:
 		return
 	var dir := seg / seg_len
 	var perp := Vector2(-dir.y, dir.x)
-	var remaining_time := float(bridge.get("remaining_time"))
-	var anim_time := float(bridge.get("_anim_time"))
-	var melt_charge_timer := float(bridge.get("_melt_charge_timer"))
-	var infused_element := int(bridge.get("infused_element"))
-	var recipe_id := str(bridge.get("recipe_id"))
-	var elem_a := int(pa.get("element"))
-	var elem_b := int(pb.get("element"))
+	var elem_a := pa.element
+	var elem_b := pb.element
 
 	var fade := clampf(remaining_time / 0.8, 0.25, 1.0)
 	var ink := Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, 0.90 * fade)
@@ -52,30 +63,37 @@ static func draw_bridge(bridge: Node2D) -> void:
 
 static func _draw_hyperbloom_line(bridge: Node2D, a: Vector2, b: Vector2, seg_len: float, perp: Vector2, fade: float, ink: Color, anim_time: float) -> void:
 	var segs := clampi(int(seg_len / 14.0), 12, 32)
-	var vine_a := PackedVector2Array()
-	var vine_b := PackedVector2Array()
-	for i in range(segs + 1):
+	var pt_count := segs + 1
+	if _scratch_poly_a.size() != pt_count:
+		_scratch_poly_a.resize(pt_count)
+	if _scratch_poly_b.size() != pt_count:
+		_scratch_poly_b.resize(pt_count)
+	for i in range(pt_count):
 		var u := float(i) / float(segs)
 		var base_pt := a.lerp(b, u)
 		var env := sin(u * PI)
 		var wave := sin(u * TAU * 2.5 - anim_time * 4.2) * (6.8 * (0.35 + 0.65 * env))
-		vine_a.append(base_pt + perp * wave)
-		vine_b.append(base_pt - perp * wave)
+		var offset := perp * wave
+		_scratch_poly_a[i] = base_pt + offset
+		_scratch_poly_b[i] = base_pt - offset
 
 	var dendro_col := Color(0.36, 0.84, 0.44, 0.92 * fade)
 	var electro_col := Color(0.68, 0.48, 0.96, 0.90 * fade)
-	bridge.draw_polyline(vine_a, ink, 4.0, true)
-	bridge.draw_polyline(vine_a, dendro_col, 2.2, true)
-	bridge.draw_polyline(vine_b, ink, 4.0, true)
-	bridge.draw_polyline(vine_b, electro_col, 2.2, true)
+	bridge.draw_polyline(_scratch_poly_a, ink, 4.0, true)
+	bridge.draw_polyline(_scratch_poly_a, dendro_col, 2.2, true)
+	bridge.draw_polyline(_scratch_poly_b, ink, 4.0, true)
+	bridge.draw_polyline(_scratch_poly_b, electro_col, 2.2, true)
 
-	for u in [0.25, 0.5, 0.75]:
+	var bud_fill := Color(0.46, 0.92, 0.54, 0.95 * fade)
+	var bud_core := Color(0.84, 0.72, 1.0, 0.95 * fade)
+	for k in range(3):
+		var u := 0.25 * float(k + 1)
 		var bud_pos := a.lerp(b, u)
 		var pulse := 0.5 + 0.5 * sin(anim_time * 6.5 + u * 9.0)
 		var bud_r := lerpf(3.6, 5.4, pulse)
 		bridge.draw_circle(bud_pos, bud_r + 1.4, ink)
-		bridge.draw_circle(bud_pos, bud_r, Color(0.46, 0.92, 0.54, 0.95 * fade))
-		bridge.draw_circle(bud_pos, bud_r * 0.48, Color(0.84, 0.72, 1.0, 0.95 * fade))
+		bridge.draw_circle(bud_pos, bud_r, bud_fill)
+		bridge.draw_circle(bud_pos, bud_r * 0.48, bud_core)
 
 
 static func _draw_vaporize_overload(bridge: Node2D, a: Vector2, b: Vector2, fade: float, ink: Color, anim_time: float) -> void:
@@ -100,22 +118,30 @@ static func _draw_vaporize_overload(bridge: Node2D, a: Vector2, b: Vector2, fade
 
 static func _draw_burning_thorns(bridge: Node2D, a: Vector2, b: Vector2, seg_len: float, dir: Vector2, perp: Vector2, fade: float, ink: Color, anim_time: float) -> void:
 	var segs := clampi(int(seg_len / 14.0), 12, 32)
-	var helix_a := PackedVector2Array()
-	var helix_b := PackedVector2Array()
-	for i in range(segs + 1):
+	var pt_count := segs + 1
+	if _scratch_poly_a.size() != pt_count:
+		_scratch_poly_a.resize(pt_count)
+	if _scratch_poly_b.size() != pt_count:
+		_scratch_poly_b.resize(pt_count)
+	for i in range(pt_count):
 		var u := float(i) / float(segs)
 		var base_pt := a.lerp(b, u)
 		var phase := u * TAU * 3.0 - anim_time * 5.0
-		helix_a.append(base_pt + perp * (sin(phase) * 6.6))
-		helix_b.append(base_pt + perp * (sin(phase + PI) * 6.6))
+		_scratch_poly_a[i] = base_pt + perp * (sin(phase) * 6.6)
+		_scratch_poly_b[i] = base_pt + perp * (sin(phase + PI) * 6.6)
 
 	var pyro_col := Color(0.96, 0.42, 0.16, 0.94 * fade)
 	var thorn_green := Color(0.24, 0.58, 0.28, 0.92 * fade)
-	bridge.draw_polyline(helix_b, ink, 4.0, true)
-	bridge.draw_polyline(helix_b, thorn_green, 2.2, true)
-	bridge.draw_polyline(helix_a, ink, 4.0, true)
-	bridge.draw_polyline(helix_a, pyro_col, 2.2, true)
+	bridge.draw_polyline(_scratch_poly_b, ink, 4.0, true)
+	bridge.draw_polyline(_scratch_poly_b, thorn_green, 2.2, true)
+	bridge.draw_polyline(_scratch_poly_a, ink, 4.0, true)
+	bridge.draw_polyline(_scratch_poly_a, pyro_col, 2.2, true)
 
+	if _scratch_tri.size() != 3:
+		_scratch_tri.resize(3)
+	if _scratch_tri_loop.size() != 4:
+		_scratch_tri_loop.resize(4)
+	var fang_col := Color(1.0, 0.62, 0.22, 0.95 * fade)
 	var thorn_count := clampi(int(seg_len / 28.0), 4, 14)
 	for i in range(1, thorn_count):
 		var u := float(i) / float(thorn_count)
@@ -124,84 +150,110 @@ static func _draw_burning_thorns(bridge: Node2D, a: Vector2, b: Vector2, seg_len
 		var tip := base_c + perp * (side * 10.0)
 		var p_l := base_c - dir * 3.8 + perp * (side * 2.0)
 		var p_r := base_c + dir * 3.8 + perp * (side * 2.0)
-		var fang := PackedVector2Array([p_l, tip, p_r])
-		var fang_loop := PackedVector2Array([p_l, tip, p_r, p_l])
-		bridge.draw_colored_polygon(fang, Color(1.0, 0.62, 0.22, 0.95 * fade))
-		bridge.draw_polyline(fang_loop, ink, 1.5, true)
+		_scratch_tri[0] = p_l
+		_scratch_tri[1] = tip
+		_scratch_tri[2] = p_r
+		_scratch_tri_loop[0] = p_l
+		_scratch_tri_loop[1] = tip
+		_scratch_tri_loop[2] = p_r
+		_scratch_tri_loop[3] = p_l
+		bridge.draw_colored_polygon(_scratch_tri, fang_col)
+		bridge.draw_polyline(_scratch_tri_loop, ink, 1.5, true)
 
 
 static func _draw_permafrost_shatter(bridge: Node2D, a: Vector2, b: Vector2, seg_len: float, dir: Vector2, perp: Vector2, fade: float, ink: Color) -> void:
 	var segs := clampi(int(seg_len / 18.0), 8, 22)
-	var ridge := PackedVector2Array()
-	for i in range(segs + 1):
+	var pt_count := segs + 1
+	if _scratch_poly_a.size() != pt_count:
+		_scratch_poly_a.resize(pt_count)
+	for i in range(pt_count):
 		var u := float(i) / float(segs)
 		var pt := a.lerp(b, u)
 		if i > 0 and i < segs:
 			var jitter := sin(float(i) * 19.37 + 1.7) * 5.6
 			pt += perp * jitter
-		ridge.append(pt)
+		_scratch_poly_a[i] = pt
 
 	var ice_cyan := Color(0.42, 0.84, 0.96, 0.94 * fade)
 	var frost_white := Color(0.92, 0.98, 1.0, 0.95 * fade)
-	bridge.draw_polyline(ridge, ink, 5.2, true)
-	bridge.draw_polyline(ridge, ice_cyan, 3.0, true)
-	bridge.draw_polyline(ridge, frost_white, 1.2, true)
+	bridge.draw_polyline(_scratch_poly_a, ink, 5.2, true)
+	bridge.draw_polyline(_scratch_poly_a, ice_cyan, 3.0, true)
+	bridge.draw_polyline(_scratch_poly_a, frost_white, 1.2, true)
 
-	for i in range(1, ridge.size() - 1):
-		var v := ridge[i]
+	if _scratch_tri.size() != 3:
+		_scratch_tri.resize(3)
+	if _scratch_tri_loop.size() != 4:
+		_scratch_tri_loop.resize(4)
+	for i in range(1, pt_count - 1):
+		var v := _scratch_poly_a[i]
 		var side := 1.0 if (i % 2 == 0) else -1.0
 		var spike_len := 8.5 + 3.0 * absf(sin(float(i) * 7.13))
 		var tip := v + perp * (side * spike_len)
 		var bl := v - dir * 2.8
 		var br := v + dir * 2.8
-		var icicle := PackedVector2Array([bl, tip, br])
-		var icicle_loop := PackedVector2Array([bl, tip, br, bl])
-		bridge.draw_colored_polygon(icicle, ice_cyan)
-		bridge.draw_polyline(icicle_loop, ink, 1.4, true)
+		_scratch_tri[0] = bl
+		_scratch_tri[1] = tip
+		_scratch_tri[2] = br
+		_scratch_tri_loop[0] = bl
+		_scratch_tri_loop[1] = tip
+		_scratch_tri_loop[2] = br
+		_scratch_tri_loop[3] = bl
+		bridge.draw_colored_polygon(_scratch_tri, ice_cyan)
+		bridge.draw_polyline(_scratch_tri_loop, ink, 1.4, true)
 
 
 static func _draw_thermal_melt_burst(bridge: Node2D, a: Vector2, b: Vector2, seg_len: float, dir: Vector2, perp: Vector2, fade: float, ink: Color, anim_time: float, melt_charge_timer: float) -> void:
 	var charge_ratio := clampf(melt_charge_timer / 1.2, 0.0, 1.0)
 	var jitter_amp := lerpf(1.2, 6.8, charge_ratio)
 	var segs := clampi(int(seg_len / 16.0), 10, 24)
-	var pts := PackedVector2Array()
-	for i in range(segs + 1):
+	var pt_count := segs + 1
+	if _scratch_poly_a.size() != pt_count:
+		_scratch_poly_a.resize(pt_count)
+	for i in range(pt_count):
 		var u := float(i) / float(segs)
 		var pt := a.lerp(b, u)
 		if i > 0 and i < segs:
 			var wave := sin(anim_time * 42.0 + float(i) * 2.9) * jitter_amp
 			pt += perp * wave
-		pts.append(pt)
+		_scratch_poly_a[i] = pt
 
 	var body_w := lerpf(4.2, 10.5, charge_ratio)
 	var outer_col := Color(0.96, 0.36, 0.22, 0.94 * fade).lerp(Color(1.0, 0.72, 0.28, 0.96 * fade), charge_ratio)
 	var core_col := Color(1.0, 0.92, 0.64, 0.96 * fade)
-	bridge.draw_polyline(pts, ink, body_w + 2.4, true)
-	bridge.draw_polyline(pts, outer_col, body_w, true)
-	bridge.draw_polyline(pts, core_col, maxf(1.4, body_w * 0.38), true)
+	bridge.draw_polyline(_scratch_poly_a, ink, body_w + 2.4, true)
+	bridge.draw_polyline(_scratch_poly_a, outer_col, body_w, true)
+	bridge.draw_polyline(_scratch_poly_a, core_col, maxf(1.4, body_w * 0.38), true)
 
 	var mid := (a + b) * 0.5
 	var speed := lerpf(1.8, 3.6, charge_ratio)
+	var orb_col_a := Color(1.0, 0.52, 0.24, 0.96 * fade)
+	var orb_col_b := Color(0.56, 0.88, 1.0, 0.96 * fade)
 	for k in range(3):
 		var t_stream := fmod(anim_time * speed + float(k) / 3.0, 1.0)
 		var p_from_a := a.lerp(mid, t_stream)
 		var p_from_b := b.lerp(mid, t_stream)
 		var orb_r := lerpf(3.2, 5.4, charge_ratio) * (1.0 - t_stream * 0.25)
 		bridge.draw_circle(p_from_a, orb_r + 1.4, ink)
-		bridge.draw_circle(p_from_a, orb_r, Color(1.0, 0.52, 0.24, 0.96 * fade))
+		bridge.draw_circle(p_from_a, orb_r, orb_col_a)
 		bridge.draw_circle(p_from_b, orb_r + 1.4, ink)
-		bridge.draw_circle(p_from_b, orb_r, Color(0.56, 0.88, 1.0, 0.96 * fade))
+		bridge.draw_circle(p_from_b, orb_r, orb_col_b)
 
 	var core_r := lerpf(5.5, 11.5, charge_ratio)
-	var diamond := PackedVector2Array([
-		mid + dir * core_r,
-		mid + perp * (core_r * 0.68),
-		mid - dir * core_r,
-		mid - perp * (core_r * 0.68),
-	])
-	var diamond_loop := PackedVector2Array([diamond[0], diamond[1], diamond[2], diamond[3], diamond[0]])
-	bridge.draw_colored_polygon(diamond, Color(1.0, 0.76, 0.28, 0.96 * fade))
-	bridge.draw_polyline(diamond_loop, ink, 1.8, true)
+	if _scratch_quad.size() != 4:
+		_scratch_quad.resize(4)
+	if _scratch_quad_loop.size() != 5:
+		_scratch_quad_loop.resize(5)
+	_scratch_quad[0] = mid + dir * core_r
+	_scratch_quad[1] = mid + perp * (core_r * 0.68)
+	_scratch_quad[2] = mid - dir * core_r
+	_scratch_quad[3] = mid - perp * (core_r * 0.68)
+	_scratch_quad_loop[0] = _scratch_quad[0]
+	_scratch_quad_loop[1] = _scratch_quad[1]
+	_scratch_quad_loop[2] = _scratch_quad[2]
+	_scratch_quad_loop[3] = _scratch_quad[3]
+	_scratch_quad_loop[4] = _scratch_quad[0]
+	bridge.draw_colored_polygon(_scratch_quad, Color(1.0, 0.76, 0.28, 0.96 * fade))
+	bridge.draw_polyline(_scratch_quad_loop, ink, 1.8, true)
 
 
 static func _draw_rime_spore_array(bridge: Node2D, a: Vector2, b: Vector2, seg_len: float, dir: Vector2, perp: Vector2, fade: float, ink: Color, anim_time: float) -> void:
@@ -219,12 +271,13 @@ static func _draw_rime_spore_array(bridge: Node2D, a: Vector2, b: Vector2, seg_l
 	var step_len := dash_len + gap_len
 	var shift := fmod(anim_time * 24.0, step_len)
 	var cursor := -shift
+	var green_origin := a - rail_offset
 	while cursor < seg_len:
 		var d0 := maxf(0.0, cursor)
 		var d1 := minf(seg_len, cursor + dash_len)
 		if d1 > d0 + 1.0:
-			var p0 := a - rail_offset + dir * d0
-			var p1 := a - rail_offset + dir * d1
+			var p0 := green_origin + dir * d0
+			var p1 := green_origin + dir * d1
 			bridge.draw_line(p0, p1, ink, 3.8)
 			bridge.draw_line(p0, p1, green_col, 2.0)
 		cursor += step_len
@@ -249,20 +302,25 @@ static func _draw_anemo_corridor(bridge: Node2D, a: Vector2, b: Vector2, seg_len
 	bridge.draw_line(a, b, Color(tint.r, tint.g, tint.b, 0.72 * fade), 2.0)
 
 	# 两侧向中轴线斜向内吸的流动风纹 `>` 箭头虚线动画
+	if _scratch_tri.size() != 3:
+		_scratch_tri.resize(3)
 	var step := 32.0
 	var count := clampi(int(seg_len / step), 3, 14)
 	var phase := fmod(anim_time * 2.2, 1.0)
+	var back_dir := -dir * 10.0
+	var wing_perp := perp * 12.0
+	var tip_dir := dir * 2.0
 	for i in range(count):
 		var u := (float(i) + phase) / float(count)
 		if u > 0.96 or u < 0.04:
 			continue
 		var center_pt := a.lerp(b, u)
-		var wing_top := center_pt - dir * 10.0 + perp * 12.0
-		var wing_bot := center_pt - dir * 10.0 - perp * 12.0
-		var chevron := PackedVector2Array([wing_top, center_pt + dir * 2.0, wing_bot])
-		bridge.draw_polyline(chevron, ink, 3.6, true)
-		bridge.draw_polyline(chevron, main_col, 2.0, true)
-		bridge.draw_polyline(chevron, light_col, 0.9, true)
+		_scratch_tri[0] = center_pt + back_dir + wing_perp
+		_scratch_tri[1] = center_pt + tip_dir
+		_scratch_tri[2] = center_pt + back_dir - wing_perp
+		bridge.draw_polyline(_scratch_tri, ink, 3.6, true)
+		bridge.draw_polyline(_scratch_tri, main_col, 2.0, true)
+		bridge.draw_polyline(_scratch_tri, light_col, 0.9, true)
 
 
 static func _draw_same_element_overclock(bridge: Node2D, a: Vector2, b: Vector2, dir: Vector2, perp: Vector2, fade: float, ink: Color, anim_time: float, infused_element: int, elem_a: int) -> void:
@@ -277,33 +335,41 @@ static func _draw_same_element_overclock(bridge: Node2D, a: Vector2, b: Vector2,
 
 	# 双向高频对流粗脉冲流光
 	for k in range(3):
-		var u_fwd := fmod(anim_time * 2.35 + float(k) / 3.0, 1.0)
-		var u_rev := 1.0 - fmod(anim_time * 2.35 + float(k) / 3.0 + 0.16, 1.0)
-		for u in [u_fwd, u_rev]:
-			var p := a.lerp(b, u)
-			bridge.draw_circle(p, 4.8, ink)
-			bridge.draw_circle(p, 3.3, track_col)
-			bridge.draw_circle(p, 1.6, core_col)
+		var base_phase := anim_time * 2.35 + float(k) / 3.0
+		var p_fwd := a.lerp(b, fmod(base_phase, 1.0))
+		bridge.draw_circle(p_fwd, 4.8, ink)
+		bridge.draw_circle(p_fwd, 3.3, track_col)
+		bridge.draw_circle(p_fwd, 1.6, core_col)
+
+		var p_rev := a.lerp(b, 1.0 - fmod(base_phase + 0.16, 1.0))
+		bridge.draw_circle(p_rev, 4.8, ink)
+		bridge.draw_circle(p_rev, 3.3, track_col)
+		bridge.draw_circle(p_rev, 1.6, core_col)
 
 	# 中心菱形谐振节点
 	var mid := (a + b) * 0.5
 	var node_r := 10.5 + 1.8 * sin(anim_time * 8.0)
-	var outer_d := PackedVector2Array([
-		mid + dir * node_r,
-		mid + perp * (node_r * 0.72),
-		mid - dir * node_r,
-		mid - perp * (node_r * 0.72),
-	])
-	var outer_loop := PackedVector2Array([outer_d[0], outer_d[1], outer_d[2], outer_d[3], outer_d[0]])
-	bridge.draw_colored_polygon(outer_d, track_col)
-	bridge.draw_polyline(outer_loop, ink, 2.0, true)
-	var inner_d := PackedVector2Array([
-		mid + dir * (node_r * 0.50),
-		mid + perp * (node_r * 0.36),
-		mid - dir * (node_r * 0.50),
-		mid - perp * (node_r * 0.36),
-	])
-	bridge.draw_colored_polygon(inner_d, core_col)
+	if _scratch_quad.size() != 4:
+		_scratch_quad.resize(4)
+	if _scratch_quad_loop.size() != 5:
+		_scratch_quad_loop.resize(5)
+	_scratch_quad[0] = mid + dir * node_r
+	_scratch_quad[1] = mid + perp * (node_r * 0.72)
+	_scratch_quad[2] = mid - dir * node_r
+	_scratch_quad[3] = mid - perp * (node_r * 0.72)
+	_scratch_quad_loop[0] = _scratch_quad[0]
+	_scratch_quad_loop[1] = _scratch_quad[1]
+	_scratch_quad_loop[2] = _scratch_quad[2]
+	_scratch_quad_loop[3] = _scratch_quad[3]
+	_scratch_quad_loop[4] = _scratch_quad[0]
+	bridge.draw_colored_polygon(_scratch_quad, track_col)
+	bridge.draw_polyline(_scratch_quad_loop, ink, 2.0, true)
+
+	_scratch_quad[0] = mid + dir * (node_r * 0.50)
+	_scratch_quad[1] = mid + perp * (node_r * 0.36)
+	_scratch_quad[2] = mid - dir * (node_r * 0.50)
+	_scratch_quad[3] = mid - perp * (node_r * 0.36)
+	bridge.draw_colored_polygon(_scratch_quad, core_col)
 
 
 static func _draw_default_bridge(bridge: Node2D, a: Vector2, b: Vector2, fade: float, ink: Color, elem_a: int, elem_b: int) -> void:

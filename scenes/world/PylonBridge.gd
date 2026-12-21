@@ -127,7 +127,7 @@ func _process(delta: float) -> void:
 				_melt_glow_sprite.scale = Vector2.ONE * (lerpf(62.0, 114.0, charge_ratio) / 64.0) * pulse
 			if not _melt_fired and _melt_charge_timer >= 1.2:
 				_melt_fired = true
-				_effects.execute_thermal_melt_burst(self, pos_a, pos_b)
+				_effects.execute_thermal_melt_burst(self, pos_a, pos_b, pylon_a, pylon_b)
 				return
 		"rime_spore_array":
 			_tick_timer += delta
@@ -139,17 +139,29 @@ func _process(delta: float) -> void:
 			_tick_timer += delta
 			if _tick_timer >= 0.65:
 				_tick_timer -= 0.65
-				_effects.tick_anemo_corridor(self, pos_a, pos_b)
+				_effects.tick_anemo_corridor(self, pos_a, pos_b, infused_element)
 		"same_element_overclock":
 			_tick_timer += delta
 			if _tick_timer >= 0.45:
 				_tick_timer -= 0.45
-				_effects.tick_same_element_overclock(self, pos_a, pos_b)
+				_effects.tick_same_element_overclock(self, pos_a, pos_b, infused_element)
 		_:
 			pass
 
-	queue_redraw()
+	if visible and is_inside_tree() and remaining_time > 0.0:
+		queue_redraw()
 
 
 func _draw() -> void:
-	PylonBridgeRendererScript.draw_bridge(self)
+	if remaining_time <= 0.0:
+		return
+	PylonBridgeRendererScript.draw_bridge(
+		self,
+		pylon_a,
+		pylon_b,
+		recipe_id,
+		remaining_time,
+		_anim_time,
+		_melt_charge_timer,
+		infused_element
+	)

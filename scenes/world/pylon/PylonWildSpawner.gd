@@ -2,6 +2,14 @@ extends RefCounted
 ## 野生元素桩安全点位部署器：避开玩家、传送门、障碍柱体与既有桩点。
 
 
+const PYLON_SCENE_PATH: String = "res://scenes/world/ElementalPylon.tscn"
+const AVOID_DIST_SQ: float = 180.0 * 180.0
+const PLACED_DIST_SQ: float = 220.0 * 220.0
+
+static var _cached_pylon_scene: PackedScene = null
+static var _pylon_scene_checked: bool = false
+
+
 static func spawn_wild_pylons_with_config(
 	parent: Node,
 	count: int,
@@ -67,7 +75,11 @@ static func spawn_wild_pylons_with_config(
 			chosen_elements.append(base_pool[i % base_pool.size()])
 		chosen_elements.shuffle()
 
-	var pylon_packed := load("res://scenes/world/ElementalPylon.tscn") as PackedScene
+	if not _pylon_scene_checked:
+		_pylon_scene_checked = true
+		if ResourceLoader.exists(PYLON_SCENE_PATH):
+			_cached_pylon_scene = ResourceLoader.load(PYLON_SCENE_PATH) as PackedScene
+	var pylon_packed := _cached_pylon_scene
 	var placed_positions: Array[Vector2] = []
 
 	for i in range(count):
@@ -83,7 +95,8 @@ static func spawn_wild_pylons_with_config(
 		if pylon != null:
 			parent.add_child(pylon)
 			pylon.global_position = pos
-			pylon.call("setup", chosen_elements[i], true)
+			if pylon.has_method("setup"):
+				pylon.call("setup", chosen_elements[i], true)
 			spawned.append(pylon)
 
 	return spawned
@@ -99,12 +112,12 @@ static func _pick_safe_pylon_position(
 	padded_obstacles: Array[Rect2] = []
 ) -> Vector2:
 	var best_pos := Vector2(randf_range(min_x, max_x), randf_range(min_y, max_y))
-	var best_min_score := -1.0
+	var best_min_dist_sq := -1.0
 
 	for _attempt in range(100):
 		var candidate := Vector2(randf_range(min_x, max_x), randf_range(min_y, max_y))
 		var valid := true
-		var min_dist := INF
+		var min_dist_sq := INF
 		for obs_rect in padded_obstacles:
 			if obs_rect.has_point(candidate):
 				valid = false
@@ -112,19 +125,19 @@ static func _pick_safe_pylon_position(
 		if not valid:
 			continue
 		for ap in avoid_points:
-			var d := candidate.distance_to(ap)
-			min_dist = minf(min_dist, d)
-			if d < 180.0:
+			var d_sq := candidate.distance_squared_to(ap)
+			min_dist_sq = minf(min_dist_sq, d_sq)
+			if d_sq < AVOID_DIST_SQ:
 				valid = false
 		for pp in placed_positions:
-			var d := candidate.distance_to(pp)
-			min_dist = minf(min_dist, d)
-			if d < 220.0:
+			var d_sq := candidate.distance_squared_to(pp)
+			min_dist_sq = minf(min_dist_sq, d_sq)
+			if d_sq < PLACED_DIST_SQ:
 				valid = false
 		if valid:
 			return candidate
-		if min_dist > best_min_score:
-			best_min_score = min_dist
+		if min_dist_sq > best_min_dist_sq:
+			best_min_dist_sq = min_dist_sq
 			best_pos = candidate
 
 	return best_pos

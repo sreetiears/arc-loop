@@ -4,6 +4,10 @@ extends Node2D
 
 const PylonAbilitiesScript := preload("res://scenes/world/pylon/PylonAbilities.gd")
 const PylonWildSpawnerScript := preload("res://scenes/world/pylon/PylonWildSpawner.gd")
+const INK_COLOR: Color = Color(0.07, 0.06, 0.09, 1.0)
+const ALTAR_COLOR: Color = Color(0.20, 0.18, 0.24, 0.96)
+const SHADOW_COLOR: Color = Color(0.03, 0.02, 0.04, 0.36)
+const RING_UNLIT_COLOR: Color = Color(0.24, 0.22, 0.28, 0.55)
 
 @export var element: int = ElementalComponent.Element.PYRO
 @export var is_wild: bool = true
@@ -24,8 +28,28 @@ var _ult_flash_timer: float = 0.0
 var _last_normal_blast_count: int = 0
 var _blast_vfx: Array[Dictionary] = []
 var _core_glow_sprite: Sprite2D = null
+var _altar_poly: PackedVector2Array = PackedVector2Array()
+var _altar_loop: PackedVector2Array = PackedVector2Array()
+var _core_poly: PackedVector2Array = PackedVector2Array()
+var _core_loop: PackedVector2Array = PackedVector2Array()
+var _ring_pts: Array[PackedVector2Array] = []
+var _cached_ring_eff_max: int = -1
+var _last_drawn_core_r: float = -1.0
 
 var _abilities := PylonAbilitiesScript.new()
+
+
+func _init() -> void:
+	_altar_poly.resize(8)
+	_altar_loop.resize(9)
+	for i in range(8):
+		var a := (TAU / 8.0) * float(i) + PI / 8.0
+		var pt := Vector2.from_angle(a) * 18.0
+		_altar_poly[i] = pt
+		_altar_loop[i] = pt
+	_altar_loop[8] = _altar_poly[0]
+	_core_poly.resize(4)
+	_core_loop.resize(5)
 
 
 func _ready() -> void:
@@ -37,6 +61,16 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	if delta <= 0.0:
+		return
+	var was_animating := (
+		charges > 0
+		or _cooldown_timer > 0.0
+		or _pulse_timer > 0.0
+		or _ult_flash_timer > 0.0
+		or lush_buff_timer > 0.0
+		or not _blast_vfx.is_empty()
+	)
 	_anim_time += delta
 	if _debounce_timer > 0.0:
 		_debounce_timer = maxf(0.0, _debounce_timer - delta)
@@ -54,8 +88,19 @@ func _process(delta: float) -> void:
 		_blast_vfx[i]["ttl"] = float(_blast_vfx[i]["ttl"]) - delta
 		if float(_blast_vfx[i]["ttl"]) <= 0.0:
 			_blast_vfx.remove_at(i)
-	_update_core_glow_sprite()
-	queue_redraw()
+
+	var is_animating := (
+		charges > 0
+		or _cooldown_timer > 0.0
+		or _pulse_timer > 0.0
+		or _ult_flash_timer > 0.0
+		or lush_buff_timer > 0.0
+		or not _blast_vfx.is_empty()
+	)
+	var cur_eff_max := get_effective_max_charges()
+	if is_animating or was_animating or cur_eff_max != _cached_ring_eff_max:
+		_update_core_glow_sprite()
+		queue_redraw()
 
 
 func setup(p_element: int, p_is_wild: bool = true) -> void:
@@ -195,11 +240,11 @@ func _update_core_glow_sprite() -> void:
 
 
 func _execute_normal() -> void:
-	_abilities.execute_normal(self)
+	_abilities.execute_normal(self, element)
 
 
 func _execute_ultimate() -> void:
-	_abilities.execute_ultimate(self)
+	_abilities.execute_ultimate(self, element)
 
 
 func _get_enemies() -> Array:
@@ -245,25 +290,35 @@ static func spawn_wild_pylons_with_config(
 	return typed
 
 
+func _rebuild_ring_pts(eff_max: int) -> void:
+	_cached_ring_eff_max = eff_max
+	_ring_pts.clear()
+	var ring_radius := 28.0
+	var gap := 0.16
+	var seg_span := (TAU / float(eff_max)) - gap
+	var seg_steps := 12
+	for i in range(eff_max):
+		var start_ang := -PI * 0.5 + float(i) * (TAU / float(eff_max)) + gap * 0.5
+		var pts := PackedVector2Array()
+		pts.resize(seg_steps + 1)
+		for s in range(seg_steps + 1):
+			var ang := start_ang + seg_span * (float(s) / float(seg_steps))
+			pts[s] = Vector2.from_angle(ang) * ring_radius
+		_ring_pts.append(pts)
+
+
 func _draw() -> void:
 	var elem_col := ElementalComponent.get_element_color(element)
 	var on_cd := is_on_cooldown()
 	var body_col := Color(elem_col.r * 0.40, elem_col.g * 0.40, elem_col.b * 0.40, 0.85) if on_cd else elem_col
-	var ink_col := Color(0.07, 0.06, 0.09, 1.0)
 
 	# 1. 椭圆落地投影与八边形深石祭坛底座
 	draw_set_transform(Vector2(0.0, 12.0), 0.0, Vector2(1.0, 0.52))
-	draw_circle(Vector2.ZERO, 17.0, Color(0.03, 0.02, 0.04, 0.36))
+	draw_circle(Vector2.ZERO, 17.0, SHADOW_COLOR)
 	draw_set_transform(Vector2.ZERO)
 
-	var altar_pts := PackedVector2Array()
-	for i in range(8):
-		var a := (TAU / 8.0) * float(i) + PI / 8.0
-		altar_pts.append(Vector2.from_angle(a) * 18.0)
-	draw_colored_polygon(altar_pts, Color(0.20, 0.18, 0.24, 0.96))
-	var altar_loop := PackedVector2Array(altar_pts)
-	altar_loop.append(altar_pts[0])
-	draw_polyline(altar_loop, ink_col, 2.0)
+	draw_colored_polygon(_altar_poly, ALTAR_COLOR)
+	draw_polyline(_altar_loop, INK_COLOR, 2.0)
 
 	# 48px 磁吸感应外圈（低透明度不刺眼）
 	var snap_alpha := 0.10 if not on_cd else 0.05
@@ -271,16 +326,13 @@ func _draw() -> void:
 
 	# 4 格充能环（月相共鸣下水桩为 3 格）
 	var eff_max := get_effective_max_charges()
-	var ring_radius := 28.0
-	var gap := 0.16
-	var seg_span := (TAU / float(eff_max)) - gap
+	if eff_max != _cached_ring_eff_max:
+		_rebuild_ring_pts(eff_max)
 	for i in range(eff_max):
-		var start_ang := -PI * 0.5 + float(i) * (TAU / float(eff_max)) + gap * 0.5
-		var end_ang := start_ang + seg_span
 		var lit := i < charges and not on_cd
-		var seg_col := body_col if lit else Color(0.24, 0.22, 0.28, 0.55)
+		var seg_col := body_col if lit else RING_UNLIT_COLOR
 		var width := 3.5 if lit else 1.8
-		draw_arc(Vector2.ZERO, ring_radius, start_ang, end_ang, 12, seg_col, width)
+		draw_polyline(_ring_pts[i], seg_col, width, true)
 
 	# 冷却进度内环
 	if on_cd:
@@ -299,14 +351,19 @@ func _draw() -> void:
 	# 中心符文棱柱晶柱（深墨外轮廓 + 亮元素内芯）
 	var pulse := 1.0 + sin(_anim_time * 4.0) * 0.06
 	var core_r := 14.5 * pulse
-	var pts := PackedVector2Array([
-		Vector2(0.0, -core_r),
-		Vector2(core_r * 0.76, 0.0),
-		Vector2(0.0, core_r),
-		Vector2(-core_r * 0.76, 0.0),
-	])
-	draw_colored_polygon(pts, Color(body_col.r * 0.85, body_col.g * 0.85, body_col.b * 0.85, 0.96))
-	draw_polyline(PackedVector2Array([pts[0], pts[1], pts[2], pts[3], pts[0]]), ink_col, 2.2)
+	if absf(core_r - _last_drawn_core_r) > 0.0001:
+		_last_drawn_core_r = core_r
+		_core_poly[0] = Vector2(0.0, -core_r)
+		_core_poly[1] = Vector2(core_r * 0.76, 0.0)
+		_core_poly[2] = Vector2(0.0, core_r)
+		_core_poly[3] = Vector2(-core_r * 0.76, 0.0)
+		_core_loop[0] = _core_poly[0]
+		_core_loop[1] = _core_poly[1]
+		_core_loop[2] = _core_poly[2]
+		_core_loop[3] = _core_poly[3]
+		_core_loop[4] = _core_poly[0]
+	draw_colored_polygon(_core_poly, Color(body_col.r * 0.85, body_col.g * 0.85, body_col.b * 0.85, 0.96))
+	draw_polyline(_core_loop, INK_COLOR, 2.2)
 
 	# 野生桩 vs 自建桩底座标识
 	if is_wild:

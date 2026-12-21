@@ -2,6 +2,7 @@ extends RefCounted
 ## 双桩元素共鸣通道效果逻辑：8 种共鸣通道的定时判定、牵引、草种子生成与融化震爆。
 
 const GRASS_SEED_SCENE_PATH: String = "res://scenes/world/GrassSeed.tscn"
+const GRASS_SEED_SCENE: PackedScene = preload("res://scenes/world/GrassSeed.tscn")
 const LINE_HIT_WIDTH: float = 34.0
 const SHARD_SHAPE_SPARK: int = 1
 const SHARD_SHAPE_FLAME: int = 4
@@ -10,10 +11,13 @@ const SHARD_SHAPE_FLAME: int = 4
 func tick_hyperbloom_line(bridge: Node2D, a: Vector2, b: Vector2) -> void:
 	var seg_dir := (b - a).normalized()
 	var perp := Vector2(-seg_dir.y, seg_dir.x)
-	for t in [0.33, 0.67]:
+	for i in range(2):
+		var t := 0.33 if i == 0 else 0.67
 		var spawn_pos := a.lerp(b, t) + perp * randf_range(-16.0, 16.0)
 		var seed_node := _spawn_grass_seed(bridge)
-		if seed_node != null and seed_node.has_method("setup"):
+		if seed_node is GrassSeed:
+			(seed_node as GrassSeed).setup(spawn_pos, false, false, 0.08)
+		elif seed_node != null and seed_node.has_method("setup"):
 			seed_node.call("setup", spawn_pos, false, false, 0.08)
 
 
@@ -49,12 +53,12 @@ func tick_vaporize_overload(bridge: Node2D, a: Vector2, b: Vector2) -> void:
 		var enemy_pos := enemy_node.global_position
 		var closest := Geometry2D.get_closest_point_to_segment(enemy_pos, a, b)
 		var hit_r := LINE_HIT_WIDTH + enemy_radius
-		if enemy_pos.distance_to(closest) > hit_r:
+		if enemy_pos.distance_squared_to(closest) > hit_r * hit_r:
 			continue
 
 		if ec != null:
-			ec.apply_element(ElementalComponent.Element.HYDRO, 1.0, "pylon_bridge", true, bridge)
-			ec.apply_element(ElementalComponent.Element.ELECTRO, 1.0, "pylon_bridge", true, bridge)
+			ec.apply_element_fast(ElementalComponent.Element.HYDRO, 1.0, "pylon_bridge", true, bridge)
+			ec.apply_element_fast(ElementalComponent.Element.ELECTRO, 1.0, "pylon_bridge", true, bridge)
 
 		if is_instance_valid(enemy_node) and not enemy_node.is_queued_for_deletion() and (enemy_base == null or not enemy_base._is_dying):
 			var away := enemy_node.global_position - closest
@@ -104,15 +108,15 @@ func tick_burning_thorns(bridge: Node2D, a: Vector2, b: Vector2) -> void:
 
 		var closest := Geometry2D.get_closest_point_to_segment(enemy_node.global_position, a, b)
 		var hit_r := LINE_HIT_WIDTH + enemy_radius
-		if enemy_node.global_position.distance_to(closest) > hit_r:
+		if enemy_node.global_position.distance_squared_to(closest) > hit_r * hit_r:
 			continue
 
 		if ec != null:
-			ec.apply_element(ElementalComponent.Element.DENDRO, 1.0, "pylon_bridge", true, bridge)
+			ec.apply_element_fast(ElementalComponent.Element.DENDRO, 1.0, "pylon_bridge", true, bridge)
 			if is_instance_valid(enemy_node) and not enemy_node.is_queued_for_deletion() and (enemy_base == null or not enemy_base._is_dying):
-				ec.apply_element(ElementalComponent.Element.PYRO, 1.0, "pylon_bridge", true, bridge)
+				ec.apply_element_fast(ElementalComponent.Element.PYRO, 1.0, "pylon_bridge", true, bridge)
 			if is_instance_valid(enemy_node) and not enemy_node.is_queued_for_deletion() and (enemy_base == null or not enemy_base._is_dying):
-				ec.apply_element(ElementalComponent.Element.ELECTRO, 1.0, "pylon_bridge", true, bridge)
+				ec.apply_element_fast(ElementalComponent.Element.ELECTRO, 1.0, "pylon_bridge", true, bridge)
 	if has_grid:
 		EnemySpatialGrid.release_query_buffer(seg_buf)
 
@@ -146,7 +150,7 @@ func tick_permafrost_shatter(_bridge: Node2D, a: Vector2, b: Vector2) -> void:
 		var enemy_pos := enemy_node.global_position
 		var closest := Geometry2D.get_closest_point_to_segment(enemy_pos, a, b)
 		var hit_r := LINE_HIT_WIDTH + enemy_radius
-		if enemy_pos.distance_to(closest) > hit_r:
+		if enemy_pos.distance_squared_to(closest) > hit_r * hit_r:
 			continue
 
 		if ec != null:
@@ -169,7 +173,7 @@ func tick_permafrost_shatter(_bridge: Node2D, a: Vector2, b: Vector2) -> void:
 		EnemySpatialGrid.release_query_buffer(seg_buf)
 
 
-func execute_thermal_melt_burst(bridge: Node2D, a: Vector2, b: Vector2) -> void:
+func execute_thermal_melt_burst(bridge: Node2D, a: Vector2, b: Vector2, pylon_a: ElementalPylon = null, pylon_b: ElementalPylon = null) -> void:
 	var has_grid := EnemySpatialGrid != null
 	var seg_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer() if has_grid else ([] as Array[Node2D])
 	var seg_count: int = _query_enemies_in_segment_into(a, b, 65.0, seg_buf, true) if has_grid else 0
@@ -193,7 +197,7 @@ func execute_thermal_melt_burst(bridge: Node2D, a: Vector2, b: Vector2) -> void:
 
 		var closest := Geometry2D.get_closest_point_to_segment(enemy_node.global_position, a, b)
 		var hit_r := 65.0 + enemy_radius
-		if enemy_node.global_position.distance_to(closest) > hit_r:
+		if enemy_node.global_position.distance_squared_to(closest) > hit_r * hit_r:
 			continue
 		if hc != null:
 			hc.apply_elemental_damage(135.0, ElementalComponent.Element.PYRO, true, true, true, false, true, "thermal_melt_burst")
@@ -228,12 +232,18 @@ func execute_thermal_melt_burst(bridge: Node2D, a: Vector2, b: Vector2) -> void:
 	EventBus.camera_shake_requested.emit(11.0, 0.25)
 	EventBus.hitstop_requested.emit(0.08, 0.05)
 
-	var pa := bridge.get("pylon_a") as Node2D
-	var pb := bridge.get("pylon_b") as Node2D
+	var pa: Node2D = pylon_a if pylon_a != null else (bridge.get("pylon_a") as Node2D)
+	var pb: Node2D = pylon_b if pylon_b != null else (bridge.get("pylon_b") as Node2D)
 	if is_instance_valid(pa):
-		pa.call("add_charge", 2)
+		if pa is ElementalPylon:
+			(pa as ElementalPylon).add_charge(2)
+		elif pa.has_method("add_charge"):
+			pa.call("add_charge", 2)
 	if is_instance_valid(pb):
-		pb.call("add_charge", 2)
+		if pb is ElementalPylon:
+			(pb as ElementalPylon).add_charge(2)
+		elif pb.has_method("add_charge"):
+			pb.call("add_charge", 2)
 	bridge.queue_free()
 
 
@@ -265,11 +275,11 @@ func tick_rime_spore_array(bridge: Node2D, a: Vector2, b: Vector2) -> void:
 
 		var closest := Geometry2D.get_closest_point_to_segment(enemy_node.global_position, a, b)
 		var hit_r := 120.0 + enemy_radius
-		if enemy_node.global_position.distance_to(closest) > hit_r:
+		if enemy_node.global_position.distance_squared_to(closest) > hit_r * hit_r:
 			continue
 
 		if ec != null:
-			ec.apply_element(ElementalComponent.Element.CRYO, 1.0, "pylon_bridge", true, bridge)
+			ec.apply_element_fast(ElementalComponent.Element.CRYO, 1.0, "pylon_bridge", true, bridge)
 			ec.apply_slow(0.50, 3.5)
 
 		if is_instance_valid(enemy_node) and not enemy_node.is_queued_for_deletion() and (enemy_base == null or not enemy_base._is_dying):
@@ -281,7 +291,9 @@ func tick_rime_spore_array(bridge: Node2D, a: Vector2, b: Vector2) -> void:
 
 	var spawn_pos := a.lerp(b, randf_range(0.25, 0.75)) + Vector2(randf_range(-20.0, 20.0), randf_range(-20.0, 20.0))
 	var seed_node := _spawn_grass_seed(bridge)
-	if seed_node != null and seed_node.has_method("setup"):
+	if seed_node is GrassSeed:
+		(seed_node as GrassSeed).setup(spawn_pos, false, true, 0.45)
+	elif seed_node != null and seed_node.has_method("setup"):
 		seed_node.call("setup", spawn_pos, false, true, 0.45)
 
 
@@ -290,6 +302,7 @@ func pull_toward_corridor(bridge: Node2D, a: Vector2, b: Vector2, pull_radius: f
 	if tree == null:
 		return
 	var pull_speed := 320.0
+	var pull_radius_sq := pull_radius * pull_radius
 	var has_grid := EnemySpatialGrid != null
 	var seg_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer() if has_grid else ([] as Array[Node2D])
 	var seg_count: int = _query_enemies_in_segment_into(a, b, pull_radius, seg_buf, false) if has_grid else 0
@@ -309,42 +322,53 @@ func pull_toward_corridor(bridge: Node2D, a: Vector2, b: Vector2, pull_radius: f
 			continue
 		var closest := Geometry2D.get_closest_point_to_segment(enemy_node.global_position, a, b)
 		var delta_vec := closest - enemy_node.global_position
-		var dist := delta_vec.length()
-		if dist > 12.0 and dist <= pull_radius:
+		var dist_sq := delta_vec.length_squared()
+		if dist_sq > 144.0 and dist_sq <= pull_radius_sq:
+			var dist := sqrt(dist_sq)
 			enemy_node.global_position += (delta_vec / dist) * minf(dist - 8.0, pull_speed * delta)
 	if has_grid:
 		EnemySpatialGrid.release_query_buffer(seg_buf)
 
-	for seed_node in tree.get_nodes_in_group("dendro_cores"):
-		var s := seed_node as Node2D
-		if s == null or not is_instance_valid(s):
-			continue
-		var closest := Geometry2D.get_closest_point_to_segment(s.global_position, a, b)
-		if s.global_position.distance_to(closest) <= pull_radius and s.has_method("apply_pull"):
-			s.call("apply_pull", closest, pull_speed, delta)
+	if tree.get_node_count_in_group("dendro_cores") > 0:
+		for seed_node in tree.get_nodes_in_group("dendro_cores"):
+			var s := seed_node as Node2D
+			if s == null or not is_instance_valid(s):
+				continue
+			var closest := Geometry2D.get_closest_point_to_segment(s.global_position, a, b)
+			if s.global_position.distance_squared_to(closest) <= pull_radius_sq:
+				if s is GrassSeed:
+					(s as GrassSeed).apply_pull(closest, pull_speed, delta)
+				elif s.has_method("apply_pull"):
+					s.call("apply_pull", closest, pull_speed, delta)
 
-	for fb_node in tree.get_nodes_in_group("fireballs"):
-		var fb := fb_node as Node2D
-		if fb == null or not is_instance_valid(fb):
-			continue
-		var closest := Geometry2D.get_closest_point_to_segment(fb.global_position, a, b)
-		if fb.global_position.distance_to(closest) <= pull_radius and fb.has_method("apply_pull"):
-			fb.call("apply_pull", closest, pull_speed, delta)
+	if tree.get_node_count_in_group("fireballs") > 0:
+		for fb_node in tree.get_nodes_in_group("fireballs"):
+			var fb := fb_node as Node2D
+			if fb == null or not is_instance_valid(fb):
+				continue
+			var closest := Geometry2D.get_closest_point_to_segment(fb.global_position, a, b)
+			if fb.global_position.distance_squared_to(closest) <= pull_radius_sq:
+				if fb is BouncingFireball:
+					(fb as BouncingFireball).apply_pull(closest, pull_speed, delta)
+				elif fb.has_method("apply_pull"):
+					fb.call("apply_pull", closest, pull_speed, delta)
 
 
-func tick_anemo_corridor(bridge: Node2D, a: Vector2, b: Vector2) -> void:
-	var infused := int(bridge.get("infused_element"))
-	if infused in [
-		ElementalComponent.Element.PYRO,
-		ElementalComponent.Element.HYDRO,
-		ElementalComponent.Element.ELECTRO,
-		ElementalComponent.Element.CRYO,
-	]:
-		for t in [0.25, 0.5, 0.75]:
+func tick_anemo_corridor(bridge: Node2D, a: Vector2, b: Vector2, infused_override: int = -1) -> void:
+	var infused := infused_override if infused_override >= 0 else int(bridge.get("infused_element"))
+	if (
+		infused == ElementalComponent.Element.PYRO
+		or infused == ElementalComponent.Element.HYDRO
+		or infused == ElementalComponent.Element.ELECTRO
+		or infused == ElementalComponent.Element.CRYO
+	):
+		for i in range(3):
+			var t := 0.25 * float(i + 1)
 			ReactionResolver.trigger_swirl_at_point(a.lerp(b, t), infused, 140.0)
 	elif infused != ElementalComponent.Element.NONE and EnemySpatialGrid != null:
 		var seg_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer()
 		var seg_count: int = _query_enemies_in_segment_into(a, b, 140.0, seg_buf, false)
+		const ANEMO_R_SQ: float = 140.0 * 140.0
 		for idx in range(seg_count):
 			var enemy_node := seg_buf[idx]
 			var ec: ElementalComponent = null
@@ -364,16 +388,16 @@ func tick_anemo_corridor(bridge: Node2D, a: Vector2, b: Vector2) -> void:
 				hc = enemy_node.get_node_or_null("HealthComponent") as HealthComponent
 
 			var closest := Geometry2D.get_closest_point_to_segment(enemy_node.global_position, a, b)
-			if enemy_node.global_position.distance_to(closest) <= 140.0:
+			if enemy_node.global_position.distance_squared_to(closest) <= ANEMO_R_SQ:
 				if ec != null:
-					ec.apply_element(infused, 1.0, "pylon_bridge", true, bridge)
+					ec.apply_element_fast(infused, 1.0, "pylon_bridge", true, bridge)
 				if hc != null and is_instance_valid(enemy_node) and not enemy_node.is_queued_for_deletion() and (enemy_base == null or not enemy_base._is_dying):
 					hc.apply_elemental_damage(24.0, infused, false, true, false, false, false, "anemo_corridor")
 		EnemySpatialGrid.release_query_buffer(seg_buf)
 
 
-func tick_same_element_overclock(bridge: Node2D, a: Vector2, b: Vector2) -> void:
-	var infused := int(bridge.get("infused_element"))
+func tick_same_element_overclock(bridge: Node2D, a: Vector2, b: Vector2, infused_override: int = -1) -> void:
+	var infused := infused_override if infused_override >= 0 else int(bridge.get("infused_element"))
 	var has_grid := EnemySpatialGrid != null
 	var seg_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer() if has_grid else ([] as Array[Node2D])
 	var seg_count: int = _query_enemies_in_segment_into(a, b, LINE_HIT_WIDTH, seg_buf, true) if has_grid else 0
@@ -401,11 +425,11 @@ func tick_same_element_overclock(bridge: Node2D, a: Vector2, b: Vector2) -> void
 
 		var closest := Geometry2D.get_closest_point_to_segment(enemy_node.global_position, a, b)
 		var hit_r := LINE_HIT_WIDTH + enemy_radius
-		if enemy_node.global_position.distance_to(closest) > hit_r:
+		if enemy_node.global_position.distance_squared_to(closest) > hit_r * hit_r:
 			continue
 
 		if ec != null and infused != ElementalComponent.Element.NONE:
-			ec.apply_element(infused, 1.0, "pylon_bridge", true, bridge)
+			ec.apply_element_fast(infused, 1.0, "pylon_bridge", true, bridge)
 		if hc != null and is_instance_valid(enemy_node) and not enemy_node.is_queued_for_deletion() and (enemy_base == null or not enemy_base._is_dying):
 			hc.apply_elemental_damage(24.0, infused, false, true, false, false, false, "same_element_overclock")
 	if has_grid:
@@ -415,12 +439,7 @@ func tick_same_element_overclock(bridge: Node2D, a: Vector2, b: Vector2) -> void
 func _spawn_grass_seed(bridge: Node2D) -> Node2D:
 	if ReactionResolver != null:
 		return ReactionResolver.acquire_grass_seed(bridge.get_parent())
-	if not ResourceLoader.exists(GRASS_SEED_SCENE_PATH):
-		return null
-	var packed := load(GRASS_SEED_SCENE_PATH) as PackedScene
-	if packed == null:
-		return null
-	var seed_node := packed.instantiate() as Node2D
+	var seed_node := GRASS_SEED_SCENE.instantiate() as Node2D
 	if seed_node == null:
 		return null
 	var host := bridge.get_tree().current_scene if (bridge.get_tree() != null and bridge.get_tree().current_scene != null) else bridge.get_parent()
