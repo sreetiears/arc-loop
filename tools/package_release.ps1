@@ -37,22 +37,23 @@ function Invoke-GodotStep {
 
 Push-Location $ProjectDir
 try {
-    Invoke-GodotStep -Label "1/14 Headless resource import (--import --quit)" -GodotArgs @("--headless", "--path", ".", "--import", "--quit")
-    Invoke-GodotStep -Label "2/14 Main scene smoke check (--quit-after 30)" -GodotArgs @("--headless", "--path", ".", "--quit-after", "30")
+    Invoke-GodotStep -Label "1/15 Headless resource import (--import --quit)" -GodotArgs @("--headless", "--path", ".", "--import", "--quit")
+    Invoke-GodotStep -Label "2/15 Main scene smoke check (--quit-after 30)" -GodotArgs @("--headless", "--path", ".", "--quit-after", "30")
 
-    Invoke-GodotStep -Label "3/14 Tutorial tests (run_tutorial_tests.gd)" -GodotArgs @("--headless", "--path", ".", "--script", "res://tests/run_tutorial_tests.gd")
-    Invoke-GodotStep -Label "4/14 Stage 2 tests (run_stage2_tests.gd)" -GodotArgs @("--headless", "--path", ".", "--script", "res://tests/run_stage2_tests.gd")
-    Invoke-GodotStep -Label "5/14 Stage 2 challenger probes (challenger_probes.gd)" -GodotArgs @("--headless", "--path", ".", "--script", "res://tests/challenger_probes.gd")
-    Invoke-GodotStep -Label "6/14 Stage 3 tests (run_stage3_tests.gd)" -GodotArgs @("--headless", "--path", ".", "--script", "res://tests/run_stage3_tests.gd")
-    Invoke-GodotStep -Label "7/14 Stage 3 challenger probes (challenger_s3_probes.gd)" -GodotArgs @("--headless", "--path", ".", "--script", "res://tests/challenger_s3_probes.gd")
-    Invoke-GodotStep -Label "8/14 Stage 4 tests (run_stage4_tests.gd)" -GodotArgs @("--headless", "--path", ".", "--script", "res://tests/run_stage4_tests.gd")
-    Invoke-GodotStep -Label "9/14 Stage 4 challenger probes (challenger_s4_probes.gd)" -GodotArgs @("--headless", "--path", ".", "--script", "res://tests/challenger_s4_probes.gd")
-    Invoke-GodotStep -Label "10/14 P1 & P2 VFX smoke tests (run_vfx_smoke_tests.gd)" -GodotArgs @("--headless", "--path", ".", "--script", "res://tests/run_vfx_smoke_tests.gd")
-    Invoke-GodotStep -Label "11/14 P1 & P2 VFX challenger probes (challenger_vfx_probes.gd)" -GodotArgs @("--headless", "--path", ".", "--script", "res://tests/challenger_vfx_probes.gd")
-    Invoke-GodotStep -Label "12/14 P0 performance contracts (test_p0_perf_contracts.gd)" -GodotArgs @("--headless", "--path", ".", "--script", "res://tests/test_p0_perf_contracts.gd")
-    Invoke-GodotStep -Label "13/14 Flow & pacing E2E telemetry (test_flow_pacing_e2e.gd)" -GodotArgs @("--headless", "--path", ".", "--script", "res://tests/test_flow_pacing_e2e.gd")
+    Invoke-GodotStep -Label "3/15 Tutorial tests (run_tutorial_tests.gd)" -GodotArgs @("--headless", "--path", ".", "--script", "res://tests/run_tutorial_tests.gd")
+    Invoke-GodotStep -Label "4/15 Stage 2 tests (run_stage2_tests.gd)" -GodotArgs @("--headless", "--path", ".", "--script", "res://tests/run_stage2_tests.gd")
+    Invoke-GodotStep -Label "5/15 Stage 2 challenger probes (challenger_probes.gd)" -GodotArgs @("--headless", "--path", ".", "--script", "res://tests/challenger_probes.gd")
+    Invoke-GodotStep -Label "6/15 Stage 3 tests (run_stage3_tests.gd)" -GodotArgs @("--headless", "--path", ".", "--script", "res://tests/run_stage3_tests.gd")
+    Invoke-GodotStep -Label "7/15 Stage 3 challenger probes (challenger_s3_probes.gd)" -GodotArgs @("--headless", "--path", ".", "--script", "res://tests/challenger_s3_probes.gd")
+    Invoke-GodotStep -Label "8/15 Stage 4 tests (run_stage4_tests.gd)" -GodotArgs @("--headless", "--path", ".", "--script", "res://tests/run_stage4_tests.gd")
+    Invoke-GodotStep -Label "9/15 Stage 4 challenger probes (challenger_s4_probes.gd)" -GodotArgs @("--headless", "--path", ".", "--script", "res://tests/challenger_s4_probes.gd")
+    Invoke-GodotStep -Label "10/15 P1 & P2 VFX smoke tests (run_vfx_smoke_tests.gd)" -GodotArgs @("--headless", "--path", ".", "--script", "res://tests/run_vfx_smoke_tests.gd")
+    Invoke-GodotStep -Label "11/15 P1 & P2 VFX challenger probes (challenger_vfx_probes.gd)" -GodotArgs @("--headless", "--path", ".", "--script", "res://tests/challenger_vfx_probes.gd")
+    Invoke-GodotStep -Label "12/15 P0 performance contracts (test_p0_perf_contracts.gd)" -GodotArgs @("--headless", "--path", ".", "--script", "res://tests/test_p0_perf_contracts.gd")
+    Invoke-GodotStep -Label "13/15 P1 performance contracts (test_p1_perf_contracts.gd)" -GodotArgs @("--headless", "--path", ".", "--script", "res://tests/test_p1_perf_contracts.gd")
+    Invoke-GodotStep -Label "14/15 Flow & pacing E2E telemetry (test_flow_pacing_e2e.gd)" -GodotArgs @("--headless", "--path", ".", "--script", "res://tests/test_flow_pacing_e2e.gd")
 
-    Invoke-GodotStep -Label "14/14 Export resource pack (build/arc_loop.pck)" -GodotArgs @("--headless", "--path", ".", "--export-pack", "Windows Desktop", "build/arc_loop.pck")
+    Invoke-GodotStep -Label "15/15 Export resource pack (build/arc_loop.pck)" -GodotArgs @("--headless", "--path", ".", "--export-pack", "Windows Desktop", "build/arc_loop.pck")
 
     $PckPath = Join-Path $BuildDir "arc_loop.pck"
     if (Test-Path $PckPath) {
@@ -67,6 +68,13 @@ try {
         if (Test-Path $ExePath) {
             $ExeSize = (Get-Item $ExePath).Length
             Write-Host "[OK] Exported standalone Windows release: $ExePath ($ExeSize bytes)" -ForegroundColor Green
+            Write-Host "[package_release] Bonus smoke check: $ExePath --headless --quit-after 10" -ForegroundColor Cyan
+            & $ExePath --headless --quit-after 10
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host "[ERROR] Exported executable smoke check failed with exit code $LASTEXITCODE" -ForegroundColor Red
+                exit $LASTEXITCODE
+            }
+            Write-Host "[OK] Exported standalone executable smoke check passed." -ForegroundColor Green
         }
     } else {
         Write-Host "[INFO] Official Godot 4.7.2 export template not found at:" -ForegroundColor Yellow
