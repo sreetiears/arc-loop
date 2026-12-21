@@ -841,10 +841,11 @@ func _on_room_loaded(_room_index: int, _room_name: String, _is_boss: bool, _is_e
 func _on_game_state_changed(new_state: int) -> void:
 	var is_title := (new_state == GameManager.GameState.TITLE) if GameManager != null else (new_state == 0)
 	var is_draft := (new_state == GameManager.GameState.DRAFTING) if GameManager != null else (new_state == 2)
+	var is_paused := (new_state == GameManager.GameState.PAUSED) if GameManager != null else (new_state == 3)
 	var is_result := (new_state == GameManager.GameState.RESULT) if GameManager != null else (new_state == 4)
 	if is_title or is_result:
 		clear_all_active()
-	elif is_draft:
+	elif is_draft or is_paused:
 		_reset_post_fx()
 
 

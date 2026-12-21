@@ -219,11 +219,7 @@ func _clamp_camera_center(center: Vector2, zoom_vec: Vector2) -> Vector2:
 
 
 func on_paused() -> void:
-	if _camera != null and is_instance_valid(_camera):
-		_camera.offset = Vector2.ZERO
-		_camera.zoom = _base_zoom
-		if not _follow_player:
-			_camera.position = Vector2.ZERO
+	reset()
 
 
 func reset() -> void:
@@ -244,7 +240,9 @@ func reset() -> void:
 	if _camera != null and is_instance_valid(_camera):
 		_camera.offset = Vector2.ZERO
 		_camera.zoom = _base_zoom
-		if not _follow_player:
+		if _follow_player:
+			_camera.position = _follow_pos
+		else:
 			_camera.position = Vector2.ZERO
 			_follow_pos = Vector2.ZERO
 
