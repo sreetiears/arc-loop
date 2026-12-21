@@ -15,6 +15,11 @@ const VFXManagerScript := preload("res://autoload/VFXManager.gd")
 
 static var _next_seq: int = 0
 static var _active_cores: Array[GrassSeed] = []
+static var _leaf_cache_ready: bool = false
+static var _leaf_dirs_normal: Array[Vector2] = []
+static var _leaf_perps_normal: Array[Vector2] = []
+static var _leaf_dirs_enhanced: Array[Vector2] = []
+static var _leaf_perps_enhanced: Array[Vector2] = []
 
 var is_enhanced: bool = false
 var is_frost: bool = false
@@ -34,6 +39,23 @@ var _trail_spark_timer: float = 0.0
 var _ricochets_left: int = 0
 var _hit_target_ids: Dictionary = {}
 var _ricochet_fx: Array[Dictionary] = []
+var _fin_dirs_scratch: Array[Vector2] = [Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO]
+var _leaf_poly_scratch: PackedVector2Array = PackedVector2Array()
+var _leaf_loop_scratch: PackedVector2Array = PackedVector2Array()
+
+
+static func _ensure_leaf_cache() -> void:
+	if _leaf_cache_ready:
+		return
+	_leaf_cache_ready = true
+	for l_ang in [-0.55, 0.55]:
+		var dir_l := Vector2(sin(l_ang), -cos(l_ang))
+		_leaf_dirs_normal.append(dir_l)
+		_leaf_perps_normal.append(Vector2(-dir_l.y, dir_l.x))
+	for l_ang in [-0.72, 0.0, 0.72]:
+		var dir_l := Vector2(sin(l_ang), -cos(l_ang))
+		_leaf_dirs_enhanced.append(dir_l)
+		_leaf_perps_enhanced.append(Vector2(-dir_l.y, dir_l.x))
 
 
 func _init() -> void:
@@ -311,7 +333,7 @@ func _explode() -> void:
 					"hyperbloom"
 				)
 			if is_instance_valid(enemy) and not enemy.is_queued_for_deletion() and (enemy_base == null or not enemy_base._is_dying) and ec != null:
-				ec.apply_element(
+				ec.apply_element_fast(
 					ElementalComponent.Element.ELECTRO,
 					ElementalComponent.GAUGE_WEAK,
 					"hyperbloom",
@@ -362,7 +384,7 @@ func _find_nearest_enemy(exclude_ids: Dictionary = {}, max_radius: float = INF) 
 			return nearest
 		var best_fallback: Node2D = null
 		var best_fallback_d_sq := INF
-		for enemy in EnemySpatialGrid.get_active_enemies():
+		for enemy in EnemySpatialGrid.get_active_enemies_ref():
 			if not _is_valid_target_enemy(enemy):
 				continue
 			var d_sq := enemy.global_position.distance_squared_to(global_position)
@@ -373,7 +395,7 @@ func _find_nearest_enemy(exclude_ids: Dictionary = {}, max_radius: float = INF) 
 
 	var use_radius := max_radius < INF
 	var query_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer() if use_radius else ([] as Array[Node2D])
-	var candidates: Array[Node2D] = query_buf if use_radius else EnemySpatialGrid.get_active_enemies()
+	var candidates: Array[Node2D] = query_buf if use_radius else EnemySpatialGrid.get_active_enemies_ref()
 	var cand_count: int = EnemySpatialGrid.query_radius_into(global_position, max_radius, query_buf) if use_radius else candidates.size()
 	var best: Node2D = null
 	var best_d_sq := INF
@@ -489,14 +511,12 @@ func _draw() -> void:
 		var bright_core := Color(0.92, 0.99, 1.0, 1.0) if is_frost else Color(0.84, 1.0, 0.88, 1.0)
 		var fin_col := Color(0.72, 0.95, 1.0, 0.96) if is_frost else Color(0.78, 0.52, 1.0, 0.96)
 
-		var fin_dirs := [
-			(-fwd * 0.85 + side * 0.72).normalized(),
-			(-fwd * 0.85 - side * 0.72).normalized(),
-			fwd,
-			-fwd,
-		]
+		_fin_dirs_scratch[0] = (-fwd * 0.85 + side * 0.72).normalized()
+		_fin_dirs_scratch[1] = (-fwd * 0.85 - side * 0.72).normalized()
+		_fin_dirs_scratch[2] = fwd
+		_fin_dirs_scratch[3] = -fwd
 		for f_idx in range(4):
-			var f_dir: Vector2 = fin_dirs[f_idx]
+			var f_dir: Vector2 = _fin_dirs_scratch[f_idx]
 			var f_len := (head_r * 1.95) if f_idx < 2 else (head_r * 1.55)
 			var tip := f_dir * f_len
 			draw_line(Vector2.ZERO, tip, INK_COLOR, 3.2, true)
@@ -525,24 +545,34 @@ func _draw() -> void:
 		else (Color(0.66, 1.0, 0.46, 0.96) if is_enhanced else Color(0.40, 0.90, 0.48, 0.95))
 	)
 
-	var leaf_angles := [-0.55, 0.55]
-	if is_enhanced:
-		leaf_angles = [-0.72, 0.0, 0.72]
-	for l_ang in leaf_angles:
-		var dir_l := Vector2(sin(l_ang), -cos(l_ang))
-		var perp_l := Vector2(-dir_l.y, dir_l.x)
-		var stem := Vector2(0.0, -base_r * 0.55)
-		var leaf_len := base_r * (1.25 if (is_enhanced and absf(l_ang) < 0.01) else 0.98)
-		var leaf_w := base_r * (0.34 if is_frost else 0.42)
-		var poly_leaf := PackedVector2Array([
-			stem,
-			stem + dir_l * (leaf_len * 0.55) + perp_l * leaf_w,
-			stem + dir_l * leaf_len,
-			stem + dir_l * (leaf_len * 0.55) - perp_l * leaf_w,
-		])
-		var leaf_loop := PackedVector2Array([poly_leaf[0], poly_leaf[1], poly_leaf[2], poly_leaf[3], poly_leaf[0]])
-		draw_colored_polygon(poly_leaf, leaf_col)
-		draw_polyline(leaf_loop, INK_COLOR, 1.6, true)
+	_ensure_leaf_cache()
+	var leaf_dirs := _leaf_dirs_enhanced if is_enhanced else _leaf_dirs_normal
+	var leaf_perps := _leaf_perps_enhanced if is_enhanced else _leaf_perps_normal
+	if _leaf_poly_scratch.size() != 4:
+		_leaf_poly_scratch.resize(4)
+	if _leaf_loop_scratch.size() != 5:
+		_leaf_loop_scratch.resize(5)
+	var stem := Vector2(0.0, -base_r * 0.55)
+	var leaf_w := base_r * (0.34 if is_frost else 0.42)
+	var leaf_count := leaf_dirs.size()
+	for l_idx in range(leaf_count):
+		var dir_l: Vector2 = leaf_dirs[l_idx]
+		var perp_l: Vector2 = leaf_perps[l_idx]
+		var leaf_len := base_r * (1.25 if (is_enhanced and l_idx == 1) else 0.98)
+		var p1 := stem + dir_l * (leaf_len * 0.55) + perp_l * leaf_w
+		var p2 := stem + dir_l * leaf_len
+		var p3 := stem + dir_l * (leaf_len * 0.55) - perp_l * leaf_w
+		_leaf_poly_scratch[0] = stem
+		_leaf_poly_scratch[1] = p1
+		_leaf_poly_scratch[2] = p2
+		_leaf_poly_scratch[3] = p3
+		_leaf_loop_scratch[0] = stem
+		_leaf_loop_scratch[1] = p1
+		_leaf_loop_scratch[2] = p2
+		_leaf_loop_scratch[3] = p3
+		_leaf_loop_scratch[4] = stem
+		draw_colored_polygon(_leaf_poly_scratch, leaf_col)
+		draw_polyline(_leaf_loop_scratch, INK_COLOR, 1.6, true)
 
 	draw_circle(Vector2.ZERO, base_r + 1.8, INK_COLOR)
 	draw_circle(Vector2.ZERO, base_r, fill_col)

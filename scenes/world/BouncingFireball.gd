@@ -61,6 +61,10 @@ func _release_or_free() -> void:
 
 
 func setup(origin: Vector2, initial_vel: Vector2, bounces_left: int = 2) -> void:
+	z_index = 9
+	rotation = 0.0
+	scale = Vector2.ONE
+	modulate = Color.WHITE
 	global_position = origin
 	_velocity = initial_vel if initial_vel.length_squared() > 1.0 else Vector2.RIGHT * 240.0
 	_bounces_left = maxi(0, bounces_left)
@@ -116,9 +120,10 @@ func _process(delta: float) -> void:
 			_burst_rings.remove_at(i)
 
 	if _done:
-		queue_redraw()
 		if _burst_rings.is_empty():
 			_release_or_free()
+		else:
+			queue_redraw()
 		return
 
 	_age += delta
@@ -226,7 +231,7 @@ func _trigger_bounce_impact() -> void:
 				hc = enemy.get_node_or_null("HealthComponent") as HealthComponent
 
 			if ec != null:
-				ec.apply_element(
+				ec.apply_element_fast(
 					ElementalComponent.Element.PYRO,
 					ElementalComponent.GAUGE_WEAK,
 					"fireball",

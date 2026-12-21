@@ -8,6 +8,7 @@ const CRIT_CHANCE: float = 0.35
 const CRIT_MULT: float = 1.8
 const STRIKE_SEARCH_RADIUS: float = 220.0
 const CLOUD_SHADER_PATH: String = "res://shaders/lunar_cloud.gdshader"
+const _GLINT_DIRS: Array[Vector2] = [Vector2.RIGHT, Vector2.LEFT, Vector2.DOWN, Vector2.UP]
 
 var _target: Node2D = null
 var _anchor_pos: Vector2 = Vector2.ZERO
@@ -29,10 +30,13 @@ var _crescent_halo: Polygon2D
 var _active_bolts: Array[Dictionary] = []
 # { "world_pos": Vector2, "ttl": float, "max_ttl": float, "is_crit": bool, "glow_sprite": Sprite2D, "glow_ttl": float, "glow_max_ttl": float }
 var _active_impacts: Array[Dictionary] = []
+var _had_impact_draw: bool = false
+var _diamond_scratch: PackedVector2Array = PackedVector2Array()
 
 
 func setup(target: Node2D, anchor_pos: Vector2, duration: float = 6.0, bolt_interval: float = 1.5) -> void:
 	_cleanup_active_vfx()
+	_had_impact_draw = false
 	_target = target
 	_duration = maxf(0.5, duration)
 	_bolt_interval = maxf(0.2, bolt_interval)
@@ -57,6 +61,7 @@ func setup(target: Node2D, anchor_pos: Vector2, duration: float = 6.0, bolt_inte
 		_cloud_material.set_shader_parameter("alpha_scale", 1.0)
 	if _crescent_halo != null:
 		_crescent_halo.modulate.a = 1.0
+	queue_redraw()
 
 
 func _ready() -> void:
@@ -64,6 +69,7 @@ func _ready() -> void:
 	_ensure_visuals()
 	if not _is_setup:
 		_anchor_pos = global_position - HOVER_OFFSET
+	queue_redraw()
 
 
 func _exit_tree() -> void:
@@ -253,7 +259,10 @@ func _process(delta: float) -> void:
 				impact["glow_sprite"] = null
 			_active_impacts.remove_at(i)
 
-	queue_redraw()
+	var has_impacts := not _active_impacts.is_empty()
+	if has_impacts or _had_impact_draw:
+		queue_redraw()
+		_had_impact_draw = has_impacts
 
 	if _expired and _fade_elapsed >= 0.35 and _active_bolts.is_empty() and _active_impacts.is_empty():
 		queue_free()
@@ -262,7 +271,8 @@ func _process(delta: float) -> void:
 func _execute_lunar_bolt() -> void:
 	var ground_pos := global_position - HOVER_OFFSET
 	var strike_target: Node2D = null
-	if _is_valid_target_enemy(_target) and _target.global_position.distance_to(ground_pos) <= STRIKE_SEARCH_RADIUS + 80.0:
+	var keep_r := STRIKE_SEARCH_RADIUS + 80.0
+	if _is_valid_target_enemy(_target) and _target.global_position.distance_squared_to(ground_pos) <= keep_r * keep_r:
 		strike_target = _target
 	else:
 		strike_target = _find_nearest_enemy(ground_pos, STRIKE_SEARCH_RADIUS)
@@ -300,7 +310,7 @@ func _execute_lunar_bolt() -> void:
 			)
 		if is_instance_valid(strike_target) and not strike_target.is_queued_for_deletion() and (strike_base == null or not strike_base._is_dying):
 			if ec != null:
-				ec.apply_element(ElementalComponent.Element.ELECTRO, ElementalComponent.GAUGE_WEAK, "lunar_bolt", true, self)
+				ec.apply_element_fast(ElementalComponent.Element.ELECTRO, ElementalComponent.GAUGE_WEAK, "lunar_bolt", true, self)
 
 	_spawn_bolt_lines(impact_pos)
 	var glow_spr: Sprite2D = null
@@ -319,6 +329,8 @@ func _execute_lunar_bolt() -> void:
 		"glow_ttl": 0.28,
 		"glow_max_ttl": 0.28,
 	})
+	_had_impact_draw = true
+	queue_redraw()
 	if is_crit:
 		EventBus.hitstop_requested.emit(0.20, 0.035)
 		EventBus.camera_shake_requested.emit(6.5, 0.16)
@@ -379,17 +391,16 @@ func _draw() -> void:
 			var spike_len := lerpf(11.0, 5.0, progress)
 			var spike_half_w := lerpf(2.8, 1.0, progress)
 			var glint_col := Color(0.92, 0.95, 1.0, alpha * 0.72)
-			var dirs: Array[Vector2] = [Vector2.RIGHT, Vector2.LEFT, Vector2.DOWN, Vector2.UP]
-			for d: Vector2 in dirs:
+			if _diamond_scratch.size() != 4:
+				_diamond_scratch.resize(4)
+			for d: Vector2 in _GLINT_DIRS:
 				var center: Vector2 = local_pos + d * glint_dist
 				var perp: Vector2 = Vector2(-d.y, d.x)
-				var diamond := PackedVector2Array([
-					center + d * spike_len,
-					center + perp * spike_half_w,
-					center - d * (spike_len * 0.45),
-					center - perp * spike_half_w,
-				])
-				draw_colored_polygon(diamond, glint_col)
+				_diamond_scratch[0] = center + d * spike_len
+				_diamond_scratch[1] = center + perp * spike_half_w
+				_diamond_scratch[2] = center - d * (spike_len * 0.45)
+				_diamond_scratch[3] = center - perp * spike_half_w
+				draw_colored_polygon(_diamond_scratch, glint_col)
 
 
 func _find_nearest_enemy(origin: Vector2, max_radius: float) -> Node2D:

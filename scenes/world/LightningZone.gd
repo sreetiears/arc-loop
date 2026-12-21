@@ -36,6 +36,9 @@ var _poly_node: Polygon2D
 var _border_line: Line2D
 var _grade_label: Label
 var _cached_vfx_manager: Node
+var _cached_cum_len: PackedFloat64Array = PackedFloat64Array()
+var _cached_perimeter: float = 0.0
+var _had_canvas_draw: bool = false
 
 
 func setup(
@@ -56,6 +59,7 @@ func setup(
 	_strike_interval = maxf(0.15, strike_interval)
 	_centroid = _compute_centroid(_polygon)
 	_update_loop_aabb()
+	_rebuild_perimeter_cache()
 
 	match _grade:
 		"PERFECT":
@@ -177,7 +181,14 @@ func _process(delta: float) -> void:
 			queue_free()
 			return
 
-	queue_redraw()
+	var needs_draw := (
+		not _active_bolts.is_empty()
+		or not _ember_arcs.is_empty()
+		or ((_grade == "GREAT" or _grade == "PERFECT") and _polygon.size() >= 3)
+	)
+	if needs_draw or _had_canvas_draw:
+		queue_redraw()
+		_had_canvas_draw = needs_draw
 
 
 func _execute_strike() -> void:
@@ -220,29 +231,33 @@ func _execute_strike() -> void:
 	if use_grid:
 		EnemySpatialGrid.release_query_buffer(query_buf)
 
-	if hit_enemy_count > 0 and GameManager != null and GameManager.has_upgrade("rope_rapid_recharge"):
-		for player_node in get_tree().get_nodes_in_group("player"):
-			if player_node != null and is_instance_valid(player_node) and player_node.has_method("refund_dash_cooldown"):
-				player_node.call("refund_dash_cooldown", 0.3 * float(hit_enemy_count))
+	var tree := get_tree()
+	if tree != null:
+		if hit_enemy_count > 0 and GameManager != null and GameManager.has_upgrade("rope_rapid_recharge") and tree.get_node_count_in_group("player") > 0:
+			for player_node in tree.get_nodes_in_group("player"):
+				if player_node != null and is_instance_valid(player_node) and player_node.has_method("refund_dash_cooldown"):
+					player_node.call("refund_dash_cooldown", 0.3 * float(hit_enemy_count))
 
-	for node in get_tree().get_nodes_in_group("pylons"):
-		var pylon := node as ElementalPylon
-		if pylon == null or not is_instance_valid(pylon):
-			continue
-		if _is_point_covered_by_loop(pylon.global_position, pylon.interact_radius):
-			hit_any = true
-			pylon.receive_electro_hit("lightning_zone", true)
-			if bolts_spawned < 4:
-				_spawn_bolt_visual(pylon.global_position)
-				bolts_spawned += 1
+		if tree.get_node_count_in_group("pylons") > 0:
+			for node in tree.get_nodes_in_group("pylons"):
+				var pylon := node as ElementalPylon
+				if pylon == null or not is_instance_valid(pylon):
+					continue
+				if _is_point_covered_by_loop(pylon.global_position, pylon.interact_radius):
+					hit_any = true
+					pylon.receive_electro_hit("lightning_zone", true)
+					if bolts_spawned < 4:
+						_spawn_bolt_visual(pylon.global_position)
+						bolts_spawned += 1
 
-	for node in get_tree().get_nodes_in_group("dendro_cores"):
-		var seed_node := node as Node2D
-		if seed_node == null or not is_instance_valid(seed_node):
-			continue
-		if _is_point_covered_by_loop(seed_node.global_position, 24.0):
-			if seed_node.has_method("trigger_hyperbloom"):
-				seed_node.call("trigger_hyperbloom", false)
+		if tree.get_node_count_in_group("dendro_cores") > 0:
+			for node in tree.get_nodes_in_group("dendro_cores"):
+				var seed_node := node as Node2D
+				if seed_node == null or not is_instance_valid(seed_node):
+					continue
+				if _is_point_covered_by_loop(seed_node.global_position, 24.0):
+					if seed_node.has_method("trigger_hyperbloom"):
+						seed_node.call("trigger_hyperbloom", false)
 
 	# 空圈也劈一道质心天雷，保证视觉正反馈不断档
 	if not hit_any:
@@ -293,8 +308,7 @@ func _execute_ember_tick() -> void:
 			continue
 		var icd_ok := false
 		if ec != null:
-			var res := ec.apply_element(ElementalComponent.Element.ELECTRO, 1.0, "ember_grid", false, self)
-			icd_ok = bool(res.get("icd_passed", false))
+			icd_ok = ec.apply_element_fast(ElementalComponent.Element.ELECTRO, 1.0, "ember_grid", false, self) >= 0
 		if hc != null and is_instance_valid(enemy) and not enemy.is_queued_for_deletion() and (enemy_base == null or not enemy_base._is_dying):
 			hc.apply_electro_damage(ember_dmg, 1, false, icd_ok)
 		if bolts_spawned < 4:
@@ -531,15 +545,38 @@ func _draw() -> void:
 		draw_polyline(pts, core_col, 1.2, true)
 
 
+func _rebuild_perimeter_cache() -> void:
+	var n := _polygon.size()
+	if n < 3:
+		_cached_cum_len.clear()
+		_cached_perimeter = 0.0
+		return
+	_cached_cum_len.resize(n + 1)
+	_cached_cum_len[0] = 0.0
+	var total := 0.0
+	for i in range(n):
+		total += _polygon[i].distance_to(_polygon[(i + 1) % n])
+		_cached_cum_len[i + 1] = total
+	_cached_perimeter = total
+
+
+func _ensure_perimeter_cache() -> void:
+	var n := _polygon.size()
+	if n < 3:
+		if not _cached_cum_len.is_empty():
+			_cached_cum_len.clear()
+			_cached_perimeter = 0.0
+		return
+	if _cached_cum_len.size() != n + 1:
+		_rebuild_perimeter_cache()
+
+
 func _draw_perimeter_marquee(col: Color, width: float, speed: float, seg_count: int) -> void:
 	var n := _polygon.size()
 	if n < 3:
 		return
-	var cum_len: Array[float] = [0.0]
-	var total := 0.0
-	for i in range(n):
-		total += _polygon[i].distance_to(_polygon[(i + 1) % n])
-		cum_len.append(total)
+	_ensure_perimeter_cache()
+	var total := _cached_perimeter
 	if total <= 4.0:
 		return
 	var seg_len := clampf(total * 0.06, 14.0, 34.0)
@@ -548,8 +585,8 @@ func _draw_perimeter_marquee(col: Color, width: float, speed: float, seg_count: 
 	for s in range(seg_count):
 		var start_d := fmod(phase + float(s) * spacing, total)
 		var end_d := start_d + seg_len
-		var p_start := _sample_perimeter_at_dist(cum_len, total, start_d)
-		var p_end := _sample_perimeter_at_dist(cum_len, total, fmod(end_d, total))
+		var p_start := _sample_perimeter_at_dist(_cached_cum_len, total, start_d)
+		var p_end := _sample_perimeter_at_dist(_cached_cum_len, total, fmod(end_d, total))
 		if p_start.distance_squared_to(p_end) <= seg_len * seg_len * 1.5:
 			draw_line(p_start, p_end, col, width, true)
 
@@ -558,18 +595,15 @@ func _draw_perimeter_rune_nodes(alpha_scale: float) -> void:
 	var n := _polygon.size()
 	if n < 3:
 		return
-	var cum_len: Array[float] = [0.0]
-	var total := 0.0
-	for i in range(n):
-		total += _polygon[i].distance_to(_polygon[(i + 1) % n])
-		cum_len.append(total)
+	_ensure_perimeter_cache()
+	var total := _cached_perimeter
 	if total <= 4.0:
 		return
 	var node_count := clampi(roundi(total / 72.0), 6, 12)
 	var step := total / float(node_count)
 	var ink := Color(0.07, 0.06, 0.09, 0.90 * alpha_scale)
 	for idx in range(node_count):
-		var pos := _sample_perimeter_at_dist(cum_len, total, float(idx) * step)
+		var pos := _sample_perimeter_at_dist(_cached_cum_len, total, float(idx) * step)
 		var pulse := 0.5 + 0.5 * sin(_elapsed * 9.5 + float(idx) * 0.75)
 		var r := lerpf(3.2, 4.6, pulse)
 		draw_circle(pos, r + 1.1, ink)
@@ -577,9 +611,9 @@ func _draw_perimeter_rune_nodes(alpha_scale: float) -> void:
 		draw_circle(pos, r * 0.46, Color(0.98, 0.98, 1.0, (0.68 + 0.32 * pulse) * alpha_scale))
 
 
-func _sample_perimeter_at_dist(cum_len: Array[float], total: float, dist: float) -> Vector2:
+func _sample_perimeter_at_dist(cum_len: PackedFloat64Array, total: float, dist: float) -> Vector2:
 	var n := _polygon.size()
-	if n == 0:
+	if n == 0 or cum_len.size() < n + 1:
 		return Vector2.ZERO
 	var d := clampf(dist, 0.0, total)
 	for i in range(n):

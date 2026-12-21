@@ -1,8 +1,6 @@
 extends RefCounted
 ## 雷绳双层 Line2D/Shader 初始化、实时线点同步与电珠/电弧/闭合张力预览绘制。
 
-const ArcRopeGeometry := preload("res://scenes/player/rope/ArcRopeGeometry.gd")
-
 
 static func setup_lines(rope: Node2D) -> void:
 	var tex_img := Image.create(16, 4, false, Image.FORMAT_RGBA8)
@@ -58,33 +56,55 @@ static func setup_lines(rope: Node2D) -> void:
 	rope.add_child(core_line)
 	rope._core_line = core_line
 
+	rope._last_conduit_shader_state = -1
+	rope._last_conduit_line_state = -1
 	refresh_conduit_shader_params(rope)
 
 
 static func sync_visual_lines(rope: Node2D, live_tip = null) -> void:
-	var pts := PackedVector2Array(rope.trail_points)
-	if live_tip != null and not pts.is_empty():
-		pts.append(live_tip as Vector2)
+	var pts: PackedVector2Array = rope._line_pts_scratch
+	var trail: Array[Vector2] = rope.trail_points
+	var base_count := trail.size()
+	var has_live := (live_tip != null and base_count > 0)
+	var total_count := base_count + (1 if has_live else 0)
+	if pts.size() != total_count:
+		pts.resize(total_count)
+	for i in range(base_count):
+		pts[i] = trail[i]
+	if has_live:
+		pts[base_count] = live_tip as Vector2
+
 	var is_conduit := float(rope._conduit_timer) > 0.0
+	var line_state := 1 if is_conduit else 0
+	var line_col_dirty := (int(rope._last_conduit_line_state) != line_state)
+	if line_col_dirty:
+		rope._last_conduit_line_state = line_state
+
 	if rope._outer_line != null:
-		rope._outer_line.default_color = (
-			Color(0.38, 0.78, 0.96, 0.24)
-			if is_conduit
-			else Color(0.28, 0.62, 0.92, 0.16)
-		)
+		if line_col_dirty:
+			rope._outer_line.default_color = (
+				Color(0.38, 0.78, 0.96, 0.24)
+				if is_conduit
+				else Color(0.28, 0.62, 0.92, 0.16)
+			)
 		rope._outer_line.points = pts
 	if rope._core_line != null:
-		rope._core_line.default_color = (
-			Color(0.68, 0.94, 1.0, 0.98)
-			if is_conduit
-			else Color(0.55, 0.88, 1.0, 0.96)
-		)
+		if line_col_dirty:
+			rope._core_line.default_color = (
+				Color(0.68, 0.94, 1.0, 0.98)
+				if is_conduit
+				else Color(0.55, 0.88, 1.0, 0.96)
+			)
 		rope._core_line.points = pts
 	refresh_conduit_shader_params(rope)
 
 
 static func refresh_conduit_shader_params(rope: Node2D) -> void:
 	var is_conduit := float(rope._conduit_timer) > 0.0
+	var desired_state := 1 if is_conduit else 0
+	if int(rope._last_conduit_shader_state) == desired_state:
+		return
+	rope._last_conduit_shader_state = desired_state
 	var boost := 1.0 if is_conduit else 0.0
 	if rope._outer_mat != null:
 		rope._outer_mat.set_shader_parameter("flow_speed", 6.8 if is_conduit else 3.8)
@@ -101,20 +121,38 @@ static func draw_rope_effects(rope: Node2D) -> void:
 	var arc_nodes: Array[Vector2] = rope.arc_nodes
 	for i in range(arc_nodes.size()):
 		var p := arc_nodes[i]
-		var pulse_t := float(rope.call("_get_hit_pulse_strength_at", p))
+		var pulse_t := float(rope._get_hit_pulse_strength_at(p))
 		var radius := lerpf(2.2, 4.2, pulse_t)
 		var draw_col := node_col.lerp(Color(0.84, 0.97, 1.0, 0.92), pulse_t)
 		rope.draw_circle(p, radius, draw_col)
 		if pulse_t > 0.02:
 			rope.draw_circle(p, lerpf(1.0, 2.1, pulse_t), Color(0.97, 0.99, 1.0, 0.95 * pulse_t))
 
-	# 2. 绘制 4~5 点分形细碎电弧跳跃线
-	for zap in rope._active_zaps:
-		var a: Vector2 = zap["from"]
-		var b: Vector2 = zap["to"]
-		var ttl_ratio := clampf(float(zap["ttl"]) / 0.10, 0.25, 1.0)
-		var zap_pts := ArcRopeGeometry.build_jittered_zap_points(a, b, 4)
-		rope.draw_polyline(zap_pts, Color(0.64, 0.91, 1.0, 0.72 * ttl_ratio), 1.4, true)
+	# 2. 绘制 4~5 点分形细碎电弧跳跃线（复用预分配 scratch 缓冲）
+	var active_zaps: Array[Dictionary] = rope._active_zaps
+	if not active_zaps.is_empty():
+		var zap_pts: PackedVector2Array = rope._zap_pts_scratch
+		if zap_pts.size() != 5:
+			zap_pts.resize(5)
+		for zap in active_zaps:
+			var a: Vector2 = zap["from"]
+			var b: Vector2 = zap["to"]
+			var ttl_ratio := clampf(float(zap["ttl"]) / 0.10, 0.25, 1.0)
+			var zap_col := Color(0.64, 0.91, 1.0, 0.72 * ttl_ratio)
+			var diff := b - a
+			var dist := diff.length()
+			if dist < 4.0:
+				rope.draw_line(a, b, zap_col, 1.4, true)
+			else:
+				var perp := Vector2(-diff.y, diff.x) / dist
+				var jitter_scale := clampf(dist * 0.14, 4.0, 11.0)
+				zap_pts[0] = a
+				for s in range(1, 4):
+					var frac := float(s) * 0.25
+					var env := sin(frac * PI)
+					zap_pts[s] = a.lerp(b, frac) + perp * randf_range(-jitter_scale, jitter_scale) * env
+				zap_pts[4] = b
+				rope.draw_polyline(zap_pts, zap_col, 1.4, true)
 
 	# 3. 绘制准闭合张力预告虚线与收缩磁吸靶点环
 	if bool(rope._preview_active):
@@ -128,7 +166,7 @@ static func draw_rope_effects(rope: Node2D) -> void:
 
 		var angle_denom := maxf(1.0, min_turning_deg - preview_turning_deg)
 		var angle_factor := clampf((last_turning_deg - preview_turning_deg) / angle_denom, 0.0, 1.0)
-		var eff_max_gap := float(rope.call("get_effective_max_closure_gap"))
+		var eff_max_gap := float(rope.get_effective_max_closure_gap())
 		var gap_factor := 1.0
 		if eff_max_gap < preview_max_gap:
 			gap_factor = clampf((preview_max_gap - last_min_gap) / maxf(1.0, preview_max_gap - eff_max_gap), 0.0, 1.0)

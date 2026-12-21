@@ -3,7 +3,6 @@ extends Node2D
 ## 底层雷绳引擎：固定间距判定点持续电击 + 距离衰减叠加 + 准闭合等周商圆度落雷。
 
 const ArcRopeGeometryScript := preload("res://scenes/player/rope/ArcRopeGeometry.gd")
-const ArcRopeCombatScript := preload("res://scenes/player/rope/ArcRopeCombat.gd")
 const ArcRopeVisualsScript := preload("res://scenes/player/rope/ArcRopeVisuals.gd")
 
 @export_group("采样与线长")
@@ -63,7 +62,19 @@ var _rope_texture: ImageTexture
 var _outer_mat: ShaderMaterial
 var _core_mat: ShaderMaterial
 var _cached_vfx_manager: Node
-var _combat := ArcRopeCombatScript.new()
+var _vfx_budget_key: String = ""
+var _combat: RefCounted = null
+var _had_canvas_draw: bool = false
+var _last_conduit_shader_state: int = -1
+var _last_conduit_line_state: int = -1
+var _line_pts_scratch: PackedVector2Array = PackedVector2Array()
+var _zap_pts_scratch: PackedVector2Array = PackedVector2Array()
+
+
+func _init() -> void:
+	var combat_script := load("res://scenes/player/rope/ArcRopeCombat.gd") as Script
+	if combat_script != null:
+		_combat = combat_script.new()
 
 
 func _ready() -> void:
@@ -141,8 +152,19 @@ func _physics_process(delta: float) -> void:
 			_tick_timer -= tick_interval
 			_process_node_tick()
 
-	_refresh_conduit_shader_params()
-	queue_redraw()
+	if is_emitting or _conduit_timer > 0.0 or _last_conduit_shader_state == 1:
+		_refresh_conduit_shader_params()
+	var has_draw := (
+		is_emitting
+		or not arc_nodes.is_empty()
+		or not _active_zaps.is_empty()
+		or _preview_active
+		or _cut_fx_timer > 0.0
+		or _overheat_timer > 0.0
+	)
+	if has_draw or _had_canvas_draw:
+		queue_redraw()
+		_had_canvas_draw = has_draw
 
 
 func is_overheated() -> bool:
@@ -215,6 +237,7 @@ func cut_rope(overheat_duration: float = 1.0) -> void:
 	clear_rope()
 	EventBus.rope_cut.emit(cut_pos, overheat_duration)
 	EventBus.camera_shake_requested.emit(6.5, 0.16)
+	_had_canvas_draw = true
 	queue_redraw()
 
 
@@ -233,6 +256,7 @@ func _start_rope() -> void:
 	_rebuild_arc_nodes()
 	_sync_visual_lines()
 	_emit_rope_debug()
+	_had_canvas_draw = true
 	queue_redraw()
 
 
@@ -249,6 +273,9 @@ func clear_rope() -> void:
 	_last_min_gap = -1.0
 	_sync_visual_lines()
 	_emit_rope_debug()
+	if _had_canvas_draw:
+		queue_redraw()
+		_had_canvas_draw = false
 
 
 func _update_trail_with_player(player_pos: Vector2) -> void:
@@ -386,11 +413,12 @@ func _reset_trail_after_closure(anchor_pos: Vector2) -> void:
 
 
 func _prune_visited_pylons() -> void:
-	var kept: Array[ElementalPylon] = []
-	for p in _visited_pylons:
-		if is_instance_valid(p) and not p.is_queued_for_deletion():
-			kept.append(p)
-	_visited_pylons = kept
+	if _visited_pylons.is_empty():
+		return
+	for i in range(_visited_pylons.size() - 1, -1, -1):
+		var p := _visited_pylons[i]
+		if not is_instance_valid(p) or p.is_queued_for_deletion():
+			_visited_pylons.remove_at(i)
 
 
 func _check_pylon_magnetic_snap(player_pos: Vector2) -> void:
@@ -398,6 +426,8 @@ func _check_pylon_magnetic_snap(player_pos: Vector2) -> void:
 	if tree == null:
 		return
 	_prune_visited_pylons()
+	if tree.get_node_count_in_group("pylons") == 0:
+		return
 
 	var closest_pylon: ElementalPylon = null
 	var closest_d_sq := INF
@@ -452,8 +482,10 @@ func _can_spawn_zap() -> bool:
 func _sync_vfx_fractal_budget(override_count: int = -1) -> void:
 	var vfx := _get_vfx_manager()
 	if vfx != null and vfx.has_method("set_external_fractal_arc_count"):
+		if _vfx_budget_key.is_empty():
+			_vfx_budget_key = "arc_rope_" + str(get_instance_id())
 		var count := override_count if override_count >= 0 else _active_zaps.size()
-		vfx.call("set_external_fractal_arc_count", "arc_rope_" + str(get_instance_id()), count)
+		vfx.call("set_external_fractal_arc_count", _vfx_budget_key, count)
 
 
 func _record_hit_node_pulse(world_pos: Vector2, duration: float) -> void:
