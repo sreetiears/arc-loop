@@ -1,10 +1,10 @@
 extends Node
 ## 敌人空间哈希网格（Autoload 单例）：提供 O(1) 位置更新与局部半径/最近邻/AABB 查询，替代全场景组扫描。
 
-const CELL_SIZE: float = 256.0
-const INV_CELL_SIZE: float = 1.0 / 256.0
+const CELL_SIZE: float = 128.0
+const INV_CELL_SIZE: float = 1.0 / 128.0
 const FAST_LINEAR_THRESHOLD: int = 40
-const MAX_GRID_CELLS_FAST: int = 6
+const MAX_GRID_CELLS_FAST: int = 16
 const MAX_POOLED_QUERY_BUFS: int = 16
 const MAX_RETAINED_BUF_CAP: int = 256
 
@@ -316,6 +316,11 @@ func query_aabb(rect: Rect2) -> Array[Node2D]:
 
 func get_active_enemies() -> Array[Node2D]:
 	return _active_list.duplicate()
+
+
+## 仅限严格只读遍历调用（调用方在循环期间绝不可触发 register_enemy 或 unregister_enemy）。
+func get_active_enemies_ref() -> Array[Node2D]:
+	return _active_list
 
 
 func get_active_count() -> int:
