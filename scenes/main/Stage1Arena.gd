@@ -12,16 +12,14 @@ const HAZARD_ZONE_SCENE: PackedScene = preload("res://scenes/world/ElementalHaza
 const GRASS_SEED_SCENE: PackedScene = preload("res://scenes/world/GrassSeed.tscn")
 const BOUNCING_FIREBALL_SCENE: PackedScene = preload("res://scenes/world/BouncingFireball.tscn")
 const GRID_SHADER: Shader = preload("res://shaders/grid_bg.gdshader")
+const CameraDirectorScript := preload("res://scenes/main/CameraDirector.gd")
 const MAX_ACTIVE_POPUPS: int = 36
 const POPUP_COALESCE_CELL_SIZE: float = 48.0
 
 @onready var player: Player = $Player
 @onready var camera: Camera2D = $Camera2D
 
-var _shake_intensity: float = 0.0
-var _shake_timer: float = 0.0
-var _shake_duration: float = 0.0
-var _shake_phase: float = 0.0
+var _camera_director := CameraDirectorScript.new()
 
 var _grid_backdrop: ColorRect = null
 var _grid_material: ShaderMaterial = null
@@ -38,6 +36,8 @@ var _next_reaction_id_code: int = 1
 
 func _ready() -> void:
 	player.add_to_group("player")
+	if camera != null:
+		_camera_director.bind(camera, Vector2.ONE, Vector2(ARENA_HALF_W, ARENA_HALF_H), true)
 	_setup_grid_backdrop()
 	_setup_object_pools()
 	_build_arena_walls()
@@ -48,6 +48,8 @@ func _ready() -> void:
 	EventBus.reaction_triggered.connect(_on_reaction_triggered)
 	EventBus.lunar_bolt_struck.connect(_on_lunar_bolt_struck)
 	EventBus.camera_shake_requested.connect(_on_camera_shake_requested)
+	EventBus.impact_hitstop_triggered.connect(_on_impact_hitstop_triggered)
+	EventBus.cinematic_closeup_started.connect(_on_cinematic_closeup_started)
 	EventBus.debug_skip_requested.connect(_on_debug_skip_requested)
 	EventBus.loop_triggered.connect(_on_loop_triggered)
 	EventBus.pylon_charged.connect(_on_pylon_charged)
@@ -69,8 +71,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(delta: float) -> void:
 	if GameManager.is_paused or GameManager.current_state != GameManager.GameState.PLAYING:
-		if camera != null:
-			camera.offset = Vector2.ZERO
+		_camera_director.on_paused()
 		return
 
 	if _pulse_strength > 0.0:
@@ -78,25 +79,9 @@ func _process(delta: float) -> void:
 		if _grid_material != null:
 			_grid_material.set_shader_parameter("pulse_strength", _pulse_strength)
 
-	if player != null and is_instance_valid(player):
-		camera.global_position = camera.global_position.lerp(player.global_position, minf(1.0, delta * 9.0))
-
-	if camera != null:
-		if _shake_timer > 0.0:
-			_shake_timer = maxf(0.0, _shake_timer - delta)
-			_shake_phase += delta * 62.0
-			var decay := clampf(_shake_timer / maxf(0.001, _shake_duration), 0.0, 1.0)
-			var amp := _shake_intensity * decay * decay
-			camera.offset = Vector2(
-				(sin(_shake_phase * 1.13) * 0.65 + sin(_shake_phase * 2.47) * 0.35) * amp,
-				(cos(_shake_phase * 1.37) * 0.65 + sin(_shake_phase * 2.91) * 0.35) * amp
-			)
-			if _shake_timer <= 0.0:
-				_shake_intensity = 0.0
-				_shake_duration = 0.0
-				camera.offset = Vector2.ZERO
-		else:
-			camera.offset = Vector2.ZERO
+	var has_p := player != null and is_instance_valid(player)
+	var p_pos := player.global_position if has_p else Vector2.ZERO
+	_camera_director.update(delta, p_pos, has_p)
 
 
 func _build_arena_walls() -> void:
@@ -339,15 +324,41 @@ func _on_lunar_bolt_struck(world_pos: Vector2, damage: float, is_crit: bool) -> 
 		_frame_dmg_popups[key] = popup
 
 
+func get_camera_director() -> CameraDirectorScript:
+	return _camera_director
+
+
 func _on_camera_shake_requested(intensity: float, duration: float) -> void:
-	_shake_intensity = maxf(_shake_intensity, intensity)
-	_shake_timer = maxf(_shake_timer, duration)
-	_shake_duration = maxf(_shake_duration, maxf(0.01, duration))
+	_camera_director.request_shake(intensity, duration)
+
+
+func _on_impact_hitstop_triggered(
+	world_pos: Vector2,
+	tier: int,
+	_accent_color: Color,
+	_radius: float,
+	direction: Vector2,
+	_freeze_dur: float,
+	_recover_dur: float
+) -> void:
+	_camera_director.on_impact_hitstop(world_pos, tier, direction)
+
+
+func _on_cinematic_closeup_started(
+	world_pos: Vector2,
+	zoom_mult: float,
+	_time_scale: float,
+	duration: float,
+	_priority: int,
+	_accent_color: Color,
+	_label: String
+) -> void:
+	_camera_director.on_cinematic_closeup(world_pos, zoom_mult, duration)
 
 
 func _on_pause_toggled(paused: bool) -> void:
-	if paused and camera != null:
-		camera.offset = Vector2.ZERO
+	if paused:
+		_camera_director.on_paused()
 
 
 func _setup_grid_backdrop() -> void:
@@ -393,12 +404,8 @@ func _trigger_grid_pulse(world_pos: Vector2, strength: float = 1.0) -> void:
 
 
 func _reset_visual_feedback() -> void:
-	_shake_intensity = 0.0
-	_shake_timer = 0.0
-	_shake_duration = 0.0
+	_camera_director.reset()
 	_pulse_strength = 0.0
-	if camera != null and is_instance_valid(camera):
-		camera.offset = Vector2.ZERO
 	if _grid_material != null:
 		_grid_material.set_shader_parameter("pulse_strength", 0.0)
 		_grid_material.set_shader_parameter("tension_level", 0.0)

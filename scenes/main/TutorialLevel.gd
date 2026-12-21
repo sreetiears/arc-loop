@@ -14,6 +14,7 @@ const DungeonPopupManager := preload("res://scenes/main/dungeon/DungeonPopupMana
 const DungeonArenaBuilder := preload("res://scenes/main/dungeon/DungeonArenaBuilder.gd")
 const TutorialFloorGuide := preload("res://scenes/main/tutorial/TutorialFloorGuide.gd")
 const TutorialOverlayScript := preload("res://scenes/ui/TutorialOverlay.gd")
+const CameraDirectorScript := preload("res://scenes/main/CameraDirector.gd")
 
 const TOTAL_STEPS: int = 6
 const STEP_TRANSITION_DELAY: float = 0.95
@@ -50,10 +51,7 @@ const STEP6_PYRO_POS := Vector2(220.0, -40.0)
 var arena_half_size: Vector2 = Vector2(760.0, 430.0)
 var _obstacle_rects: Array[Rect2] = []
 
-var _shake_intensity: float = 0.0
-var _shake_timer: float = 0.0
-var _shake_duration: float = 0.0
-var _shake_phase: float = 0.0
+var _camera_director := CameraDirectorScript.new()
 
 var _grid_backdrop: ColorRect = null
 var _grid_material: ShaderMaterial = null
@@ -106,6 +104,7 @@ func _ready() -> void:
 	if camera != null:
 		camera.position = Vector2.ZERO
 		camera.zoom = Vector2(0.82, 0.82)
+		_camera_director.bind(camera, Vector2(0.82, 0.82), arena_half_size, false)
 
 	if player != null:
 		player.add_to_group("player")
@@ -141,8 +140,7 @@ func _exit_tree() -> void:
 
 func _process(delta: float) -> void:
 	if GameManager.is_paused or GameManager.current_state != GameManager.GameState.PLAYING:
-		if camera != null:
-			camera.offset = Vector2.ZERO
+		_camera_director.on_paused()
 		return
 
 	_guide_anim_time += delta
@@ -237,6 +235,8 @@ func _connect_signals() -> void:
 	EventBus.enemy_damaged.connect(_on_enemy_damaged)
 	EventBus.lunar_bolt_struck.connect(_on_lunar_bolt_struck)
 	EventBus.camera_shake_requested.connect(_on_camera_shake_requested)
+	EventBus.impact_hitstop_triggered.connect(_on_impact_hitstop_triggered)
+	EventBus.cinematic_closeup_started.connect(_on_cinematic_closeup_started)
 	EventBus.debug_skip_requested.connect(_on_debug_skip_requested)
 	EventBus.rope_cut.connect(_on_rope_cut)
 	EventBus.shield_broken.connect(_on_shield_broken)
@@ -712,15 +712,41 @@ func _on_lunar_bolt_struck(world_pos: Vector2, damage: float, is_crit: bool) -> 
 	_popup_mgr.on_lunar_bolt_struck(self, world_pos, damage, is_crit)
 
 
+func get_camera_director() -> CameraDirectorScript:
+	return _camera_director
+
+
 func _on_camera_shake_requested(intensity: float, duration: float) -> void:
-	_shake_intensity = maxf(_shake_intensity, intensity)
-	_shake_timer = maxf(_shake_timer, duration)
-	_shake_duration = maxf(_shake_duration, maxf(0.01, duration))
+	_camera_director.request_shake(intensity, duration)
+
+
+func _on_impact_hitstop_triggered(
+	world_pos: Vector2,
+	tier: int,
+	_accent_color: Color,
+	_radius: float,
+	direction: Vector2,
+	_freeze_dur: float,
+	_recover_dur: float
+) -> void:
+	_camera_director.on_impact_hitstop(world_pos, tier, direction)
+
+
+func _on_cinematic_closeup_started(
+	world_pos: Vector2,
+	zoom_mult: float,
+	_time_scale: float,
+	duration: float,
+	_priority: int,
+	_accent_color: Color,
+	_label: String
+) -> void:
+	_camera_director.on_cinematic_closeup(world_pos, zoom_mult, duration)
 
 
 func _on_pause_toggled(paused: bool) -> void:
-	if paused and camera != null:
-		camera.offset = Vector2.ZERO
+	if paused:
+		_camera_director.on_paused()
 
 
 func _on_rope_cut(world_pos: Vector2, overheat_duration: float) -> void:
@@ -891,23 +917,9 @@ func _update_grid_pulse(delta: float) -> void:
 
 
 func _update_camera_shake(delta: float) -> void:
-	if camera == null:
-		return
-	if _shake_timer > 0.0:
-		_shake_timer = maxf(0.0, _shake_timer - delta)
-		_shake_phase += delta * 62.0
-		var decay := clampf(_shake_timer / maxf(0.001, _shake_duration), 0.0, 1.0)
-		var amp := _shake_intensity * decay * decay
-		camera.offset = Vector2(
-			(sin(_shake_phase * 1.13) * 0.65 + sin(_shake_phase * 2.47) * 0.35) * amp,
-			(cos(_shake_phase * 1.37) * 0.65 + sin(_shake_phase * 2.91) * 0.35) * amp
-		)
-		if _shake_timer <= 0.0:
-			_shake_intensity = 0.0
-			_shake_duration = 0.0
-			camera.offset = Vector2.ZERO
-	else:
-		camera.offset = Vector2.ZERO
+	var has_p := player != null and is_instance_valid(player)
+	var p_pos := player.global_position if has_p else Vector2.ZERO
+	_camera_director.update(delta, p_pos, has_p)
 
 
 func _trigger_grid_pulse(world_pos: Vector2, strength: float = 1.0) -> void:
@@ -924,14 +936,10 @@ func _trigger_grid_pulse(world_pos: Vector2, strength: float = 1.0) -> void:
 
 
 func _reset_visual_feedback() -> void:
-	_shake_intensity = 0.0
-	_shake_timer = 0.0
-	_shake_duration = 0.0
+	_camera_director.reset()
 	_pulse_strength = 0.0
 	_tension_level = 0.0
 	_ambient_time = 0.0
-	if camera != null and is_instance_valid(camera):
-		camera.offset = Vector2.ZERO
 	if _grid_material != null:
 		_grid_material.set_shader_parameter("pulse_strength", 0.0)
 		_grid_material.set_shader_parameter("tension_level", 0.0)
