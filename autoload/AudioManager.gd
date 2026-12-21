@@ -24,7 +24,7 @@ var _cooldown_durations: Dictionary = {
 }
 var _cooldowns: Dictionary = {}
 var _reaction_sfx_cooldowns: Dictionary = {}
-var _expired_reaction_keys: Array[String] = []
+var _audio_clock: float = 0.0
 
 var _total_play_count: int = 0
 var _play_counts: Dictionary = {}
@@ -45,8 +45,8 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	var unscaled_dt := delta / maxf(Engine.time_scale, 0.02)
-	_tick_cooldowns(unscaled_dt)
-	_tick_reaction_sfx_cooldowns(unscaled_dt)
+	if delta > 0.0:
+		_audio_clock += unscaled_dt
 	if GameManager != null and GameManager.current_state == GameManager.GameState.PLAYING and not GameManager.is_paused:
 		_tick_kill_streak(delta)
 
@@ -54,8 +54,7 @@ func _process(delta: float) -> void:
 func advance_timers(dt: float) -> void:
 	if dt <= 0.0:
 		return
-	_tick_cooldowns(dt)
-	_tick_reaction_sfx_cooldowns(dt)
+	_audio_clock += dt
 	if GameManager != null and GameManager.current_state == GameManager.GameState.PLAYING and not GameManager.is_paused:
 		_tick_kill_streak(dt)
 
@@ -65,11 +64,11 @@ func play_sfx(sfx_id: String, pitch_scale: float = 1.0, volume_db: float = 0.0) 
 		return false
 	if not _streams.has(sfx_id) or _voices.is_empty():
 		return false
-	if float(_cooldowns.get(sfx_id, 0.0)) > 0.0:
+	if _audio_clock < float(_cooldowns.get(sfx_id, -1.0)):
 		return false
 
 	if _cooldown_durations.has(sfx_id):
-		_cooldowns[sfx_id] = float(_cooldown_durations[sfx_id])
+		_cooldowns[sfx_id] = _audio_clock + float(_cooldown_durations[sfx_id])
 
 	var voice_idx := _voice_cursor
 	_voice_cursor = (_voice_cursor + 1) % MAX_VOICES
@@ -82,11 +81,9 @@ func play_sfx(sfx_id: String, pitch_scale: float = 1.0, volume_db: float = 0.0) 
 	player.volume_db = volume_db
 	player.play()
 
-	_last_played_sfx = {
-		"id": sfx_id,
-		"pitch": clamped_pitch,
-		"voice_index": voice_idx,
-	}
+	_last_played_sfx["id"] = sfx_id
+	_last_played_sfx["pitch"] = clamped_pitch
+	_last_played_sfx["voice_index"] = voice_idx
 	_total_play_count += 1
 	_play_counts[sfx_id] = int(_play_counts.get(sfx_id, 0)) + 1
 	return true
@@ -140,18 +137,15 @@ func reset_run_audio() -> void:
 	_last_player_hp = -1.0
 	_cooldowns.clear()
 	_reaction_sfx_cooldowns.clear()
-	_expired_reaction_keys.clear()
 
 
 func reset_state(reset_settings: bool = false) -> void:
 	reset_run_audio()
 	_total_play_count = 0
 	_play_counts.clear()
-	_last_played_sfx = {
-		"id": "",
-		"pitch": 1.0,
-		"voice_index": -1,
-	}
+	_last_played_sfx["id"] = ""
+	_last_played_sfx["pitch"] = 1.0
+	_last_played_sfx["voice_index"] = -1
 	_voice_cursor = 0
 	for p in _voices:
 		p.stop()
@@ -198,35 +192,6 @@ func _sync_audio_server() -> void:
 		AudioServer.set_bus_mute(0, _muted)
 		var db := -80.0 if _master_volume <= 0.0001 else linear_to_db(_master_volume)
 		AudioServer.set_bus_volume_db(0, db)
-
-
-func _tick_cooldowns(dt: float) -> void:
-	if dt <= 0.0 or _cooldowns.is_empty():
-		return
-	var expired: Array[String] = []
-	for sfx_id in _cooldowns.keys():
-		var next_val := float(_cooldowns[sfx_id]) - dt
-		if next_val <= 0.0:
-			expired.append(str(sfx_id))
-		else:
-			_cooldowns[sfx_id] = next_val
-	for sfx_id in expired:
-		_cooldowns.erase(sfx_id)
-
-
-func _tick_reaction_sfx_cooldowns(dt: float) -> void:
-	if dt <= 0.0 or _reaction_sfx_cooldowns.is_empty():
-		return
-	_expired_reaction_keys.clear()
-	for sfx_key in _reaction_sfx_cooldowns:
-		var next_val := float(_reaction_sfx_cooldowns[sfx_key]) - dt
-		if next_val <= 0.0:
-			_expired_reaction_keys.append(str(sfx_key))
-		else:
-			_reaction_sfx_cooldowns[sfx_key] = next_val
-	for sfx_key in _expired_reaction_keys:
-		_reaction_sfx_cooldowns.erase(sfx_key)
-	_expired_reaction_keys.clear()
 
 
 func _tick_kill_streak(dt: float) -> void:
@@ -314,9 +279,9 @@ func _on_reaction_triggered(_world_pos: Vector2, reaction_id: String, _display_n
 			sfx_key = "lunar_bolt"
 		_:
 			return
-	if _reaction_sfx_cooldowns.has(sfx_key) and float(_reaction_sfx_cooldowns[sfx_key]) > 0.0:
+	if _audio_clock < float(_reaction_sfx_cooldowns.get(sfx_key, -1.0)):
 		return
-	_reaction_sfx_cooldowns[sfx_key] = REACTION_SFX_COOLDOWN
+	_reaction_sfx_cooldowns[sfx_key] = _audio_clock + REACTION_SFX_COOLDOWN
 	play_sfx(sfx_key, pitch)
 
 
