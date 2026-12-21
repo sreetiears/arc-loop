@@ -9,6 +9,17 @@ const INFUSION_PRIORITY: Array[int] = [
 	ElementalComponent.Element.ELECTRO,
 	ElementalComponent.Element.CRYO,
 ]
+const _SWIRL_ARC_SEGMENTS: int = 10
+const _SWIRL_LAYER_COUNT: int = 3
+const _SWIRL_LAYER_R_MIN_FIXED: Array[float] = [14.0, 0.0, 0.0]
+const _SWIRL_LAYER_R_MIN_SCALE: Array[float] = [0.0, 0.34, 0.60]
+const _SWIRL_LAYER_R_MAX_SCALE: Array[float] = [0.44, 0.72, 0.94]
+const _SWIRL_LAYER_SPEED: Array[float] = [13.0, 9.2, 6.4]
+const _SWIRL_LAYER_BLADES: Array[int] = [2, 3, 3]
+const _SWIRL_LAYER_SWEEP: Array[float] = [2.35, 2.05, 1.80]
+const _SWIRL_LAYER_WIDTH: Array[float] = [2.2, 2.6, 2.8]
+const _SWIRL_LAYER_PHASE: Array[float] = [0.0, 0.9, 1.8]
+const _SWIRL_LAYER_ALPHA: Array[float] = [0.84, 0.76, 0.70]
 
 @export var travel_distance: float = 320.0
 @export var travel_speed: float = 460.0
@@ -27,10 +38,60 @@ var _elapsed_time: float = 0.0
 var _base_vortex_radius: float = -1.0
 var _swirled_enemies: Dictionary = {}
 var _hit_pylons: Dictionary = {}
+var _outer_arc_scratch: PackedVector2Array = PackedVector2Array()
+var _inner_arc_scratch: PackedVector2Array = PackedVector2Array()
+
+
+func _init() -> void:
+	_outer_arc_scratch.resize(_SWIRL_ARC_SEGMENTS)
+	_inner_arc_scratch.resize(_SWIRL_ARC_SEGMENTS)
 
 
 func _ready() -> void:
 	z_index = 12
+	if has_meta("_pool_prewarming"):
+		return
+	add_to_group("wind_fields")
+
+
+func reset_for_pool() -> void:
+	if _base_vortex_radius >= 0.0:
+		vortex_radius = _base_vortex_radius
+	direction = Vector2.RIGHT
+	travel_distance = 320.0
+	infused_element = ElementalComponent.Element.NONE
+	_traveled = 0.0
+	_linger_timer = 0.0
+	_is_lingering = false
+	_anim_time = 0.0
+	_elapsed_time = 0.0
+	_swirled_enemies.clear()
+	_hit_pylons.clear()
+	rotation = 0.0
+	scale = Vector2.ONE
+	modulate = Color.WHITE
+	queue_redraw()
+
+
+func on_pool_acquire() -> void:
+	reset_for_pool()
+	if is_inside_tree() and not has_meta("_pool_prewarming"):
+		add_to_group("wind_fields")
+
+
+func on_pool_release() -> void:
+	reset_for_pool()
+	if is_in_group("wind_fields"):
+		remove_from_group("wind_fields")
+
+
+func _release_or_free() -> void:
+	if has_meta("_pool_owner") and has_meta("_pool_key"):
+		var pool := get_meta("_pool_owner") as ObjectPool
+		if pool != null and is_instance_valid(pool):
+			pool.release(str(get_meta("_pool_key")), self)
+			return
+	queue_free()
 
 
 func setup(origin: Vector2, dir: Vector2, p_travel_distance: float = 320.0) -> void:
@@ -47,6 +108,8 @@ func setup(origin: Vector2, dir: Vector2, p_travel_distance: float = 320.0) -> v
 	infused_element = ElementalComponent.Element.NONE
 	_swirled_enemies.clear()
 	_hit_pylons.clear()
+	if is_inside_tree() and not has_meta("_pool_prewarming"):
+		add_to_group("wind_fields")
 	queue_redraw()
 
 
@@ -64,7 +127,9 @@ func _physics_process(delta: float) -> void:
 	else:
 		_linger_timer -= delta
 		if _linger_timer <= 0.0:
-			queue_free()
+			if is_in_group("wind_fields"):
+				remove_from_group("wind_fields")
+			_release_or_free()
 			return
 
 	_process_vortex_interactions(delta)
@@ -123,57 +188,60 @@ func _process_vortex_interactions(delta: float) -> void:
 							_try_infuse_element(p_elem)
 							break
 
-					var res := ec.apply_element(ElementalComponent.Element.ANEMO, 2.0, "wind_swirl", true, self)
-					var res_infused := int(res.get("infused_element", ElementalComponent.Element.NONE))
+					var fast_res := ec.apply_element_fast(ElementalComponent.Element.ANEMO, 2.0, "wind_swirl", true, self)
+					var res_infused := ElementalComponent.unpack_infused_element(fast_res)
 					if res_infused != ElementalComponent.Element.NONE:
 						_try_infuse_element(res_infused)
 					elif infused_element != ElementalComponent.Element.NONE:
-						ec.apply_element(infused_element, 1.0, "wind_swirl", true, self)
+						ec.apply_element_fast(infused_element, 1.0, "wind_swirl", true, self)
 						if hc != null and is_instance_valid(enemy_node) and not enemy_node.is_queued_for_deletion() and (enemy_base == null or not enemy_base._is_dying):
 							hc.apply_elemental_damage(20.0, infused_element, false, true, false, false, false, "wind_infused")
 		EnemySpatialGrid.release_query_buffer(query_buf)
 
 	# 2. 吸附草种子
-	for seed_node in tree.get_nodes_in_group("dendro_cores"):
-		var s := seed_node as Node2D
-		if s == null or not is_instance_valid(s):
-			continue
-		if s.global_position.distance_squared_to(global_position) > r_sq:
-			continue
-		if s.has_method("apply_pull"):
-			s.call("apply_pull", global_position, pull_strength, delta)
-		if infused_element == ElementalComponent.Element.ELECTRO and s.has_method("trigger_hyperbloom"):
-			s.call("trigger_hyperbloom", false)
+	if tree.get_node_count_in_group("dendro_cores") > 0:
+		for seed_node in tree.get_nodes_in_group("dendro_cores"):
+			var s := seed_node as Node2D
+			if s == null or not is_instance_valid(s):
+				continue
+			if s.global_position.distance_squared_to(global_position) > r_sq:
+				continue
+			if s.has_method("apply_pull"):
+				s.call("apply_pull", global_position, pull_strength, delta)
+			if infused_element == ElementalComponent.Element.ELECTRO and s.has_method("trigger_hyperbloom"):
+				s.call("trigger_hyperbloom", false)
 
 	# 3. 吸附弹跳火球并染火
-	for fb_node in tree.get_nodes_in_group("fireballs"):
-		var fb := fb_node as Node2D
-		if fb == null or not is_instance_valid(fb):
-			continue
-		if fb.global_position.distance_squared_to(global_position) > r_sq:
-			continue
-		if fb.has_method("apply_pull"):
-			fb.call("apply_pull", global_position, pull_strength, delta)
-		_try_infuse_element(ElementalComponent.Element.PYRO)
+	if tree.get_node_count_in_group("fireballs") > 0:
+		for fb_node in tree.get_nodes_in_group("fireballs"):
+			var fb := fb_node as Node2D
+			if fb == null or not is_instance_valid(fb):
+				continue
+			if fb.global_position.distance_squared_to(global_position) > r_sq:
+				continue
+			if fb.has_method("apply_pull"):
+				fb.call("apply_pull", global_position, pull_strength, delta)
+			_try_infuse_element(ElementalComponent.Element.PYRO)
 
 	# 4. 触发路径上的元素桩充能与扩散染色
-	for pylon_node in tree.get_nodes_in_group("pylons"):
-		var pylon := pylon_node as Node2D
-		if pylon == null or not is_instance_valid(pylon):
-			continue
-		var pid := pylon.get_instance_id()
-		if _hit_pylons.has(pid):
-			continue
-		var p_rad := float(pylon.get("interact_radius")) if pylon.get("interact_radius") != null else 48.0
-		var hit_r := vortex_radius + p_rad * 0.4
-		if pylon.global_position.distance_squared_to(global_position) <= hit_r * hit_r:
-			_hit_pylons[pid] = true
-			if pylon.has_method("receive_anemo_hit"):
-				var swirled := int(pylon.call("receive_anemo_hit", self))
-				_try_infuse_element(swirled)
+	if tree.get_node_count_in_group("pylons") > 0:
+		for pylon_node in tree.get_nodes_in_group("pylons"):
+			var pylon := pylon_node as Node2D
+			if pylon == null or not is_instance_valid(pylon):
+				continue
+			var pid := pylon.get_instance_id()
+			if _hit_pylons.has(pid):
+				continue
+			var p_rad := float(pylon.get("interact_radius")) if pylon.get("interact_radius") != null else 48.0
+			var hit_r := vortex_radius + p_rad * 0.4
+			if pylon.global_position.distance_squared_to(global_position) <= hit_r * hit_r:
+				_hit_pylons[pid] = true
+				if pylon.has_method("receive_anemo_hit"):
+					var swirled := int(pylon.call("receive_anemo_hit", self))
+					_try_infuse_element(swirled)
 
 	# 5. 引雷风道：触碰玩家雷绳节点时染雷并延长雷绳上限
-	if GameManager != null and GameManager.has_upgrade("wind_thunder_conduit"):
+	if GameManager != null and GameManager.has_upgrade("wind_thunder_conduit") and tree.get_node_count_in_group("player") > 0:
 		for player_node in tree.get_nodes_in_group("player"):
 			if player_node == null or not is_instance_valid(player_node):
 				continue
@@ -231,20 +299,21 @@ func _draw() -> void:
 	draw_arc(Vector2.ZERO, vortex_radius, 0.0, TAU, 36, Color(base_col.r, base_col.g, base_col.b, 0.42 * fade), 1.5, true)
 
 	# 3 层错速螺旋风刃（内/中/外不同半径区间与角速度倍率），含深墨底衬 + 主色外刃 + 浅白高光细刃
-	var layers := [
-		{"r_min": 14.0, "r_max": vortex_radius * 0.44, "speed": 13.0, "blades": 2, "sweep": 2.35, "width": 2.2, "phase": 0.0, "alpha": 0.84},
-		{"r_min": vortex_radius * 0.34, "r_max": vortex_radius * 0.72, "speed": 9.2, "blades": 3, "sweep": 2.05, "width": 2.6, "phase": 0.9, "alpha": 0.76},
-		{"r_min": vortex_radius * 0.60, "r_max": vortex_radius * 0.94, "speed": 6.4, "blades": 3, "sweep": 1.80, "width": 2.8, "phase": 1.8, "alpha": 0.70},
-	]
-	for layer_data in layers:
-		var r_min := float(layer_data["r_min"])
-		var r_max := float(layer_data["r_max"])
-		var speed := float(layer_data["speed"])
-		var blade_count := int(layer_data["blades"])
-		var sweep := float(layer_data["sweep"])
-		var stroke := float(layer_data["width"])
-		var phase := float(layer_data["phase"])
-		var layer_alpha := float(layer_data["alpha"]) * fade
+	if _outer_arc_scratch.size() != _SWIRL_ARC_SEGMENTS:
+		_outer_arc_scratch.resize(_SWIRL_ARC_SEGMENTS)
+	if _inner_arc_scratch.size() != _SWIRL_ARC_SEGMENTS:
+		_inner_arc_scratch.resize(_SWIRL_ARC_SEGMENTS)
+
+	for layer_idx in range(_SWIRL_LAYER_COUNT):
+		var r_min_fixed := _SWIRL_LAYER_R_MIN_FIXED[layer_idx]
+		var r_min := r_min_fixed if r_min_fixed > 0.0 else vortex_radius * _SWIRL_LAYER_R_MIN_SCALE[layer_idx]
+		var r_max := vortex_radius * _SWIRL_LAYER_R_MAX_SCALE[layer_idx]
+		var speed := _SWIRL_LAYER_SPEED[layer_idx]
+		var blade_count := _SWIRL_LAYER_BLADES[layer_idx]
+		var sweep := _SWIRL_LAYER_SWEEP[layer_idx]
+		var stroke := _SWIRL_LAYER_WIDTH[layer_idx]
+		var phase := _SWIRL_LAYER_PHASE[layer_idx]
+		var layer_alpha := _SWIRL_LAYER_ALPHA[layer_idx] * fade
 
 		var outer_col := Color(base_col.r, base_col.g, base_col.b, layer_alpha)
 		var layer_ink := Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, layer_alpha * 0.72)
@@ -252,15 +321,13 @@ func _draw() -> void:
 
 		for b in range(blade_count):
 			var start_ang := _anim_time * speed + phase + (TAU / float(blade_count)) * float(b)
-			var outer_pts := PackedVector2Array()
-			var inner_pts := PackedVector2Array()
-			for s in range(10):
+			for s in range(_SWIRL_ARC_SEGMENTS):
 				var t := float(s) / 9.0
 				var r := lerpf(r_min, r_max, t)
 				var ang := start_ang + t * sweep
 				var dir_v := Vector2.from_angle(ang)
-				outer_pts.append(dir_v * r)
-				inner_pts.append(dir_v * maxf(8.0, r - 2.2))
-			draw_polyline(outer_pts, layer_ink, stroke + 1.8, true)
-			draw_polyline(outer_pts, outer_col, stroke, true)
-			draw_polyline(inner_pts, layer_hi, maxf(1.0, stroke * 0.44), true)
+				_outer_arc_scratch[s] = dir_v * r
+				_inner_arc_scratch[s] = dir_v * maxf(8.0, r - 2.2)
+			draw_polyline(_outer_arc_scratch, layer_ink, stroke + 1.8, true)
+			draw_polyline(_outer_arc_scratch, outer_col, stroke, true)
+			draw_polyline(_inner_arc_scratch, layer_hi, maxf(1.0, stroke * 0.44), true)

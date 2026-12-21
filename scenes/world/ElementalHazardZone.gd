@@ -14,6 +14,9 @@ const SWIRL_PRIORITY: Array[int] = [
 	ElementalComponent.Element.ELECTRO,
 	ElementalComponent.Element.CRYO,
 ]
+const _TORNADO_LAYER_SCALES: Array[float] = [0.35, 0.62, 0.90]
+const _TORNADO_LAYER_SPEEDS: Array[float] = [6.2, 4.3, 2.8]
+const _TORNADO_ARC_SEGS: int = 12
 
 var zone_type: String = ZONE_FIRE_FIELD
 var radius: float = 150.0
@@ -26,7 +29,60 @@ var _infused_element: int = ElementalComponent.Element.NONE
 var _prev_infused_element: int = ElementalComponent.Element.NONE
 var _spark_timer: float = 0.0
 var _arc_lines: Array[PackedVector2Array] = []
+var _had_arc_lines: bool = false
+var _ec_targets_buf: Array[Vector2] = []
 var _shader_rect: ColorRect = null
+var _tornado_outer_pts: PackedVector2Array = PackedVector2Array()
+var _tornado_core_pts: PackedVector2Array = PackedVector2Array()
+
+
+func _init() -> void:
+	_tornado_outer_pts.resize(_TORNADO_ARC_SEGS + 1)
+	_tornado_core_pts.resize(_TORNADO_ARC_SEGS + 1)
+
+
+func reset_for_pool() -> void:
+	zone_type = ZONE_FIRE_FIELD
+	radius = 150.0
+	duration = 4.0
+	_elapsed = 0.0
+	_tick_timer = 0.0
+	_tick_interval = 0.5
+	_infused_element = ElementalComponent.Element.NONE
+	_prev_infused_element = ElementalComponent.Element.NONE
+	_spark_timer = 0.0
+	_arc_lines.clear()
+	_had_arc_lines = false
+	_ec_targets_buf.clear()
+	z_index = 4
+	rotation = 0.0
+	scale = Vector2.ONE
+	modulate = Color.WHITE
+	if _shader_rect != null and is_instance_valid(_shader_rect):
+		_shader_rect.visible = false
+		_shader_rect.modulate.a = 1.0
+	queue_redraw()
+
+
+func on_pool_acquire() -> void:
+	reset_for_pool()
+	if is_inside_tree() and not has_meta("_pool_prewarming"):
+		add_to_group("hazard_zones")
+
+
+func on_pool_release() -> void:
+	reset_for_pool()
+	if is_in_group("hazard_zones"):
+		remove_from_group("hazard_zones")
+
+
+func _release_or_free() -> void:
+	if has_meta("_pool_owner") and has_meta("_pool_key"):
+		var pool := get_meta("_pool_owner") as ObjectPool
+		if pool != null and is_instance_valid(pool):
+			pool.release(str(get_meta("_pool_key")), self)
+			return
+	queue_free()
 
 
 func setup(p_zone_type: String, p_radius: float, p_duration: float) -> void:
@@ -38,6 +94,8 @@ func setup(p_zone_type: String, p_radius: float, p_duration: float) -> void:
 	_infused_element = ElementalComponent.Element.NONE
 	_prev_infused_element = ElementalComponent.Element.NONE
 	_arc_lines.clear()
+	_had_arc_lines = false
+	_ec_targets_buf.clear()
 	match zone_type:
 		ZONE_FIRE_FIELD:
 			_tick_interval = 0.5
@@ -48,11 +106,16 @@ func setup(p_zone_type: String, p_radius: float, p_duration: float) -> void:
 		_:
 			_tick_interval = 0.5
 	_tick_timer = _tick_interval * 0.85
+	if is_inside_tree() and not has_meta("_pool_prewarming"):
+		add_to_group("hazard_zones")
 	_sync_zone_visuals()
 	queue_redraw()
 
 
 func _ready() -> void:
+	if has_meta("_pool_prewarming"):
+		return
+	add_to_group("hazard_zones")
 	_sync_zone_visuals()
 	_execute_tick()
 
@@ -76,6 +139,7 @@ func _sync_zone_visuals() -> void:
 	_shader_rect.focus_mode = Control.FOCUS_NONE
 	_shader_rect.show_behind_parent = true
 	_shader_rect.visible = true
+	_shader_rect.modulate.a = 1.0
 
 	var mat := _shader_rect.material as ShaderMaterial
 	if mat == null:
@@ -111,10 +175,13 @@ func _process(delta: float) -> void:
 
 	_elapsed += delta
 	if _elapsed >= duration:
-		queue_free()
+		if is_in_group("hazard_zones"):
+			remove_from_group("hazard_zones")
+		_release_or_free()
 		return
 
-	if _shader_rect != null and is_instance_valid(_shader_rect) and _shader_rect.visible:
+	var shader_visible := _shader_rect != null and is_instance_valid(_shader_rect) and _shader_rect.visible
+	if shader_visible:
 		_shader_rect.modulate.a = _get_fade()
 
 	if zone_type == ZONE_FIRE_FIELD:
@@ -139,7 +206,20 @@ func _process(delta: float) -> void:
 		_tick_timer -= _tick_interval
 		_execute_tick()
 
-	queue_redraw()
+	if zone_type == ZONE_FIRE_FIELD:
+		if not shader_visible:
+			queue_redraw()
+	elif zone_type == ZONE_WATER_PUDDLE:
+		if not shader_visible:
+			queue_redraw()
+		elif not _arc_lines.is_empty():
+			_had_arc_lines = true
+			queue_redraw()
+		elif _had_arc_lines:
+			_had_arc_lines = false
+			queue_redraw()
+	else:
+		queue_redraw()
 
 
 func _pull_tornado_targets(delta: float) -> void:
@@ -171,19 +251,21 @@ func _pull_tornado_targets(delta: float) -> void:
 			enemy.global_position = enemy.global_position.move_toward(global_position, 195.0 * delta)
 		EnemySpatialGrid.release_query_buffer(pull_buf)
 
-	for node in tree.get_nodes_in_group("dendro_cores"):
-		if node == null or not is_instance_valid(node) or not (node is Node2D):
-			continue
-		var core := node as Node2D
-		if core.global_position.distance_squared_to(global_position) <= r_sq and core.has_method("apply_pull"):
-			core.call("apply_pull", global_position, 240.0, delta)
+	if tree.get_node_count_in_group("dendro_cores") > 0:
+		for node in tree.get_nodes_in_group("dendro_cores"):
+			if node == null or not is_instance_valid(node) or not (node is Node2D):
+				continue
+			var core := node as Node2D
+			if core.global_position.distance_squared_to(global_position) <= r_sq and core.has_method("apply_pull"):
+				core.call("apply_pull", global_position, 240.0, delta)
 
-	for node in tree.get_nodes_in_group("fireballs"):
-		if node == null or not is_instance_valid(node) or not (node is Node2D):
-			continue
-		var fb := node as Node2D
-		if fb.global_position.distance_squared_to(global_position) <= r_sq and fb.has_method("apply_pull"):
-			fb.call("apply_pull", global_position, 260.0, delta)
+	if tree.get_node_count_in_group("fireballs") > 0:
+		for node in tree.get_nodes_in_group("fireballs"):
+			if node == null or not is_instance_valid(node) or not (node is Node2D):
+				continue
+			var fb := node as Node2D
+			if fb.global_position.distance_squared_to(global_position) <= r_sq and fb.has_method("apply_pull"):
+				fb.call("apply_pull", global_position, 260.0, delta)
 
 
 func _execute_tick() -> void:
@@ -219,7 +301,7 @@ func _execute_tick() -> void:
 						hc = enemy.get_node_or_null("HealthComponent") as HealthComponent
 
 					if ec != null:
-						ec.apply_element(
+						ec.apply_element_fast(
 							ElementalComponent.Element.PYRO,
 							ElementalComponent.GAUGE_WEAK,
 							"pylon_pulse",
@@ -241,7 +323,7 @@ func _execute_tick() -> void:
 				EnemySpatialGrid.release_query_buffer(fire_buf)
 
 		ZONE_WATER_PUDDLE:
-			var ec_targets: Array[Vector2] = []
+			_ec_targets_buf.clear()
 			var ec_tick_fired := false
 			if EnemySpatialGrid != null:
 				var water_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer()
@@ -262,7 +344,7 @@ func _execute_tick() -> void:
 						ec = enemy.get_node_or_null("ElementalComponent") as ElementalComponent
 
 					if ec != null:
-						ec.apply_element(
+						ec.apply_element_fast(
 							ElementalComponent.Element.HYDRO,
 							ElementalComponent.GAUGE_WEAK,
 							"pylon_pulse",
@@ -270,20 +352,20 @@ func _execute_tick() -> void:
 							self
 						)
 						if ec.has_aura(ElementalComponent.Element.HYDRO) and ec.has_aura(ElementalComponent.Element.ELECTRO):
-							ec_targets.append(enemy.global_position)
+							_ec_targets_buf.append(enemy.global_position)
 							if ec.can_trigger_immediate_ec():
 								ec_tick_fired = true
 								ReactionResolver.process_electro_charged_tick(enemy, ec)
 				EnemySpatialGrid.release_query_buffer(water_buf)
-			for t_pos in ec_targets:
+			for t_pos in _ec_targets_buf:
 				var local_end := to_local(t_pos)
 				var seg_dir := local_end.normalized() if local_end.length_squared() > 0.01 else Vector2.RIGHT
 				var perp := Vector2(-seg_dir.y, seg_dir.x)
 				var p1 := local_end * 0.33 + perp * randf_range(-14.0, 14.0)
 				var p2 := local_end * 0.67 + perp * randf_range(-14.0, 14.0)
 				_arc_lines.append(PackedVector2Array([Vector2.ZERO, p1, p2, local_end]))
-			if ec_tick_fired and not ec_targets.is_empty() and is_inside_tree() and VFXManager != null and VFXManager.can_spawn_fractal_arc():
-				var arc_origin := ec_targets[0]
+			if ec_tick_fired and not _ec_targets_buf.is_empty() and is_inside_tree() and VFXManager != null and VFXManager.can_spawn_fractal_arc():
+				var arc_origin := _ec_targets_buf[0]
 				var ang := randf_range(0.0, TAU)
 				var p_from := arc_origin + Vector2.from_angle(ang) * randf_range(6.0, 16.0)
 				var p_to := arc_origin + Vector2.from_angle(ang + randf_range(0.8, 2.2)) * randf_range(22.0, 44.0)
@@ -313,16 +395,16 @@ func _execute_tick() -> void:
 						ec = enemy.get_node_or_null("ElementalComponent") as ElementalComponent
 
 					if ec != null:
-						var res := ec.apply_element(
+						var fast_res := ec.apply_element_fast(
 							ElementalComponent.Element.ANEMO,
 							ElementalComponent.GAUGE_WEAK,
 							"wind_swirl",
 							true,
 							self
 						)
-						if bool(res.get("applied", false)):
+						if fast_res >= 0:
 							swirled_any = true
-							var inf := int(res.get("infused_element", ElementalComponent.Element.NONE))
+							var inf := ElementalComponent.unpack_infused_element(fast_res)
 							if inf != ElementalComponent.Element.NONE:
 								_infused_element = _pick_higher_priority(_infused_element, inf)
 				EnemySpatialGrid.release_query_buffer(tornado_buf)
@@ -362,18 +444,19 @@ func _refresh_tornado_infusion(tree: SceneTree, r_sq: float) -> void:
 		if found_pyro:
 			return
 
-	for p_node in tree.get_nodes_in_group("pylons"):
-		var pylon := p_node as Node2D
-		if pylon == null or not is_instance_valid(pylon):
-			continue
-		if pylon.global_position.distance_squared_to(global_position) > r_sq:
-			continue
-		var p_elem := (pylon as ElementalPylon).element if pylon is ElementalPylon else int(pylon.get("element"))
-		if p_elem > ElementalComponent.Element.NONE and p_elem < ElementalComponent.ELEMENT_COUNT:
-			present_mask |= (1 << p_elem)
-			if p_elem == ElementalComponent.Element.PYRO:
-				_infused_element = _pick_higher_priority(_infused_element, ElementalComponent.Element.PYRO)
-				return
+	if tree.get_node_count_in_group("pylons") > 0:
+		for p_node in tree.get_nodes_in_group("pylons"):
+			var pylon := p_node as Node2D
+			if pylon == null or not is_instance_valid(pylon):
+				continue
+			if pylon.global_position.distance_squared_to(global_position) > r_sq:
+				continue
+			var p_elem := (pylon as ElementalPylon).element if pylon is ElementalPylon else int(pylon.get("element"))
+			if p_elem > ElementalComponent.Element.NONE and p_elem < ElementalComponent.ELEMENT_COUNT:
+				present_mask |= (1 << p_elem)
+				if p_elem == ElementalComponent.Element.PYRO:
+					_infused_element = _pick_higher_priority(_infused_element, ElementalComponent.Element.PYRO)
+					return
 
 	for elem in SWIRL_PRIORITY:
 		if (present_mask & (1 << elem)) != 0:
@@ -433,11 +516,14 @@ func _draw() -> void:
 			var light_tint := Color(minf(1.0, tint.r + 0.32), minf(1.0, tint.g + 0.32), minf(1.0, tint.b + 0.32), 1.0)
 			draw_arc(Vector2.ZERO, radius, 0.0, TAU, 48, Color(tint.r, tint.g, tint.b, 0.20 * fade), 1.2, true)
 
-			var layer_scales := [0.35, 0.62, 0.90]
-			var layer_speeds := [6.2, 4.3, 2.8]
+			if _tornado_outer_pts.size() != _TORNADO_ARC_SEGS + 1:
+				_tornado_outer_pts.resize(_TORNADO_ARC_SEGS + 1)
+			if _tornado_core_pts.size() != _TORNADO_ARC_SEGS + 1:
+				_tornado_core_pts.resize(_TORNADO_ARC_SEGS + 1)
+
 			for layer_idx in range(3):
-				var base_r := radius * float(layer_scales[layer_idx])
-				var omega := float(layer_speeds[layer_idx])
+				var base_r := radius * _TORNADO_LAYER_SCALES[layer_idx]
+				var omega := _TORNADO_LAYER_SPEEDS[layer_idx]
 				var base_ang := _elapsed * omega + float(layer_idx) * 2.094
 				var layer_alpha := (0.78 - float(layer_idx) * 0.14) * fade
 				var blade_w := 3.6 - float(layer_idx) * 0.5
@@ -447,15 +533,13 @@ func _draw() -> void:
 
 				for arm in range(2):
 					var start_a := base_ang + float(arm) * PI
-					var segs := 12
-					var outer_pts := PackedVector2Array()
-					var core_pts := PackedVector2Array()
-					for s in range(segs + 1):
-						var u := float(s) / float(segs)
+					for s in range(_TORNADO_ARC_SEGS + 1):
+						var u := float(s) / float(_TORNADO_ARC_SEGS)
 						var a := start_a + u * (PI * 0.88)
 						var r_u := base_r * (0.90 + 0.16 * u)
-						outer_pts.append(Vector2.from_angle(a) * r_u)
-						core_pts.append(Vector2.from_angle(a) * (r_u * 0.96))
-					draw_polyline(outer_pts, ink_col, blade_w + 2.0, true)
-					draw_polyline(outer_pts, main_col, blade_w, true)
-					draw_polyline(core_pts, core_col, maxf(1.0, blade_w * 0.42), true)
+						var dir_v := Vector2.from_angle(a)
+						_tornado_outer_pts[s] = dir_v * r_u
+						_tornado_core_pts[s] = dir_v * (r_u * 0.96)
+					draw_polyline(_tornado_outer_pts, ink_col, blade_w + 2.0, true)
+					draw_polyline(_tornado_outer_pts, main_col, blade_w, true)
+					draw_polyline(_tornado_core_pts, core_col, maxf(1.0, blade_w * 0.42), true)

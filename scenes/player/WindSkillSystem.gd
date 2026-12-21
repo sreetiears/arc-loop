@@ -2,7 +2,7 @@ class_name WindSkillSystem
 extends Node2D
 ## 全键盘风场主动技（E/L）：短按 ±30° 智能微吸附瞬发；按住慢放 + 锁定移动 + WASD/方向键调角松手发射。
 
-const WIND_FIELD_SCENE_PATH: String = "res://scenes/world/WindField.tscn"
+const WIND_FIELD_SCENE: PackedScene = preload("res://scenes/world/WindField.tscn")
 
 @export var cooldown: float = 4.0
 @export var travel_distance: float = 320.0
@@ -256,39 +256,51 @@ func compute_smart_snap_dir(base_dir: Vector2) -> Vector2:
 				best_dist_sq = dist_sq
 				best_dir = delta_vec.normalized()
 
-	for candidate in tree.get_nodes_in_group("pylons"):
-		var node := candidate as Node2D
-		if node == null or not is_instance_valid(node):
-			continue
-		var delta_vec := node.global_position - player_pos
-		var dist_sq := delta_vec.length_squared()
-		if dist_sq < 4.0 or dist_sq > max_dist_sq:
-			continue
-		var angle_diff := absf(dir.angle_to(delta_vec.normalized()))
-		if angle_diff <= max_angle_rad and dist_sq < best_dist_sq:
-			best_dist_sq = dist_sq
-			best_dir = delta_vec.normalized()
+	if tree.get_node_count_in_group("pylons") > 0:
+		for candidate in tree.get_nodes_in_group("pylons"):
+			var node := candidate as Node2D
+			if node == null or not is_instance_valid(node):
+				continue
+			var delta_vec := node.global_position - player_pos
+			var dist_sq := delta_vec.length_squared()
+			if dist_sq < 4.0 or dist_sq > max_dist_sq:
+				continue
+			var angle_diff := absf(dir.angle_to(delta_vec.normalized()))
+			if angle_diff <= max_angle_rad and dist_sq < best_dist_sq:
+				best_dist_sq = dist_sq
+				best_dir = delta_vec.normalized()
 
 	return best_dir
 
 
 func launch_wind_field(dir: Vector2) -> WindField:
 	var launch_dir := dir.normalized() if dir.length_squared() > 0.001 else Vector2.RIGHT
-	var packed := load(WIND_FIELD_SCENE_PATH) as PackedScene
-	var wind_field: WindField = null
-	if packed != null:
-		wind_field = packed.instantiate() as WindField
-	if wind_field == null:
-		wind_field = WindField.new()
-
 	var host := _resolve_spawn_host()
 	if host == null:
-		wind_field.queue_free()
 		return null
+
+	var wind_field: WindField = null
+	var tree := get_tree()
+	var scene: Node = tree.current_scene if tree != null else null
+	if scene != null and is_instance_valid(scene):
+		var pool := scene.get_node_or_null("ObjectPool") as ObjectPool
+		if pool == null:
+			pool = scene.get_node_or_null("_ReactionObjectPool") as ObjectPool
+		if pool != null and is_instance_valid(pool):
+			if not pool.has_pool("wind_field"):
+				pool.register_pool("wind_field", WIND_FIELD_SCENE, 2, scene)
+			wind_field = pool.acquire("wind_field") as WindField
+
+	if wind_field == null:
+		wind_field = WIND_FIELD_SCENE.instantiate() as WindField
+		if wind_field == null:
+			wind_field = WindField.new()
+		host.add_child(wind_field)
+	elif wind_field.get_parent() == null:
+		host.add_child(wind_field)
 
 	_sync_charges()
 	var origin := _get_player_global_position()
-	host.add_child(wind_field)
 	wind_field.setup(origin, launch_dir, travel_distance)
 
 	charges = maxi(0, charges - 1)
