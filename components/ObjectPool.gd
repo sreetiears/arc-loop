@@ -146,7 +146,7 @@ func release(key: String, node: Node) -> void:
 			if idx != last_idx:
 				var tail_node := active_arr[last_idx] as Node
 				active_arr[idx] = tail_node
-				if tail_node != null:
+				if tail_node != null and is_instance_valid(tail_node):
 					active_idx[tail_node.get_instance_id()] = idx
 			active_arr.pop_back()
 		active_idx.erase(nid)
