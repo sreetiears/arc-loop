@@ -2,6 +2,7 @@ extends Node
 ## 双桩共鸣通道管理器：无序规范化查表（零 if-else 嵌套）、同属性直连双端 +1 充能与通道生命周期清理。
 
 const BRIDGE_SCENE_PATH: String = "res://scenes/world/PylonBridge.tscn"
+const BRIDGE_SCENE: PackedScene = preload("res://scenes/world/PylonBridge.tscn")
 
 const RECIPES: Dictionary = {
 	Vector2i(ElementalComponent.Element.PYRO, ElementalComponent.Element.HYDRO): {
@@ -87,6 +88,7 @@ const RECIPES: Dictionary = {
 }
 
 var _active_bridges: Dictionary = {}
+var _prune_keys: Array[Vector2i] = []
 
 
 static func normalize_elements(a: int, b: int) -> Vector2i:
@@ -102,13 +104,16 @@ func get_recipe(elem_a: int, elem_b: int) -> Dictionary:
 
 
 func prune_invalid_bridges() -> void:
-	var to_erase: Array[Vector2i] = []
-	for key in _active_bridges.keys():
+	if _active_bridges.is_empty():
+		return
+	for key in _active_bridges:
 		var bridge := _active_bridges[key] as PylonBridge
 		if not is_instance_valid(bridge) or bridge.is_queued_for_deletion():
-			to_erase.append(key)
-	for key in to_erase:
-		_active_bridges.erase(key)
+			_prune_keys.append(key)
+	if not _prune_keys.is_empty():
+		for key in _prune_keys:
+			_active_bridges.erase(key)
+		_prune_keys.clear()
 
 
 func get_active_bridge_count() -> int:
@@ -138,9 +143,8 @@ func link_pylons(pylon_a: ElementalPylon, pylon_b: ElementalPylon) -> PylonBridg
 		pylon_b.add_charge(1)
 
 	var bridge: PylonBridge = null
-	var packed := load(BRIDGE_SCENE_PATH) as PackedScene
-	if packed != null:
-		bridge = packed.instantiate() as PylonBridge
+	if BRIDGE_SCENE != null:
+		bridge = BRIDGE_SCENE.instantiate() as PylonBridge
 	if bridge == null:
 		bridge = PylonBridge.new()
 

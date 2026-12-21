@@ -8,6 +8,10 @@ var _active_popups: Array[DamagePopup] = []
 var _popup_frame_id: int = -1
 var _frame_dmg_popups: Dictionary = {}
 var _frame_reaction_cells: Dictionary = {}
+var _reaction_id_map: Dictionary = {}
+var _next_reaction_id_code: int = 1
+var _cached_room: Node2D = null
+var _cached_pool: ObjectPool = null
 
 
 func _reset_popup_frame_cache_if_needed() -> void:
@@ -26,6 +30,8 @@ func clear() -> void:
 	_frame_dmg_popups.clear()
 	_frame_reaction_cells.clear()
 	_popup_frame_id = -1
+	_cached_room = null
+	_cached_pool = null
 
 
 func _on_popup_finished(popup: DamagePopup) -> void:
@@ -50,25 +56,30 @@ func register_active_popup(room: Node2D, popup: DamagePopup) -> void:
 		):
 			_active_popups[write_idx] = p
 			write_idx += 1
-	if write_idx < _active_popups.size():
-		_active_popups.resize(write_idx)
-
-	while _active_popups.size() >= MAX_ACTIVE_POPUPS:
-		var oldest := _active_popups.pop_front() as DamagePopup
-		if oldest == null or not is_instance_valid(oldest) or oldest.is_queued_for_deletion():
-			continue
-		oldest.on_finished = Callable()
-		if oldest.has_meta("_frame_dmg_key"):
-			var old_key: Variant = oldest.get_meta("_frame_dmg_key")
-			if _frame_dmg_popups.get(old_key, null) == oldest:
-				_frame_dmg_popups.erase(old_key)
-			oldest.remove_meta("_frame_dmg_key")
-		if oldest.has_meta("_pool_owner") and oldest.has_meta("_pool_key"):
-			var pool := oldest.get_meta("_pool_owner") as ObjectPool
-			if pool != null and is_instance_valid(pool):
-				pool.release(str(oldest.get_meta("_pool_key")), oldest)
+	if write_idx >= MAX_ACTIVE_POPUPS:
+		var evict_count := write_idx - MAX_ACTIVE_POPUPS + 1
+		for i in range(evict_count):
+			var oldest := _active_popups[i]
+			if oldest == null or not is_instance_valid(oldest) or oldest.is_queued_for_deletion():
 				continue
-		oldest.queue_free()
+			oldest.on_finished = Callable()
+			if oldest.has_meta("_frame_dmg_key"):
+				var old_key: Variant = oldest.get_meta("_frame_dmg_key")
+				if _frame_dmg_popups.get(old_key, null) == oldest:
+					_frame_dmg_popups.erase(old_key)
+				oldest.remove_meta("_frame_dmg_key")
+			if oldest.has_meta("_pool_owner") and oldest.has_meta("_pool_key"):
+				var pool := oldest.get_meta("_pool_owner") as ObjectPool
+				if pool != null and is_instance_valid(pool):
+					pool.release(str(oldest.get_meta("_pool_key")), oldest)
+					continue
+			oldest.queue_free()
+		var keep_count := write_idx - evict_count
+		for i in range(keep_count):
+			_active_popups[i] = _active_popups[evict_count + i]
+		_active_popups.resize(keep_count)
+	elif write_idx < _active_popups.size():
+		_active_popups.resize(write_idx)
 
 	if popup.has_meta("_frame_dmg_key"):
 		popup.remove_meta("_frame_dmg_key")
@@ -85,9 +96,11 @@ static func _make_damage_popup_key(world_pos: Vector2, is_crit: bool, is_lunar: 
 
 
 func acquire_popup(room: Node2D) -> DamagePopup:
-	var pool := room.get("object_pool") as ObjectPool
-	if pool != null:
-		var p := pool.acquire("damage_popup") as DamagePopup
+	if room != _cached_room or _cached_pool == null or not is_instance_valid(_cached_pool):
+		_cached_room = room
+		_cached_pool = room.get("object_pool") as ObjectPool
+	if _cached_pool != null:
+		var p := _cached_pool.acquire("damage_popup") as DamagePopup
 		if p != null:
 			return p
 	var fallback := DamagePopup.new()
@@ -104,8 +117,8 @@ func on_enemy_damaged(room: Node2D, world_pos: Vector2, amount: float, is_lightn
 			existing != null
 			and is_instance_valid(existing)
 			and not existing.is_queued_for_deletion()
-			and existing.is_inside_tree()
 			and existing.visible
+			and existing.is_inside_tree()
 			and not bool(existing.get_meta("_pool_is_pooled", false))
 		):
 			existing.add_coalesced_damage(amount, is_lightning, icd_applied)
@@ -123,7 +136,12 @@ func on_reaction_triggered(room: Node2D, world_pos: Vector2, reaction_id: String
 	_reset_popup_frame_cache_if_needed()
 	var cx: int = floori(world_pos.x / POPUP_COALESCE_CELL_SIZE)
 	var cy: int = floori(world_pos.y / POPUP_COALESCE_CELL_SIZE)
-	var r_key: String = "%d:%d:%s" % [cx, cy, reaction_id]
+	var rid_code: int = int(_reaction_id_map.get(reaction_id, 0))
+	if rid_code == 0:
+		rid_code = _next_reaction_id_code
+		_next_reaction_id_code += 1
+		_reaction_id_map[reaction_id] = rid_code
+	var r_key := Vector3i(cx, cy, rid_code)
 	if _frame_reaction_cells.has(r_key):
 		return
 	_frame_reaction_cells[r_key] = true
@@ -143,8 +161,8 @@ func on_lunar_bolt_struck(room: Node2D, world_pos: Vector2, damage: float, is_cr
 			existing != null
 			and is_instance_valid(existing)
 			and not existing.is_queued_for_deletion()
-			and existing.is_inside_tree()
 			and existing.visible
+			and existing.is_inside_tree()
 			and not bool(existing.get_meta("_pool_is_pooled", false))
 		):
 			existing.add_coalesced_damage(damage, false, false)

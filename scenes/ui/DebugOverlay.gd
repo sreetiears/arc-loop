@@ -3,6 +3,18 @@ extends CanvasLayer
 ## Stage 1/2 调试与战术 HUD：数学调试面板（F3 显隐）、常驻技能栏（装填元素/Q/E/Shift/God/Pause）及全键位提示。
 
 const UI := preload("res://scenes/ui/UITheme.gd")
+const _SLOT_ELEM_IDS: Array[int] = [
+	ElementalComponent.Element.PYRO,
+	ElementalComponent.Element.HYDRO,
+	ElementalComponent.Element.CRYO,
+	ElementalComponent.Element.DENDRO,
+]
+const _SLOT_ELEM_LABELS: Array[String] = [
+	"[1]火",
+	"[2]水",
+	"[3]冰",
+	"[4]草",
+]
 
 var _panel: PanelContainer
 var _info_label: Label
@@ -24,6 +36,16 @@ var _loaded_element: int = ElementalComponent.Element.PYRO
 var _reaction_count: int = 0
 var _last_reaction_name: String = "无"
 var _lunar_count: int = 0
+var _cached_player: Node = null
+var _slot_tokens: Array[String] = ["", "", "", ""]
+var _last_act_inited: bool = false
+var _last_act_elem: int = -999
+var _last_act_q_str: String = ""
+var _last_act_q_active: int = -1
+var _last_act_q_max: int = -1
+var _last_act_e_str: String = ""
+var _last_act_dash_str: String = ""
+var _last_act_god: int = -1
 
 
 func _ready() -> void:
@@ -40,20 +62,33 @@ func _ready() -> void:
 	EventBus.lunar_bolt_struck.connect(_on_lunar_bolt_struck)
 	EventBus.pause_toggled.connect(_on_pause_toggled)
 	EventBus.god_mode_changed.connect(_on_god_mode_changed)
+	visibility_changed.connect(_on_visibility_changed)
 	if GameManager != null:
 		_hold_mode = GameManager.rope_hold_mode
 	_refresh_text()
 
 
-func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action_pressed("toggle_debug"):
+func toggle_debug() -> void:
+	if _panel != null:
 		_panel.visible = not _panel.visible
 		if _panel.visible:
 			_refresh_text()
+
+
+func _on_visibility_changed() -> void:
+	if visible and _panel != null and _panel.visible:
+		_refresh_text()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("toggle_debug"):
+		toggle_debug()
 		get_viewport().set_input_as_handled()
 
 
 func _process(_delta: float) -> void:
+	if not visible:
+		return
 	_refresh_text()
 
 
@@ -185,51 +220,45 @@ func _on_god_mode_changed(_enabled: bool) -> void:
 
 
 func _refresh_text() -> void:
-	if _info_label == null:
+	if not visible or _info_label == null:
 		return
 
-	var bridge_count := PylonLinkManager.get_active_bridge_count()
-	var mode_str := "按住出线 (Hold)" if _hold_mode else "常驻拖线 (Auto)"
-	var gap_str := "%.1f px" % _min_gap if _min_gap >= 0.0 else "--"
-	var god_str := "ON" if GameManager.god_mode else "OFF"
-	var pause_str := "PAUSED" if GameManager.is_paused else "RUN"
 	var tree := get_tree()
-	var vfx_line := "VFX池 -> 未挂载 VFXManager"
-	var vfx_mgr: Node = tree.root.get_node_or_null("VFXManager") if (tree != null and tree.root != null) else null
-	if vfx_mgr != null and vfx_mgr.has_method("get_debug_stats"):
-		var vfx_stats: Dictionary = vfx_mgr.call("get_debug_stats")
-		vfx_line = "VFX池 -> FX: %d (峰值 %d) | Decal: %d/24 (峰值 %d) | Shard: %d/96 (峰值 %d) | Ring: %d/18" % [
-			int(vfx_stats.get("active_fx", 0)),
-			int(vfx_stats.get("peak_fx", 0)),
-			int(vfx_stats.get("active_decals", 0)),
-			int(vfx_stats.get("peak_decals", 0)),
-			int(vfx_stats.get("active_shards", 0)),
-			int(vfx_stats.get("peak_shards", 0)),
-			int(vfx_stats.get("active_burst_rings", 0)),
-		]
+	var god_str := "ON" if GameManager.god_mode else "OFF"
+	if _panel != null and _panel.visible:
+		var bridge_count := PylonLinkManager.get_active_bridge_count()
+		var mode_str := "按住出线 (Hold)" if _hold_mode else "常驻拖线 (Auto)"
+		var gap_str := "%.1f px" % _min_gap if _min_gap >= 0.0 else "--"
+		var pause_str := "PAUSED" if GameManager.is_paused else "RUN"
+		var vfx_line := "VFX池 -> 未挂载 VFXManager"
+		var vfx_mgr: Node = tree.root.get_node_or_null("VFXManager") if (tree != null and tree.root != null) else null
+		if vfx_mgr != null and vfx_mgr.has_method("get_debug_stats"):
+			var vfx_stats: Dictionary = vfx_mgr.call("get_debug_stats")
+			vfx_line = "VFX池 -> FX: %d (峰值 %d) | Decal: %d/24 (峰值 %d) | Shard: %d/96 (峰值 %d) | Ring: %d/18" % [
+				int(vfx_stats.get("active_fx", 0)),
+				int(vfx_stats.get("peak_fx", 0)),
+				int(vfx_stats.get("active_decals", 0)),
+				int(vfx_stats.get("peak_decals", 0)),
+				int(vfx_stats.get("active_shards", 0)),
+				int(vfx_stats.get("peak_shards", 0)),
+				int(vfx_stats.get("active_burst_rings", 0)),
+			]
 
-	_info_label.text = (
-		"【Stage 1/2 雷绳与元素白盒调试面板】  FPS: %d  |  击杀: %d  |  状态: %s\n" % [Engine.get_frames_per_second(), _kill_count, pause_str]
-		+ "出线模式: %s (按 T 切换)   |   判定点: %d / %d\n" % [mode_str, _node_count, _max_nodes]
-		+ "实时累计转向角: %.1f° (准闭合阈值 ≥250°)   |   最小缺口: %s (≤90px)\n" % [_turning_deg, gap_str]
-		+ "最近一次闭环: %s\n" % _last_loop_summary
-		+ "共鸣通道: %d   |   元素反应: %d (最近: %s)   |   月感电: %d   |   God Mode [F2]: %s\n" % [
-			bridge_count, _reaction_count, _last_reaction_name, _lunar_count, god_str
-		]
-		+ vfx_line
-	)
+		_info_label.text = (
+			"【Stage 1/2 雷绳与元素白盒调试面板】  FPS: %d  |  击杀: %d  |  状态: %s\n" % [Engine.get_frames_per_second(), _kill_count, pause_str]
+			+ "出线模式: %s (按 T 切换)   |   判定点: %d / %d\n" % [mode_str, _node_count, _max_nodes]
+			+ "实时累计转向角: %.1f° (准闭合阈值 ≥250°)   |   最小缺口: %s (≤90px)\n" % [_turning_deg, gap_str]
+			+ "最近一次闭环: %s\n" % _last_loop_summary
+			+ "共鸣通道: %d   |   元素反应: %d (最近: %s)   |   月感电: %d   |   God Mode [F2]: %s\n" % [
+				bridge_count, _reaction_count, _last_reaction_name, _lunar_count, god_str
+			]
+			+ vfx_line
+		)
 
-	if _pause_banner != null:
+	if _pause_banner != null and _pause_banner.visible != GameManager.is_paused:
 		_pause_banner.visible = GameManager.is_paused
 
 	if _action_label != null:
-		var slot_tokens: Array[String] = []
-		var slot_elems := [
-			[ElementalComponent.Element.PYRO, "[1]火"],
-			[ElementalComponent.Element.HYDRO, "[2]水"],
-			[ElementalComponent.Element.CRYO, "[3]冰"],
-			[ElementalComponent.Element.DENDRO, "[4]草"],
-		]
 		var active_elem := _loaded_element
 		var q_cd := 0.0
 		var q_active := 0
@@ -238,7 +267,9 @@ func _refresh_text() -> void:
 		var e_aiming := false
 		var dash_ratio := 0.0
 
-		var player := tree.get_first_node_in_group("player") if tree != null else null
+		if _cached_player == null or not is_instance_valid(_cached_player) or not _cached_player.is_inside_tree():
+			_cached_player = tree.get_first_node_in_group("player") if tree != null else null
+		var player := _cached_player
 		if player != null and is_instance_valid(player):
 			var caster := player.get_node_or_null("PylonCaster") as PylonCaster
 			if caster != null:
@@ -253,20 +284,39 @@ func _refresh_text() -> void:
 			if player.has_method("get_dash_cooldown_ratio"):
 				dash_ratio = float(player.call("get_dash_cooldown_ratio"))
 
-		for item in slot_elems:
-			var elem_id := int(item[0])
-			var label_txt := str(item[1])
-			if elem_id == active_elem:
-				slot_tokens.append("▶%s◀" % label_txt)
-			else:
-				slot_tokens.append(label_txt)
-
 		var q_str := "就绪" if q_cd <= 0.01 else "%.1fs" % q_cd
 		var e_str := "瞄准中" if e_aiming else ("就绪" if e_cd <= 0.01 else "%.1fs" % e_cd)
 		var dash_str := "就绪" if dash_ratio <= 0.01 else "%d%%" % int(round((1.0 - dash_ratio) * 100.0))
+		var god_int := 1 if GameManager.god_mode else 0
 
-		_action_label.text = (
-			"装填元素: %s\n" % "  ".join(slot_tokens)
-			+ "插桩 [Q/U]: %s (%d/%d)   |   风场 [E/L]: %s\n" % [q_str, q_active, q_max, e_str]
-			+ "冲刺 [Shift/K]: %s   |   God Mode [F2]: %s" % [dash_str, god_str]
-		)
+		if (
+			not _last_act_inited
+			or active_elem != _last_act_elem
+			or q_str != _last_act_q_str
+			or q_active != _last_act_q_active
+			or q_max != _last_act_q_max
+			or e_str != _last_act_e_str
+			or dash_str != _last_act_dash_str
+			or god_int != _last_act_god
+		):
+			_last_act_inited = true
+			_last_act_elem = active_elem
+			_last_act_q_str = q_str
+			_last_act_q_active = q_active
+			_last_act_q_max = q_max
+			_last_act_e_str = e_str
+			_last_act_dash_str = dash_str
+			_last_act_god = god_int
+
+			for i in range(_SLOT_ELEM_IDS.size()):
+				var label_txt := _SLOT_ELEM_LABELS[i]
+				if _SLOT_ELEM_IDS[i] == active_elem:
+					_slot_tokens[i] = "▶%s◀" % label_txt
+				else:
+					_slot_tokens[i] = label_txt
+
+			_action_label.text = (
+				"装填元素: %s\n" % "  ".join(_slot_tokens)
+				+ "插桩 [Q/U]: %s (%d/%d)   |   风场 [E/L]: %s\n" % [q_str, q_active, q_max, e_str]
+				+ "冲刺 [Shift/K]: %s   |   God Mode [F2]: %s" % [dash_str, god_str]
+			)

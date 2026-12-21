@@ -84,6 +84,23 @@ var _last_audio_muted: int = -1
 var _last_elem_shown: int = -1
 var _last_streak: int = 0
 var _streak_tween: Tween = null
+var _cached_player: Node = null
+var _last_hp_bar_max: float = -1.0
+var _last_hp_bar_val: float = -1.0
+var _last_hp_lag_val: float = -1.0
+var _last_hp_int: int = -1
+var _last_max_hp_int: int = -1
+var _last_god_int: int = -1
+var _last_room_name_shown: String = "\u0000"
+var _last_endless_int: int = -1
+var _last_wave_idx: int = -1
+var _last_total_waves: int = -1
+var _last_wave_boss: int = -1
+var _last_wave_tut: int = -1
+var _last_alive_enemies: int = -1
+var _last_run_kills: int = -1
+var _last_elapsed_sec: int = -1
+var _last_bridge_count: int = -1
 
 var _boss_max_hp: float = 2400.0
 var _boss_current_hp: float = 2400.0
@@ -247,8 +264,10 @@ func _layout_phase_banner() -> void:
 		top_y = hint_top + hint_h + 14.0
 	elif _boss_panel != null and _boss_panel.visible:
 		top_y = _boss_panel.offset_bottom + 14.0
-	_phase_banner.offset_top = top_y
-	_phase_banner.offset_bottom = top_y
+	if not is_equal_approx(_phase_banner.offset_top, top_y):
+		_phase_banner.offset_top = top_y
+	if not is_equal_approx(_phase_banner.offset_bottom, top_y):
+		_phase_banner.offset_bottom = top_y
 
 
 func is_debug_panel_visible() -> bool:
@@ -493,7 +512,9 @@ func _refresh_boss_bar() -> void:
 
 func _refresh_all() -> void:
 	var tree := get_tree()
-	var player := tree.get_first_node_in_group("player") if tree != null else null
+	if _cached_player == null or not is_instance_valid(_cached_player) or not _cached_player.is_inside_tree():
+		_cached_player = tree.get_first_node_in_group("player") if tree != null else null
+	var player := _cached_player
 	if player != null and is_instance_valid(player):
 		if "max_health" in player:
 			_player_max_hp = maxf(1.0, float(player.get("max_health")))
@@ -501,40 +522,82 @@ func _refresh_all() -> void:
 			_player_hp = float(player.get("current_health"))
 
 	if _hp_lag_bar != null:
-		_hp_lag_bar.max_value = _player_max_hp
-		_hp_lag_bar.value = clampf(_hp_lag_value, 0.0, _player_max_hp)
+		if not is_equal_approx(_last_hp_bar_max, _player_max_hp):
+			_hp_lag_bar.max_value = _player_max_hp
+		var lag_clamped := clampf(_hp_lag_value, 0.0, _player_max_hp)
+		if not is_equal_approx(_last_hp_lag_val, lag_clamped):
+			_last_hp_lag_val = lag_clamped
+			_hp_lag_bar.value = lag_clamped
 	if _hp_bar != null:
-		_hp_bar.max_value = _player_max_hp
-		_hp_bar.value = clampf(_player_hp, 0.0, _player_max_hp)
+		if not is_equal_approx(_last_hp_bar_max, _player_max_hp):
+			_hp_bar.max_value = _player_max_hp
+		var hp_clamped := clampf(_player_hp, 0.0, _player_max_hp)
+		if not is_equal_approx(_last_hp_bar_val, hp_clamped):
+			_last_hp_bar_val = hp_clamped
+			_hp_bar.value = hp_clamped
+	_last_hp_bar_max = _player_max_hp
+
 	if _hp_label != null:
-		var god_tag := "  GOD" if GameManager.god_mode else ""
-		_hp_label.text = "%d / %d%s" % [maxi(0, int(round(_player_hp))), int(round(_player_max_hp)), god_tag]
+		var hp_int := maxi(0, int(round(_player_hp)))
+		var max_hp_int := int(round(_player_max_hp))
+		var god_int := 1 if GameManager.god_mode else 0
+		if hp_int != _last_hp_int or max_hp_int != _last_max_hp_int or god_int != _last_god_int:
+			_last_hp_int = hp_int
+			_last_max_hp_int = max_hp_int
+			_last_god_int = god_int
+			var god_tag := "  GOD" if god_int == 1 else ""
+			_hp_label.text = "%d / %d%s" % [hp_int, max_hp_int, god_tag]
 
 	if _room_label != null:
-		var prefix := "无尽 · " if _is_endless else ""
-		_room_label.text = "%s%s" % [prefix, _room_name]
-	if _wave_label != null:
-		if GameManager != null and GameManager.is_tutorial_mode:
-			_wave_label.text = "教学 %d/%d" % [_wave_idx, _total_waves]
-		else:
-			_wave_label.text = "首领战" if _is_boss_room else "第 %d/%d 波" % [_wave_idx, _total_waves]
+		var endless_int := 1 if _is_endless else 0
+		if _room_name != _last_room_name_shown or endless_int != _last_endless_int:
+			_last_room_name_shown = _room_name
+			_last_endless_int = endless_int
+			var prefix := "无尽 · " if _is_endless else ""
+			_room_label.text = "%s%s" % [prefix, _room_name]
 
-	var alive_enemies := 0
-	if tree != null:
-		for n in tree.get_nodes_in_group("enemies"):
-			if n != null and is_instance_valid(n) and n.process_mode != Node.PROCESS_MODE_DISABLED:
-				alive_enemies += 1
+	if _wave_label != null:
+		var tut_int := 1 if (GameManager != null and GameManager.is_tutorial_mode) else 0
+		var boss_int := 1 if _is_boss_room else 0
+		if _wave_idx != _last_wave_idx or _total_waves != _last_total_waves or boss_int != _last_wave_boss or tut_int != _last_wave_tut:
+			_last_wave_idx = _wave_idx
+			_last_total_waves = _total_waves
+			_last_wave_boss = boss_int
+			_last_wave_tut = tut_int
+			if tut_int == 1:
+				_wave_label.text = "教学 %d/%d" % [_wave_idx, _total_waves]
+			else:
+				_wave_label.text = "首领战" if _is_boss_room else "第 %d/%d 波" % [_wave_idx, _total_waves]
+
 	if _enemy_label != null:
-		_enemy_label.text = "剩余 %d  ·  击杀 %d  ·  %s" % [alive_enemies, GameManager.run_kills, UI.fmt_time(GameManager.run_elapsed_sec)]
+		var alive_enemies := 0
+		if EnemySpatialGrid != null:
+			alive_enemies = EnemySpatialGrid.get_active_count()
+		elif tree != null:
+			for n in tree.get_nodes_in_group("enemies"):
+				if n != null and is_instance_valid(n) and n.process_mode != Node.PROCESS_MODE_DISABLED:
+					alive_enemies += 1
+		var cur_kills := GameManager.run_kills
+		var cur_sec := maxi(0, int(GameManager.run_elapsed_sec))
+		if alive_enemies != _last_alive_enemies or cur_kills != _last_run_kills or cur_sec != _last_elapsed_sec:
+			_last_alive_enemies = alive_enemies
+			_last_run_kills = cur_kills
+			_last_elapsed_sec = cur_sec
+			_enemy_label.text = "剩余 %d  ·  击杀 %d  ·  %s" % [alive_enemies, cur_kills, UI.fmt_time(float(cur_sec))]
 
 	var bridge_count := PylonLinkManager.get_active_bridge_count()
-	if _bridge_label != null:
-		_bridge_label.visible = bridge_count > 0
-		if bridge_count > 0:
+	if _bridge_label != null and bridge_count != _last_bridge_count:
+		_last_bridge_count = bridge_count
+		var show_bridge := bridge_count > 0
+		if _bridge_label.visible != show_bridge:
+			_bridge_label.visible = show_bridge
+		if show_bridge:
 			_bridge_label.text = "激活通道: %d" % bridge_count
 
 	if _hint_banner != null and _boss_panel != null:
-		_hint_banner.offset_top = 92.0 if _boss_panel.visible else 18.0
+		var target_hint_top := 92.0 if _boss_panel.visible else 18.0
+		if not is_equal_approx(_hint_banner.offset_top, target_hint_top):
+			_hint_banner.offset_top = target_hint_top
 	if _phase_banner != null and _phase_banner.visible:
 		_layout_phase_banner()
 

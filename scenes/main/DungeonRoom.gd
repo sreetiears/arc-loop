@@ -6,7 +6,17 @@ const ENEMY_PROJECTILE_PATH: String = "res://scenes/enemies/EnemyProjectile.tscn
 const DAMAGE_POPUP_SCRIPT_PATH: String = "res://scenes/world/DamagePopup.gd"
 const GRASS_SEED_SCENE_PATH: String = "res://scenes/world/GrassSeed.tscn"
 const BOUNCING_FIREBALL_SCENE_PATH: String = "res://scenes/world/BouncingFireball.tscn"
+const WIND_FIELD_SCENE_PATH: String = "res://scenes/world/WindField.tscn"
+const HAZARD_ZONE_SCENE_PATH: String = "res://scenes/world/ElementalHazardZone.tscn"
 const GRID_SHADER_PATH: String = "res://shaders/grid_bg.gdshader"
+
+const ENEMY_PROJECTILE_SCENE: PackedScene = preload("res://scenes/enemies/EnemyProjectile.tscn")
+const DAMAGE_POPUP_SCRIPT: GDScript = preload("res://scenes/world/DamagePopup.gd")
+const GRASS_SEED_SCENE: PackedScene = preload("res://scenes/world/GrassSeed.tscn")
+const BOUNCING_FIREBALL_SCENE: PackedScene = preload("res://scenes/world/BouncingFireball.tscn")
+const WIND_FIELD_SCENE: PackedScene = preload("res://scenes/world/WindField.tscn")
+const HAZARD_ZONE_SCENE: PackedScene = preload("res://scenes/world/ElementalHazardZone.tscn")
+const GRID_SHADER: Shader = preload("res://shaders/grid_bg.gdshader")
 
 const DungeonAmbientAtmosphere := preload("res://scenes/main/dungeon/DungeonAmbientAtmosphere.gd")
 const DungeonPopupManager := preload("res://scenes/main/dungeon/DungeonPopupManager.gd")
@@ -55,6 +65,11 @@ var _ambient_dust: Array[Dictionary] = []
 var _ambient_time: float = 0.0
 
 var _popup_mgr := DungeonPopupManager.new()
+var _portal_targets_scratch: Array[Dictionary] = [
+	{"pos": Vector2.ZERO, "color": Color(0.28, 0.85, 1.0, 1.0)},
+	{"pos": Vector2.ZERO, "color": Color(0.45, 0.98, 0.72, 1.0)},
+]
+var _portal_targets_active: Array[Dictionary] = []
 
 
 func _ready() -> void:
@@ -238,18 +253,23 @@ func _setup_object_pools() -> void:
 				prewarm = 4
 			object_pool.register_pool(str(enemy_id), path, prewarm, self)
 
-	if ResourceLoader.exists(ENEMY_PROJECTILE_PATH):
-		object_pool.register_pool("enemy_projectile", ENEMY_PROJECTILE_PATH, 16, self)
+	if ENEMY_PROJECTILE_SCENE != null:
+		object_pool.register_pool("enemy_projectile", ENEMY_PROJECTILE_SCENE, 16, self)
 
-	if ResourceLoader.exists(DAMAGE_POPUP_SCRIPT_PATH):
-		var popup_script := ResourceLoader.load(DAMAGE_POPUP_SCRIPT_PATH)
-		object_pool.register_pool("damage_popup", popup_script, 24, self)
+	if DAMAGE_POPUP_SCRIPT != null:
+		object_pool.register_pool("damage_popup", DAMAGE_POPUP_SCRIPT, 24, self)
 
-	if ResourceLoader.exists(GRASS_SEED_SCENE_PATH):
-		object_pool.register_pool("grass_seed", GRASS_SEED_SCENE_PATH, 8, self)
+	if GRASS_SEED_SCENE != null:
+		object_pool.register_pool("grass_seed", GRASS_SEED_SCENE, 8, self)
 
-	if ResourceLoader.exists(BOUNCING_FIREBALL_SCENE_PATH):
-		object_pool.register_pool("bouncing_fireball", BOUNCING_FIREBALL_SCENE_PATH, 4, self)
+	if BOUNCING_FIREBALL_SCENE != null:
+		object_pool.register_pool("bouncing_fireball", BOUNCING_FIREBALL_SCENE, 4, self)
+
+	if WIND_FIELD_SCENE != null:
+		object_pool.register_pool("wind_field", WIND_FIELD_SCENE, 2, self)
+
+	if HAZARD_ZONE_SCENE != null:
+		object_pool.register_pool("hazard_zone", HAZARD_ZONE_SCENE, 4, self)
 
 
 func _build_walls_and_obstacles() -> void:
@@ -609,12 +629,10 @@ func _setup_grid_backdrop() -> void:
 	_grid_backdrop.color = Color(0.024, 0.036, 0.070, 1.0)
 
 	_grid_material = null
-	if ResourceLoader.exists(GRID_SHADER_PATH):
-		var shader := ResourceLoader.load(GRID_SHADER_PATH) as Shader
-		if shader != null:
-			_grid_material = ShaderMaterial.new()
-			_grid_material.shader = shader
-			_grid_backdrop.material = _grid_material
+	if GRID_SHADER != null:
+		_grid_material = ShaderMaterial.new()
+		_grid_material.shader = GRID_SHADER
+		_grid_backdrop.material = _grid_material
 
 	add_child(_grid_backdrop)
 	move_child(_grid_backdrop, 0)
@@ -749,17 +767,13 @@ func _draw() -> void:
 	var show_guide := room_config != null and room_config.show_floor_guide
 	DungeonArenaBuilder.draw_arena(self, arena_half_size, _obstacle_rects, show_guide, _guide_anim_time)
 	if _room_cleared:
-		var portal_targets: Array[Dictionary] = []
+		_portal_targets_active.clear()
 		if left_portal != null and is_instance_valid(left_portal) and left_portal.visible and left_portal.is_unlocked:
-			portal_targets.append({
-				"pos": left_portal.position,
-				"color": Color(0.28, 0.85, 1.0, 1.0),
-			})
+			_portal_targets_scratch[0]["pos"] = left_portal.position
+			_portal_targets_active.append(_portal_targets_scratch[0])
 		if right_portal != null and is_instance_valid(right_portal) and right_portal.visible and right_portal.is_unlocked:
-			portal_targets.append({
-				"pos": right_portal.position,
-				"color": Color(0.45, 0.98, 0.72, 1.0),
-			})
-		if not portal_targets.is_empty():
+			_portal_targets_scratch[1]["pos"] = right_portal.position
+			_portal_targets_active.append(_portal_targets_scratch[1])
+		if not _portal_targets_active.is_empty():
 			var origin := player.position if (player != null and is_instance_valid(player)) else Vector2(0.0, 80.0)
-			DungeonArenaBuilder.draw_portal_guides(self, origin, portal_targets, _guide_anim_time)
+			DungeonArenaBuilder.draw_portal_guides(self, origin, _portal_targets_active, _guide_anim_time)

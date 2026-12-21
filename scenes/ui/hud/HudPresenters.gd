@@ -3,6 +3,46 @@ extends RefCounted
 
 const UI := preload("res://scenes/ui/UITheme.gd")
 
+var _cached_am: Node = null
+
+var _last_boss_bar_max: float = -1.0
+var _last_boss_bar_val: float = -1.0
+var _last_boss_label_elem: int = -999
+var _last_boss_hp_int: int = -1
+var _last_boss_max_hp_int: int = -1
+
+var _last_rope_inited: bool = false
+var _last_rope_overheat: bool = false
+var _last_rope_cd: float = -1.0
+var _last_rope_nodes: int = -1
+var _last_rope_hold: int = -1
+var _last_rope_mode: int = -1
+var _last_rope_tenth: int = -1
+var _last_rope_status: String = ""
+var _last_rope_corner: String = ""
+
+var _last_dash_ratio: float = -1.0
+
+var _last_q_inited: bool = false
+var _last_q_on_cd: bool = false
+var _last_q_cd: float = -1.0
+var _last_q_active: int = -1
+var _last_q_max: int = -1
+var _last_q_elem: int = -999
+var _last_q_tenth: int = -1
+var _last_q_status: String = ""
+
+var _last_e_inited: bool = false
+var _last_e_on_cd: bool = false
+var _last_e_cd: float = -1.0
+var _last_e_charges: int = -1
+var _last_e_max_charges: int = -1
+var _last_e_aiming: bool = false
+var _last_e_tenth: int = -1
+var _last_e_status: String = ""
+
+var _last_gem_elem: int = -999
+
 
 func refresh_upgrade_badges(hud: CanvasLayer) -> void:
 	var upgrade_row: HFlowContainer = hud._upgrade_row
@@ -29,8 +69,13 @@ func refresh_boss_bar(hud: CanvasLayer) -> void:
 	var boss_shield_elem := int(hud._boss_shield_elem)
 
 	if boss_hp_bar != null:
-		boss_hp_bar.max_value = boss_max_hp
-		boss_hp_bar.value = clampf(boss_current_hp, 0.0, boss_max_hp)
+		if not is_equal_approx(_last_boss_bar_max, boss_max_hp):
+			_last_boss_bar_max = boss_max_hp
+			boss_hp_bar.max_value = boss_max_hp
+		var boss_clamped := clampf(boss_current_hp, 0.0, boss_max_hp)
+		if not is_equal_approx(_last_boss_bar_val, boss_clamped):
+			_last_boss_bar_val = boss_clamped
+			boss_hp_bar.value = boss_clamped
 
 	if boss_shield_elem != int(hud._boss_fill_elem):
 		hud._boss_fill_elem = boss_shield_elem
@@ -52,19 +97,31 @@ func refresh_boss_bar(hud: CanvasLayer) -> void:
 				boss_frame.add_theme_stylebox_override("panel", UI.bar_frame_style(UI.HP_BACK))
 
 	if boss_shield_label != null:
+		var elem_changed := boss_shield_elem != _last_boss_label_elem
 		if boss_shield_elem != ElementalComponent.Element.NONE:
-			var elem_name := ElementalComponent.get_element_name(boss_shield_elem)
-			boss_shield_label.text = "%s盾 · 减伤65%% · 元素反应或 PERFECT 落雷破盾" % elem_name
-			boss_shield_label.add_theme_font_size_override("font_size", 12)
-			boss_shield_label.add_theme_color_override("font_color", ElementalComponent.get_element_color(boss_shield_elem))
+			if elem_changed:
+				_last_boss_label_elem = boss_shield_elem
+				var elem_name := ElementalComponent.get_element_name(boss_shield_elem)
+				boss_shield_label.text = "%s盾 · 减伤65%% · 元素反应或 PERFECT 落雷破盾" % elem_name
+				boss_shield_label.add_theme_font_size_override("font_size", 12)
+				boss_shield_label.add_theme_color_override("font_color", ElementalComponent.get_element_color(boss_shield_elem))
 		else:
-			boss_shield_label.text = "%d / %d" % [maxi(0, int(round(boss_current_hp))), int(round(boss_max_hp))]
-			boss_shield_label.add_theme_font_size_override("font_size", 11)
-			boss_shield_label.add_theme_color_override("font_color", UI.TEXT_DIM)
+			var cur_hp_int := maxi(0, int(round(boss_current_hp)))
+			var max_hp_int := int(round(boss_max_hp))
+			if elem_changed or cur_hp_int != _last_boss_hp_int or max_hp_int != _last_boss_max_hp_int:
+				_last_boss_hp_int = cur_hp_int
+				_last_boss_max_hp_int = max_hp_int
+				boss_shield_label.text = "%d / %d" % [cur_hp_int, max_hp_int]
+			if elem_changed:
+				_last_boss_label_elem = boss_shield_elem
+				boss_shield_label.add_theme_font_size_override("font_size", 11)
+				boss_shield_label.add_theme_color_override("font_color", UI.TEXT_DIM)
 
 
 func refresh_audio_and_streak(hud: CanvasLayer) -> void:
-	var am: Node = hud.call("_get_audio_manager")
+	if _cached_am == null or not is_instance_valid(_cached_am) or not _cached_am.is_inside_tree():
+		_cached_am = hud.call("_get_audio_manager")
+	var am: Node = _cached_am
 	if am != null and am.has_method("is_muted"):
 		hud._is_audio_muted = bool(am.call("is_muted"))
 
@@ -84,8 +141,10 @@ func refresh_audio_and_streak(hud: CanvasLayer) -> void:
 		streak = int(am.call("get_kill_streak"))
 	var kill_streak_label: Label = hud._kill_streak_label
 	if kill_streak_label != null:
-		kill_streak_label.visible = streak >= 2
-		if streak >= 2:
+		var show_streak := streak >= 2
+		if kill_streak_label.visible != show_streak:
+			kill_streak_label.visible = show_streak
+		if show_streak:
 			if streak != int(hud._last_streak):
 				kill_streak_label.text = "连杀 ×%d" % streak
 				if streak > int(hud._last_streak):
@@ -145,35 +204,108 @@ func refresh_skill_bar(hud: CanvasLayer, player: Node) -> void:
 		var rope_overheat_timer := float(hud._rope_overheat_timer)
 		var rope_overheat_max := float(hud._rope_overheat_max)
 		var node_count := int(hud._node_count)
-		var hold_mode := bool(hud._hold_mode)
+		var hold_int := 1 if bool(hud._hold_mode) else 0
 		var overheat := rope_overheat_timer > 0.01
 		var rope_cd := (rope_overheat_timer / maxf(0.01, rope_overheat_max)) if overheat else 0.0
-		var rope_status := ("%.1f" % rope_overheat_timer) if overheat else ""
-		var rope_corner := ("%d" % node_count) if node_count > 0 else ("常驻" if not hold_mode else "")
 		var rope_mode := 2 if overheat else (1 if node_count > 0 else 0)
-		hud._slot_rope.call("set_state", rope_cd, rope_status, rope_corner, 0, 0, rope_mode, ElementalComponent.get_element_color(ElementalComponent.Element.ELECTRO))
+		var rope_dirty := (
+			not _last_rope_inited
+			or overheat != _last_rope_overheat
+			or node_count != _last_rope_nodes
+			or hold_int != _last_rope_hold
+			or rope_mode != _last_rope_mode
+			or (overheat and not is_equal_approx(rope_cd, _last_rope_cd))
+		)
+		if rope_dirty:
+			if overheat:
+				var r_tenth := int(round(rope_overheat_timer * 10.0))
+				if not _last_rope_overheat or r_tenth != _last_rope_tenth:
+					_last_rope_tenth = r_tenth
+					_last_rope_status = "%.1f" % rope_overheat_timer
+			else:
+				_last_rope_tenth = -1
+				_last_rope_status = ""
+			if not _last_rope_inited or node_count != _last_rope_nodes or hold_int != _last_rope_hold:
+				_last_rope_corner = ("%d" % node_count) if node_count > 0 else ("常驻" if hold_int == 0 else "")
+			_last_rope_inited = true
+			_last_rope_overheat = overheat
+			_last_rope_cd = rope_cd
+			_last_rope_nodes = node_count
+			_last_rope_hold = hold_int
+			_last_rope_mode = rope_mode
+			hud._slot_rope.call("set_state", rope_cd, _last_rope_status, _last_rope_corner, 0, 0, rope_mode, ElementalComponent.get_element_color(ElementalComponent.Element.ELECTRO))
 
 	if hud._slot_dash != null:
-		hud._slot_dash.call("set_state", dash_ratio, "", "", 0, 0, 0, UI.TEXT)
+		if not is_equal_approx(dash_ratio, _last_dash_ratio):
+			_last_dash_ratio = dash_ratio
+			hud._slot_dash.call("set_state", dash_ratio, "", "", 0, 0, 0, UI.TEXT)
 
 	var elem_col := ElementalComponent.get_element_color(active_elem)
 	if hud._slot_pylon != null:
-		var pylon_cd := (q_cd / q_max_cd) if q_cd > 0.01 else 0.0
-		var pylon_status := ("%.1f" % q_cd) if q_cd > 0.01 else ""
-		hud._slot_pylon.call("set_state", pylon_cd, pylon_status, "", q_active, q_max, 0, elem_col)
+		var q_on_cd := q_cd > 0.01
+		var pylon_cd := (q_cd / q_max_cd) if q_on_cd else 0.0
+		var q_dirty := (
+			not _last_q_inited
+			or q_on_cd != _last_q_on_cd
+			or (q_on_cd and not is_equal_approx(pylon_cd, _last_q_cd))
+			or q_active != _last_q_active
+			or q_max != _last_q_max
+			or active_elem != _last_q_elem
+		)
+		if q_dirty:
+			if q_on_cd:
+				var q_tenth := int(round(q_cd * 10.0))
+				if not _last_q_on_cd or q_tenth != _last_q_tenth:
+					_last_q_tenth = q_tenth
+					_last_q_status = "%.1f" % q_cd
+			else:
+				_last_q_tenth = -1
+				_last_q_status = ""
+			_last_q_inited = true
+			_last_q_on_cd = q_on_cd
+			_last_q_cd = pylon_cd
+			_last_q_active = q_active
+			_last_q_max = q_max
+			_last_q_elem = active_elem
+			hud._slot_pylon.call("set_state", pylon_cd, _last_q_status, "", q_active, q_max, 0, elem_col)
 
 	if hud._slot_wind != null:
-		var wind_cd := (e_cd / e_max_cd) if (e_charges <= 0 and e_cd > 0.01) else 0.0
-		var wind_status := ("%.1f" % e_cd) if (e_charges <= 0 and e_cd > 0.01) else ""
-		var wind_pips_filled := e_charges if e_max_charges > 1 else 0
-		var wind_pips_total := e_max_charges if e_max_charges > 1 else 0
-		var wind_mode := 1 if e_aiming else 0
-		hud._slot_wind.call("set_state", wind_cd, wind_status, "", wind_pips_filled, wind_pips_total, wind_mode, ElementalComponent.get_element_color(ElementalComponent.Element.ANEMO))
+		var e_on_cd := (e_charges <= 0 and e_cd > 0.01)
+		var wind_cd := (e_cd / e_max_cd) if e_on_cd else 0.0
+		var e_dirty := (
+			not _last_e_inited
+			or e_on_cd != _last_e_on_cd
+			or (e_on_cd and not is_equal_approx(wind_cd, _last_e_cd))
+			or e_charges != _last_e_charges
+			or e_max_charges != _last_e_max_charges
+			or e_aiming != _last_e_aiming
+		)
+		if e_dirty:
+			if e_on_cd:
+				var e_tenth := int(round(e_cd * 10.0))
+				if not _last_e_on_cd or e_tenth != _last_e_tenth:
+					_last_e_tenth = e_tenth
+					_last_e_status = "%.1f" % e_cd
+			else:
+				_last_e_tenth = -1
+				_last_e_status = ""
+			_last_e_inited = true
+			_last_e_on_cd = e_on_cd
+			_last_e_cd = wind_cd
+			_last_e_charges = e_charges
+			_last_e_max_charges = e_max_charges
+			_last_e_aiming = e_aiming
+			var wind_pips_filled := e_charges if e_max_charges > 1 else 0
+			var wind_pips_total := e_max_charges if e_max_charges > 1 else 0
+			var wind_mode := 1 if e_aiming else 0
+			hud._slot_wind.call("set_state", wind_cd, _last_e_status, "", wind_pips_filled, wind_pips_total, wind_mode, ElementalComponent.get_element_color(ElementalComponent.Element.ANEMO))
 
-	for entry in hud._elem_gems:
-		var gem: Control = entry["gem"]
-		if gem != null:
-			gem.call("set_active", int(entry["id"]) == active_elem)
+	if active_elem != _last_gem_elem:
+		_last_gem_elem = active_elem
+		for entry in hud._elem_gems:
+			var gem: Control = entry["gem"]
+			if gem != null:
+				gem.call("set_active", int(entry["id"]) == active_elem)
 
 	if hud._elem_name_label != null and active_elem != int(hud._last_elem_shown):
 		hud._last_elem_shown = active_elem
