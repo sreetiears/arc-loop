@@ -51,6 +51,8 @@ func _run_all() -> void:
 	await _test_p1_hazard_zone_pooling_contracts()
 	await _test_p1_enemy_wall_mask_and_soft_separation()
 	await _test_p1_debug_overlay_and_hud_immediate_populate()
+	await _test_p1_object_pool_external_queue_free_tail()
+	await _test_p1_enemy_boss_and_swarm_soft_separation()
 
 	await _cleanup_current_scene()
 	_reset_global_state(true)
@@ -736,5 +738,159 @@ func _test_p1_debug_overlay_and_hud_immediate_populate() -> void:
 			hud_label.text.contains("ObjectPool ->") and hud_label.text.contains("VFX池 -> FX:"),
 			"P1-DebugUI: HUD 调试面板同帧立即填充 'ObjectPool ->' 与 'VFX池 -> FX:'"
 		)
+
+	await _cleanup_host(host)
+
+
+# ------------------------------------------------------------------------------
+# Gate 2 回归 1: ObjectPool 尾部活跃节点外部 queue_free() 后的乱序归还与统计契约
+# ------------------------------------------------------------------------------
+
+func _test_p1_object_pool_external_queue_free_tail() -> void:
+	print("[P1-PoolFree] 验证 ObjectPool 尾部活跃节点外部 queue_free() 后的乱序 release / release_all...")
+	var host := await _create_host("P1PoolFreeHost")
+	var pool_script := load(OBJECT_POOL_SCRIPT_PATH) as Script
+	var proj_packed := load("res://scenes/enemies/EnemyProjectile.tscn") as PackedScene
+	var pool := pool_script.new() as Node
+	pool.name = "ObjectPool"
+	host.add_child(pool)
+	pool.call("register_pool", "proj", proj_packed, 0, host)
+
+	var items: Array[Node] = []
+	for _i in range(10):
+		items.append(pool.call("acquire", "proj") as Node)
+
+	# 外部 queue_free() 尾节点 items[9] 并等待其真实释放
+	items[9].queue_free()
+	await process_frame
+	_assert(not is_instance_valid(items[9]), "P1-PoolFree: 尾部活跃节点 items[9] 已真实释放")
+
+	# 跨帧乱序 release 早期节点
+	pool.call("release", "proj", items[0])
+	await process_frame
+	pool.call("release", "proj", items[3])
+	await process_frame
+	pool.call("release", "proj", items[6])
+	await process_frame
+
+	var s_mid := (pool.call("get_stats") as Dictionary)["by_key"]["proj"] as Dictionary
+	_assert(
+		int(s_mid["active"]) == 6 and int(s_mid["pooled"]) == 3,
+		"P1-PoolFree: 尾节点外部释放后乱序归还 3 个节点 (expected active=6, pooled=3, got=%s)" % [str(s_mid)]
+	)
+
+	# 归还剩余有效节点
+	for idx in [1, 2, 4, 5, 7, 8]:
+		pool.call("release", "proj", items[idx])
+		await process_frame
+
+	var s_all := (pool.call("get_stats") as Dictionary)["by_key"]["proj"] as Dictionary
+	_assert(
+		int(s_all["active"]) == 0 and int(s_all["pooled"]) == 9,
+		"P1-PoolFree: 其余 9 个有效节点全部归还后 active=0, pooled=9 (got=%s)" % [str(s_all)]
+	)
+
+	# 再次 acquire 并外部释放，随后验证 release_all() 不崩溃
+	var extra := pool.call("acquire", "proj") as Node
+	var keep := pool.call("acquire", "proj") as Node
+	keep.queue_free()
+	await process_frame
+	pool.call("release_all", "proj")
+	await process_frame
+	var s_after_rel_all := (pool.call("get_stats") as Dictionary)["by_key"]["proj"] as Dictionary
+	_assert(
+		is_instance_valid(extra) and int(s_after_rel_all["active"]) == 0 and int(s_after_rel_all["pooled"]) == 8,
+		"P1-PoolFree: 含已释放节点时 release_all() 不中断且正确回收有效节点 (got=%s)" % [str(s_after_rel_all)]
+	)
+
+	await _cleanup_host(host)
+
+
+# ------------------------------------------------------------------------------
+# Gate 2 回归 2: BaseEnemy 密集集群 + BossResonantCore + 墙壁边界软分离契约
+# ------------------------------------------------------------------------------
+
+func _test_p1_enemy_boss_and_swarm_soft_separation() -> void:
+	print("[P1-SwarmSep] 验证 30 只 Swarmer + BossResonantCore 临墙集群 30 帧软分离...")
+	var host := await _create_host("P1SwarmSepHost")
+	var swarmer_packed := load(SWARMER_SCENE_PATH) as PackedScene
+	var boss_packed := load("res://scenes/enemies/BossResonantCore.tscn") as PackedScene
+
+	var walls := StaticBody2D.new()
+	walls.collision_layer = 1
+	walls.collision_mask = 0
+	host.add_child(walls)
+	var wall_col := CollisionShape2D.new()
+	var wall_shape := RectangleShape2D.new()
+	wall_shape.size = Vector2(40.0, 800.0)
+	wall_col.shape = wall_shape
+	wall_col.position = Vector2(240.0, 0.0) # 左墙面 x = 220.0
+	walls.add_child(wall_col)
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4242
+	var cluster_pos := Vector2(150.0, 0.0)
+	var swarmers: Array[CharacterBody2D] = []
+	for _i in range(30):
+		var s := swarmer_packed.instantiate() as CharacterBody2D
+		s.global_position = cluster_pos + Vector2(rng.randf_range(-4.0, 4.0), rng.randf_range(-4.0, 4.0))
+		host.add_child(s)
+		s.set_physics_process(false)
+		swarmers.append(s)
+
+	var boss := boss_packed.instantiate() as CharacterBody2D
+	boss.global_position = cluster_pos
+	host.add_child(boss)
+	boss.set_physics_process(false)
+	var sm := boss.get_node_or_null("StateMachine")
+	if sm != null:
+		sm.set_physics_process(false)
+
+	var dummy := swarmer_packed.instantiate() as CharacterBody2D
+	dummy.set("is_dummy", true)
+	dummy.global_position = cluster_pos
+	host.add_child(dummy)
+	dummy.set_physics_process(false)
+
+	await physics_frame
+
+	for _step in range(30):
+		for s in swarmers:
+			s.call("apply_movement_and_knockback", Vector2.ZERO)
+		boss.call("apply_movement_and_knockback", Vector2.ZERO)
+		dummy.call("apply_movement_and_knockback", Vector2.ZERO)
+		await physics_frame
+
+	var min_boss_dist := INF
+	var stuck_on_boss := 0
+	var wall_clips := 0
+	for s in swarmers:
+		var d := s.global_position.distance_to(boss.global_position)
+		min_boss_dist = minf(min_boss_dist, d)
+		if d < 10.0:
+			stuck_on_boss += 1
+		var r := float(s.get("hit_radius"))
+		if s.global_position.x > 220.0 - r + 2.0:
+			wall_clips += 1
+
+	var min_pair_dist := INF
+	var overlapping_pairs := 0
+	for i in range(swarmers.size()):
+		for j in range(i + 1, swarmers.size()):
+			var pd := swarmers[i].global_position.distance_to(swarmers[j].global_position)
+			min_pair_dist = minf(min_pair_dist, pd)
+			if pd < 5.0:
+				overlapping_pairs += 1
+
+	_assert(
+		stuck_on_boss == 0 and min_boss_dist > 20.0,
+		"P1-SwarmSep: 30 只 Swarmer 与 BossResonantCore 分离，不内嵌卡死 (min_boss_dist=%.2f, stuck=%d)" % [min_boss_dist, stuck_on_boss]
+	)
+	_assert(
+		overlapping_pairs == 0 and min_pair_dist > 5.0,
+		"P1-SwarmSep: 30 只 Swarmer 彼此充分分离 (min_pair_dist=%.2f, overlapping_pairs=%d)" % [min_pair_dist, overlapping_pairs]
+	)
+	_assert(wall_clips == 0, "P1-SwarmSep: 无敌人穿透 StaticBody2D 墙壁 (wall_clips=%d)" % wall_clips)
+	_assert(dummy.global_position.distance_to(cluster_pos) < 0.01, "P1-SwarmSep: is_dummy 敌人不产生漂移")
 
 	await _cleanup_host(host)
