@@ -87,10 +87,12 @@ func acquire(key: String) -> Node:
 
 	while not pooled_arr.is_empty():
 		var candidate: Variant = pooled_arr.pop_back()
-		if candidate is Node and is_instance_valid(candidate) and not (candidate as Node).is_queued_for_deletion():
-			node = candidate as Node
-			entry["hits"] = int(entry["hits"]) + 1
-			break
+		if candidate != null and is_instance_valid(candidate) and candidate is Node:
+			var cand_node := candidate as Node
+			if not cand_node.is_queued_for_deletion():
+				node = cand_node
+				entry["hits"] = int(entry["hits"]) + 1
+				break
 
 	if node == null:
 		node = _instantiate_node(entry["source"])
@@ -99,8 +101,11 @@ func acquire(key: String) -> Node:
 		entry["misses"] = int(entry["misses"]) + 1
 		_mark_pool_meta(node, key)
 		node.set_meta("_pool_is_pooled", false)
-		var host: Node = entry["parent_host"] as Node
-		if host == null or not is_instance_valid(host):
+		var host_var: Variant = entry["parent_host"]
+		var host: Node = null
+		if host_var != null and is_instance_valid(host_var) and host_var is Node:
+			host = host_var as Node
+		else:
 			host = self
 			entry["parent_host"] = host
 		_attach_node_to_host(node, host)
@@ -140,13 +145,20 @@ func release(key: String, node: Node) -> void:
 
 	var nid := node.get_instance_id()
 	if active_idx.has(nid):
+		while not active_arr.is_empty():
+			var back_var: Variant = active_arr[active_arr.size() - 1]
+			if back_var == null or not is_instance_valid(back_var):
+				active_arr.pop_back()
+			else:
+				break
 		var idx := int(active_idx[nid])
 		var last_idx := active_arr.size() - 1
 		if idx >= 0 and idx <= last_idx:
 			if idx != last_idx:
-				var tail_node := active_arr[last_idx] as Node
-				active_arr[idx] = tail_node
-				if tail_node != null and is_instance_valid(tail_node):
+				var tail_var: Variant = active_arr[last_idx]
+				if tail_var != null and is_instance_valid(tail_var) and tail_var is Node:
+					var tail_node := tail_var as Node
+					active_arr[idx] = tail_node
 					active_idx[tail_node.get_instance_id()] = idx
 			active_arr.pop_back()
 		active_idx.erase(nid)
@@ -179,8 +191,8 @@ func release_all(key: String = "") -> void:
 	var entry: Dictionary = _pools[key]
 	var active_copy: Array = (entry["active"] as Array).duplicate()
 	for item in active_copy:
-		var node := item as Node
-		if node != null and is_instance_valid(node):
+		if item != null and is_instance_valid(item) and item is Node:
+			var node := item as Node
 			release(key, node)
 	(entry["active"] as Array).clear()
 	(entry["active_idx"] as Dictionary).clear()
@@ -200,12 +212,12 @@ func get_stats() -> Dictionary:
 
 		var active_count := 0
 		for n in active_arr:
-			if n != null and is_instance_valid(n) and not (n as Node).is_queued_for_deletion():
+			if n != null and is_instance_valid(n) and n is Node and not (n as Node).is_queued_for_deletion():
 				active_count += 1
 
 		var pooled_count := 0
 		for n in pooled_arr:
-			if n != null and is_instance_valid(n) and not (n as Node).is_queued_for_deletion():
+			if n != null and is_instance_valid(n) and n is Node and not (n as Node).is_queued_for_deletion():
 				pooled_count += 1
 
 		var hits := int(entry["hits"])
