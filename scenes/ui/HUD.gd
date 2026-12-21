@@ -91,7 +91,8 @@ var _last_hp_lag_val: float = -1.0
 var _last_hp_int: int = -1
 var _last_max_hp_int: int = -1
 var _last_god_int: int = -1
-var _last_room_name_shown: String = "\u0000"
+var _room_label_inited: bool = false
+var _last_room_name_shown: String = ""
 var _last_endless_int: int = -1
 var _last_wave_idx: int = -1
 var _last_total_waves: int = -1
@@ -550,7 +551,8 @@ func _refresh_all() -> void:
 
 	if _room_label != null:
 		var endless_int := 1 if _is_endless else 0
-		if _room_name != _last_room_name_shown or endless_int != _last_endless_int:
+		if not _room_label_inited or _room_name != _last_room_name_shown or endless_int != _last_endless_int:
+			_room_label_inited = true
 			_last_room_name_shown = _room_name
 			_last_endless_int = endless_int
 			var prefix := "无尽 · " if _is_endless else ""
