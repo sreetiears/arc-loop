@@ -2,10 +2,44 @@ class_name DamagePopup
 extends Node2D
 ## 轻量级伤害飘字：区分普通电弧、准闭合落雷、ICD 挂雷、月感电专属（-7°/冰蓝描边/暴击星芒底框）与反应提示，支持 ObjectPool 复用与同帧合并更新。
 
+enum _StyleKind {
+	NONE = -1,
+	STANDARD_NORMAL = 0,
+	STANDARD_ICD = 1,
+	STANDARD_LIGHTNING = 2,
+	LUNAR = 3,
+	REACTION = 4,
+}
+
+const _STD_RECT_POS := Vector2(-48.0, -14.0)
+const _STD_RECT_SIZE := Vector2(96.0, 28.0)
+const _LUNAR_RECT_POS := Vector2(-64.0, -16.0)
+const _LUNAR_RECT_SIZE := Vector2(128.0, 32.0)
+const _REACT_RECT_POS := Vector2(-64.0, -14.0)
+const _REACT_RECT_SIZE := Vector2(128.0, 28.0)
+
+const _LIGHTNING_COLOR := Color(0.92, 0.76, 1.0, 1.0)
+const _LIGHTNING_OUTLINE := Color(0.08, 0.04, 0.16, 1.0)
+const _ICD_COLOR := Color(0.55, 0.88, 1.0, 1.0)
+const _ICD_OUTLINE := Color(0.03, 0.06, 0.12, 1.0)
+const _NORMAL_COLOR := Color(0.80, 0.92, 1.0, 0.88)
+const _NORMAL_OUTLINE := Color(0.03, 0.05, 0.09, 0.9)
+const _LUNAR_COLOR := Color(0.95, 0.98, 1.0, 1.0)
+const _LUNAR_OUTLINE := Color(0.24, 0.58, 0.95, 1.0)
+const _REACTION_OUTLINE := Color(0.03, 0.04, 0.08, 0.95)
+const _UNSET_COLOR := Color(-1.0, -1.0, -1.0, -1.0)
+
 var on_finished: Callable = Callable()
 
 var _label: Label = null
 var _crit_frame: Polygon2D = null
+
+var _applied_style_kind: int = _StyleKind.NONE
+var _applied_font_size: int = -1
+var _applied_color: Color = _UNSET_COLOR
+var _applied_outline_color: Color = _UNSET_COLOR
+var _applied_outline_size: int = -1
+var _applied_rect_kind: int = -1
 
 var _is_active: bool = false
 var _elapsed: float = 0.0
@@ -38,6 +72,12 @@ func _ensure_label() -> void:
 	_label = Label.new()
 	_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	add_child(_label)
+	_applied_style_kind = _StyleKind.NONE
+	_applied_font_size = -1
+	_applied_color = _UNSET_COLOR
+	_applied_outline_color = _UNSET_COLOR
+	_applied_outline_size = -1
+	_applied_rect_kind = -1
 
 
 func _free_crit_frame() -> void:
@@ -127,22 +167,71 @@ func _process(delta: float) -> void:
 		modulate.a = 1.0
 
 
+func _apply_label_style(
+	style_kind: int,
+	rect_kind: int,
+	rect_pos: Vector2,
+	rect_size: Vector2,
+	font_size: int,
+	font_color: Color,
+	outline_color: Color,
+	outline_size: int
+) -> void:
+	if _applied_rect_kind != rect_kind:
+		_applied_rect_kind = rect_kind
+		_label.position = rect_pos
+		_label.size = rect_size
+	if _applied_style_kind == style_kind and _applied_font_size == font_size and _applied_color == font_color:
+		return
+	_applied_style_kind = style_kind
+	if _applied_font_size != font_size:
+		_applied_font_size = font_size
+		_label.add_theme_font_size_override("font_size", font_size)
+	if _applied_color != font_color:
+		_applied_color = font_color
+		_label.add_theme_color_override("font_color", font_color)
+	if _applied_outline_color != outline_color:
+		_applied_outline_color = outline_color
+		_label.add_theme_color_override("font_outline_color", outline_color)
+	if _applied_outline_size != outline_size:
+		_applied_outline_size = outline_size
+		_label.add_theme_constant_override("outline_size", outline_size)
+
+
 func _apply_standard_label_style() -> void:
 	if _is_lightning:
-		_label.add_theme_font_size_override("font_size", 22)
-		_label.add_theme_color_override("font_color", Color(0.92, 0.76, 1.0, 1.0))
-		_label.add_theme_color_override("font_outline_color", Color(0.08, 0.04, 0.16, 1.0))
-		_label.add_theme_constant_override("outline_size", 4)
+		_apply_label_style(
+			_StyleKind.STANDARD_LIGHTNING,
+			0,
+			_STD_RECT_POS,
+			_STD_RECT_SIZE,
+			22,
+			_LIGHTNING_COLOR,
+			_LIGHTNING_OUTLINE,
+			4
+		)
 	elif _icd_applied:
-		_label.add_theme_font_size_override("font_size", 16)
-		_label.add_theme_color_override("font_color", Color(0.55, 0.88, 1.0, 1.0))
-		_label.add_theme_color_override("font_outline_color", Color(0.03, 0.06, 0.12, 1.0))
-		_label.add_theme_constant_override("outline_size", 3)
+		_apply_label_style(
+			_StyleKind.STANDARD_ICD,
+			0,
+			_STD_RECT_POS,
+			_STD_RECT_SIZE,
+			16,
+			_ICD_COLOR,
+			_ICD_OUTLINE,
+			3
+		)
 	else:
-		_label.add_theme_font_size_override("font_size", 14)
-		_label.add_theme_color_override("font_color", Color(0.80, 0.92, 1.0, 0.88))
-		_label.add_theme_color_override("font_outline_color", Color(0.03, 0.05, 0.09, 0.9))
-		_label.add_theme_constant_override("outline_size", 3)
+		_apply_label_style(
+			_StyleKind.STANDARD_NORMAL,
+			0,
+			_STD_RECT_POS,
+			_STD_RECT_SIZE,
+			14,
+			_NORMAL_COLOR,
+			_NORMAL_OUTLINE,
+			3
+		)
 
 
 func _refresh_damage_text() -> void:
@@ -174,8 +263,6 @@ func setup(world_pos: Vector2, amount: float, is_lightning: bool, icd_applied: b
 	_is_lunar_crit = false
 
 	_label.visible = true
-	_label.position = Vector2(-48.0, -14.0)
-	_label.size = Vector2(96.0, 28.0)
 	_apply_standard_label_style()
 	_refresh_damage_text()
 
@@ -232,12 +319,16 @@ func setup_lunar(world_pos: Vector2, amount: float, is_crit: bool) -> void:
 		add_child(_crit_frame)
 
 	_label.visible = true
-	_label.position = Vector2(-64.0, -16.0)
-	_label.size = Vector2(128.0, 32.0)
-	_label.add_theme_font_size_override("font_size", 24 if is_crit else 19)
-	_label.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0, 1.0))
-	_label.add_theme_color_override("font_outline_color", Color(0.24, 0.58, 0.95, 1.0))
-	_label.add_theme_constant_override("outline_size", 4)
+	_apply_label_style(
+		_StyleKind.LUNAR,
+		1,
+		_LUNAR_RECT_POS,
+		_LUNAR_RECT_SIZE,
+		24 if is_crit else 19,
+		_LUNAR_COLOR,
+		_LUNAR_OUTLINE,
+		4
+	)
 	_refresh_damage_text()
 
 	_duration = 0.75
@@ -266,12 +357,17 @@ func setup_reaction(world_pos: Vector2, text: String, color: Color) -> void:
 
 	_label.visible = true
 	_label.text = text
-	_label.position = Vector2(-64.0, -14.0)
-	_label.size = Vector2(128.0, 28.0)
-	_label.add_theme_font_size_override("font_size", 15)
-	_label.add_theme_color_override("font_color", Color(minf(color.r, 1.0), minf(color.g, 1.0), minf(color.b, 1.0), color.a))
-	_label.add_theme_color_override("font_outline_color", Color(0.03, 0.04, 0.08, 0.95))
-	_label.add_theme_constant_override("outline_size", 3)
+	var clamped_color := Color(minf(color.r, 1.0), minf(color.g, 1.0), minf(color.b, 1.0), color.a)
+	_apply_label_style(
+		_StyleKind.REACTION,
+		2,
+		_REACT_RECT_POS,
+		_REACT_RECT_SIZE,
+		15,
+		clamped_color,
+		_REACTION_OUTLINE,
+		3
+	)
 
 	_duration = 0.65
 	_fade_start = 0.22
