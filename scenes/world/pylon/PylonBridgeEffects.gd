@@ -230,6 +230,22 @@ func execute_thermal_melt_burst(bridge: Node2D, a: Vector2, b: Vector2, pylon_a:
 		bridge
 	)
 	EventBus.camera_shake_requested.emit(11.0, 0.25)
+	EventBus.impact_hitstop_requested.emit(
+		mid,
+		2,
+		Color(1.0, 0.54, 0.28, 1.0),
+		140.0,
+		Vector2.ZERO
+	)
+	EventBus.cinematic_closeup_requested.emit(
+		mid,
+		1.22,
+		0.26,
+		0.44,
+		1,
+		Color(1.0, 0.54, 0.28, 1.0),
+		"极温融化震爆"
+	)
 	EventBus.hitstop_requested.emit(0.08, 0.05)
 
 	var pa: Node2D = pylon_a if pylon_a != null else (bridge.get("pylon_a") as Node2D)

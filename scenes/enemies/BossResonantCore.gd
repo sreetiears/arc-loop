@@ -283,6 +283,22 @@ func _on_health_changed(current: float, maximum: float) -> void:
 
 func _trigger_phase_2_announcement() -> void:
 	_p2_flash_timer = 0.65
+	EventBus.impact_hitstop_requested.emit(
+		global_position,
+		3,
+		Color(0.92, 0.28, 0.46, 1.0),
+		260.0,
+		Vector2.ZERO
+	)
+	EventBus.cinematic_closeup_requested.emit(
+		global_position,
+		1.26,
+		0.22,
+		0.56,
+		2,
+		Color(0.92, 0.28, 0.46, 1.0),
+		"相位过载 · II"
+	)
 	EventBus.hitstop_requested.emit(0.08, 0.07)
 	EventBus.camera_shake_requested.emit(11.0, 0.30)
 	var vfx_mgr := get_node_or_null("/root/VFXManager")
@@ -398,7 +414,24 @@ func notify_shield_shattered(tag: String = "boss_elemental_shield") -> void:
 	if _shield_shatter_emitted or _is_dying:
 		return
 	_shield_shatter_emitted = true
+	var shield_col := ElementalComponent.get_element_color(shield_element) if shield_element != ElementalComponent.Element.NONE else Color(0.96, 0.80, 0.36, 1.0)
 	EventBus.shield_broken.emit(global_position, self, tag)
+	EventBus.impact_hitstop_requested.emit(
+		global_position,
+		2,
+		shield_col,
+		180.0,
+		Vector2.ZERO
+	)
+	EventBus.cinematic_closeup_requested.emit(
+		global_position,
+		1.28,
+		0.22,
+		0.52,
+		2,
+		shield_col,
+		"护盾击破"
+	)
 	EventBus.hitstop_requested.emit(0.10, 0.05)
 	EventBus.camera_shake_requested.emit(8.5, 0.22)
 

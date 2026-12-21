@@ -4,6 +4,9 @@ extends Node2D
 
 @export var base_lightning_damage: float = 55.0
 
+var enclosed_pylon_count: int = 0
+var _strikes_executed: int = 0
+
 var _polygon: PackedVector2Array = PackedVector2Array()
 var _raw_loop_aabb: Rect2 = Rect2()
 var _loop_aabb: Rect2 = Rect2()
@@ -198,6 +201,8 @@ func _execute_strike() -> void:
 	var enemy_count: int = EnemySpatialGrid.query_aabb_into(_loop_aabb, query_buf) if use_grid else 0
 	var hit_any := false
 	var hit_enemy_count := 0
+	var hit_boss := false
+	var strike_focus_sum := Vector2.ZERO
 	var bolts_spawned := 0
 	var dmg := base_lightning_damage * _multiplier
 
@@ -217,7 +222,10 @@ func _execute_strike() -> void:
 		if _is_point_covered_by_loop(enemy.global_position, enemy_radius + 8.0):
 			hit_any = true
 			hit_enemy_count += 1
+			if enemy_base != null and enemy_base.is_boss:
+				hit_boss = true
 			var enemy_pos := enemy.global_position
+			strike_focus_sum += enemy_pos
 			if enemy_base != null:
 				enemy_base.apply_lightning_strike(dmg, _grade)
 			elif enemy is TestEnemy:
@@ -262,6 +270,44 @@ func _execute_strike() -> void:
 	# 空圈也劈一道质心天雷，保证视觉正反馈不断档
 	if not hit_any:
 		_spawn_bolt_visual(_centroid)
+
+	_strikes_executed += 1
+	var strike_focus := (strike_focus_sum / float(hit_enemy_count)) if hit_enemy_count > 0 else _centroid
+	var loop_radius := maxf(96.0, maxf(_raw_loop_aabb.size.x, _raw_loop_aabb.size.y) * 0.6)
+	if _strikes_executed == 1:
+		if _grade == "PERFECT" and (hit_enemy_count >= 3 or hit_boss or enclosed_pylon_count >= 2):
+			EventBus.impact_hitstop_requested.emit(
+				strike_focus,
+				3,
+				Color(0.86, 0.66, 0.98, 1.0),
+				loop_radius,
+				Vector2.DOWN
+			)
+			EventBus.cinematic_closeup_requested.emit(
+				strike_focus,
+				1.22,
+				0.25,
+				0.45,
+				1,
+				Color(0.86, 0.66, 0.98, 1.0),
+				"PERFECT 雷罚"
+			)
+		elif _grade == "PERFECT" and hit_enemy_count >= 1:
+			EventBus.impact_hitstop_requested.emit(
+				strike_focus,
+				2,
+				Color(0.86, 0.66, 0.98, 1.0),
+				loop_radius,
+				Vector2.DOWN
+			)
+		elif _grade == "GREAT" and hit_enemy_count >= 1:
+			EventBus.impact_hitstop_requested.emit(
+				strike_focus,
+				1,
+				Color(0.42, 0.90, 1.0, 1.0),
+				loop_radius,
+				Vector2.DOWN
+			)
 
 	if _grade == "PERFECT":
 		var vfx := _get_vfx_manager()

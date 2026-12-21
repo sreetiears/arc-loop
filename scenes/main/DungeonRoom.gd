@@ -54,6 +54,10 @@ var _floor_guide_labels: Array[Label] = []
 var _guide_anim_time: float = 0.0
 var _room1_loop_guided: bool = false
 var _pending_entry_heal: float = 0.0
+var _last_kill_pos: Vector2 = Vector2.ZERO
+var _burst_kill_count: int = 0
+var _burst_kill_timer: float = 0.0
+var _burst_kill_emitted: bool = false
 
 var _torch_glow_layer: Node2D = null
 var _ambient_dust_layer: Node2D = null
@@ -94,6 +98,7 @@ func _ready() -> void:
 	_setup_floor_guide_labels()
 
 	EventBus.enemy_damaged.connect(_on_enemy_damaged)
+	EventBus.enemy_killed.connect(_on_enemy_killed)
 	EventBus.reaction_triggered.connect(_on_reaction_triggered)
 	EventBus.lunar_bolt_struck.connect(_on_lunar_bolt_struck)
 	EventBus.camera_shake_requested.connect(_on_camera_shake_requested)
@@ -146,6 +151,13 @@ func _process(delta: float) -> void:
 	var has_p := player != null and is_instance_valid(player)
 	var p_pos := player.global_position if has_p else Vector2.ZERO
 	_camera_director.update(delta, p_pos, has_p)
+
+	if _burst_kill_timer > 0.0:
+		var unscaled_dt := clampf(delta / maxf(Engine.time_scale, 0.02), 0.0, 0.05)
+		_burst_kill_timer = maxf(0.0, _burst_kill_timer - unscaled_dt)
+		if _burst_kill_timer <= 0.0:
+			_burst_kill_count = 0
+			_burst_kill_emitted = false
 
 	if (room_config != null and room_config.show_floor_guide) or _room_cleared:
 		_guide_anim_time += delta
@@ -400,7 +412,8 @@ func _update_waves_and_clear(delta: float) -> void:
 				alive_count = _count_alive_enemies()
 				return
 			elif _current_wave_idx > 0 and alive_count == 0:
-				_early_wave_grace_timer += delta
+				var breath_dt := clampf(delta / maxf(Engine.time_scale, 0.02), 0.0, 0.05)
+				_early_wave_grace_timer += breath_dt
 				if _early_wave_grace_timer >= EARLY_WAVE_BREATH_DELAY:
 					_spawn_next_wave()
 					alive_count = _count_alive_enemies()
@@ -470,6 +483,23 @@ func _on_room_all_enemies_defeated() -> void:
 	if room_config != null and room_config.is_boss_room and not GameManager.is_endless_mode:
 		GameManager.finish_run(true)
 		return
+
+	EventBus.impact_hitstop_requested.emit(
+		_last_kill_pos,
+		3,
+		Color(0.98, 0.84, 0.42, 1.0),
+		200.0,
+		Vector2.ZERO
+	)
+	EventBus.cinematic_closeup_requested.emit(
+		_last_kill_pos,
+		1.30,
+		0.20,
+		0.58,
+		3,
+		Color(0.98, 0.84, 0.42, 1.0),
+		"终结清场"
+	)
 
 	EventBus.room_cleared.emit(GameManager.current_room_index)
 	if left_portal != null:
@@ -582,6 +612,36 @@ func _acquire_popup() -> DamagePopup:
 
 func _on_enemy_damaged(world_pos: Vector2, amount: float, is_lightning: bool, icd_applied: bool) -> void:
 	_popup_mgr.on_enemy_damaged(self, world_pos, amount, is_lightning, icd_applied)
+
+
+func _on_enemy_killed(world_pos: Vector2) -> void:
+	_last_kill_pos = world_pos
+	if _burst_kill_timer > 0.0:
+		_burst_kill_count += 1
+	else:
+		_burst_kill_count = 1
+		_burst_kill_emitted = false
+	_burst_kill_timer = 0.18
+
+	var is_final_boss_room := room_config != null and room_config.is_boss_room and not GameManager.is_endless_mode
+	if _burst_kill_count >= 3 and not _burst_kill_emitted and not is_final_boss_room:
+		_burst_kill_emitted = true
+		EventBus.impact_hitstop_requested.emit(
+			_last_kill_pos,
+			2,
+			Color(0.98, 0.78, 0.36, 1.0),
+			160.0,
+			Vector2.ZERO
+		)
+		EventBus.cinematic_closeup_requested.emit(
+			_last_kill_pos,
+			1.20,
+			0.26,
+			0.40,
+			1,
+			Color(0.98, 0.78, 0.36, 1.0),
+			"连爆清场"
+		)
 
 
 func _on_reaction_triggered(world_pos: Vector2, reaction_id: String, display_name: String, color: Color, _target: Node) -> void:

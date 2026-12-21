@@ -132,6 +132,14 @@ func _pyro_normal(pylon: Node2D) -> void:
 
 	if not pylon.is_inside_tree():
 		return
+	var pyro_normal_tier := 1 if found_count >= 3 else 0
+	EventBus.impact_hitstop_requested.emit(
+		pylon_pos,
+		pyro_normal_tier,
+		Color(1.0, 0.50, 0.18, 1.0),
+		blast_radius + 36.0,
+		Vector2.ZERO
+	)
 	EventBus.reaction_triggered.emit(
 		pylon_pos,
 		"pylon_pyro_normal",
@@ -155,6 +163,22 @@ func _pyro_ultimate(pylon: Node2D) -> void:
 	)
 	if not pylon.is_inside_tree():
 		return
+	EventBus.impact_hitstop_requested.emit(
+		pylon.global_position,
+		3,
+		Color(1.0, 0.52, 0.18, 1.0),
+		PYRO_ULT_RADIUS,
+		Vector2.ZERO
+	)
+	EventBus.cinematic_closeup_requested.emit(
+		pylon.global_position,
+		1.24,
+		0.24,
+		0.48,
+		1,
+		Color(1.0, 0.52, 0.18, 1.0),
+		"核爆超载"
+	)
 	EventBus.hitstop_requested.emit(0.08, 0.06)
 	EventBus.camera_shake_requested.emit(12.0, 0.30)
 	EventBus.reaction_triggered.emit(
@@ -296,6 +320,13 @@ func _hydro_normal(pylon: Node2D) -> void:
 
 func _hydro_ultimate(pylon: Node2D) -> void:
 	var target := _find_lunar_storm_target(pylon)
+	EventBus.impact_hitstop_requested.emit(
+		pylon.global_position,
+		2,
+		Color(0.65, 0.90, 1.0, 1.0),
+		180.0,
+		Vector2.ZERO
+	)
 	EventBus.hitstop_requested.emit(0.08, 0.055)
 	EventBus.camera_shake_requested.emit(8.0, 0.22)
 	EventBus.reaction_triggered.emit(
@@ -389,6 +420,22 @@ func _cryo_ultimate(pylon: Node2D) -> void:
 				hc.apply_elemental_damage(75.0, ElementalComponent.Element.CRYO, false, true, false, false, false, "absolute_zero")
 		EnemySpatialGrid.release_query_buffer(ult_buf)
 
+	EventBus.impact_hitstop_requested.emit(
+		pylon.global_position,
+		2,
+		Color(0.45, 0.92, 1.0, 1.0),
+		220.0,
+		Vector2.ZERO
+	)
+	EventBus.cinematic_closeup_requested.emit(
+		pylon.global_position,
+		1.20,
+		0.28,
+		0.42,
+		1,
+		Color(0.45, 0.92, 1.0, 1.0),
+		"绝对零度"
+	)
 	EventBus.hitstop_requested.emit(0.08, 0.055)
 	EventBus.camera_shake_requested.emit(10.0, 0.25)
 	EventBus.reaction_triggered.emit(
@@ -511,6 +558,22 @@ func _anemo_normal(pylon: Node2D) -> void:
 
 
 func _anemo_ultimate(pylon: Node2D) -> void:
+	EventBus.impact_hitstop_requested.emit(
+		pylon.global_position,
+		2,
+		Color(0.38, 0.95, 0.78, 1.0),
+		220.0,
+		Vector2.ZERO
+	)
+	EventBus.cinematic_closeup_requested.emit(
+		pylon.global_position,
+		1.18,
+		0.30,
+		0.40,
+		1,
+		Color(0.38, 0.95, 0.78, 1.0),
+		"染色风暴"
+	)
 	EventBus.hitstop_requested.emit(0.08, 0.055)
 	EventBus.camera_shake_requested.emit(11.0, 0.30)
 	EventBus.reaction_triggered.emit(

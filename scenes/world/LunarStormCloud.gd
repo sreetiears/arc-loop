@@ -332,6 +332,13 @@ func _execute_lunar_bolt() -> void:
 	_had_impact_draw = true
 	queue_redraw()
 	if is_crit:
+		EventBus.impact_hitstop_requested.emit(
+			impact_pos,
+			1,
+			Color(0.76, 0.88, 1.0, 1.0),
+			96.0,
+			Vector2.DOWN
+		)
 		EventBus.hitstop_requested.emit(0.20, 0.035)
 		EventBus.camera_shake_requested.emit(6.5, 0.16)
 	else:

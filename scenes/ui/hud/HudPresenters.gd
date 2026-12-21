@@ -349,11 +349,32 @@ func refresh_debug_panel(hud: CanvasLayer, tree: SceneTree) -> void:
 				int(vfx_stats.get("active_burst_rings", 0)),
 			]
 
+	var juice_summary := "未挂载 GameManager"
+	if GameManager != null and GameManager.has_method("is_hitstop_active"):
+		var hs_str := "T%d" % int(GameManager.call("get_hitstop_tier")) if bool(GameManager.call("is_hitstop_active")) else "OFF"
+		var cin_str := str(GameManager.call("get_cinematic_label")) if bool(GameManager.call("is_cinematic_active")) else "OFF"
+		if cin_str.is_empty() and bool(GameManager.call("is_cinematic_active")):
+			cin_str = "ON"
+		var cin_cd := float(GameManager.call("get_cinematic_cooldown"))
+		var zoom_mult := 1.0
+		if scene != null and scene.has_method("get_camera_director"):
+			var dir_obj: Variant = scene.call("get_camera_director")
+			if dir_obj != null and dir_obj.has_method("get_effective_zoom_mult"):
+				zoom_mult = float(dir_obj.call("get_effective_zoom_mult"))
+		juice_summary = "TS: %.2f | 卡肉: %s | 特写: %s (CD %.1fs) | 缩放: %.2fx" % [
+			Engine.time_scale,
+			hs_str,
+			cin_str,
+			cin_cd,
+			zoom_mult,
+		]
+
 	debug_label.text = (
 		"【F3 调试与性能面板】 FPS: %d | 节点: %d/%d | God[F2]: %s\n" % [Engine.get_frames_per_second(), int(hud._node_count), int(hud._max_nodes), god_str]
 		+ "转向角: %.1f° | 最小缺口: %s | 圆度 Q: %.3f\n" % [float(hud._turning_deg), gap_str, float(hud._last_circularity)]
 		+ "最近闭环: %s\n" % str(hud._last_loop_summary)
 		+ "通道: %d | 反应: %d (%s) | 月雷: %d\n" % [bridge_count, int(hud._reaction_count), str(hud._last_reaction_name), int(hud._lunar_count)]
 		+ "ObjectPool -> %s\n" % pool_summary
-		+ "VFX池 -> %s" % vfx_summary
+		+ "VFX池 -> %s\n" % vfx_summary
+		+ "打击感 -> %s" % juice_summary
 	)

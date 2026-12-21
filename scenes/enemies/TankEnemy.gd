@@ -95,6 +95,13 @@ func _notify_shield_broken(tag: String) -> void:
 		return
 	_was_shield_cracked = true
 	EventBus.shield_broken.emit(global_position, self, tag)
+	EventBus.impact_hitstop_requested.emit(
+		global_position,
+		1,
+		Color(0.96, 0.80, 0.36, 1.0),
+		92.0,
+		Vector2.ZERO
+	)
 	EventBus.hitstop_requested.emit(0.10, 0.05)
 	EventBus.camera_shake_requested.emit(8.5, 0.22)
 

@@ -262,11 +262,7 @@ func trigger_loop_with_polygon(rope_node: Node2D, loop_poly: PackedVector2Array,
 		interval = 0.50
 		EventBus.hitstop_requested.emit(0.18, 0.04)
 
-	var zone := LightningZone.new()
-	zone.setup(loop_poly, quality, circularity, grade, mult, dur, interval)
-	rope.get_tree().current_scene.add_child(zone)
-
-	# 多桩闭合大阵：收集圈内/边缘 48px 内或本次连过的桩体，>= 2 桩全员 +1 充能并释放混合元素反应波
+	# 多桩闭合大阵：先收集圈内/边缘 48px 内或本次连过的桩体，便于首道落雷感知 enclosed_pylon_count
 	rope._prune_visited_pylons()
 	var enclosed_pylons: Array[ElementalPylon] = []
 	for p in rope._visited_pylons:
@@ -282,6 +278,11 @@ func trigger_loop_with_polygon(rope_node: Node2D, loop_poly: PackedVector2Array,
 				continue
 			if ArcRopeGeometry.is_point_in_or_near_polygon(pylon.global_position, loop_poly, 48.0):
 				enclosed_pylons.append(pylon)
+
+	var zone := LightningZone.new()
+	zone.enclosed_pylon_count = enclosed_pylons.size()
+	zone.setup(loop_poly, quality, circularity, grade, mult, dur, interval)
+	rope.get_tree().current_scene.add_child(zone)
 
 	if enclosed_pylons.size() >= 2:
 		for pylon in enclosed_pylons:

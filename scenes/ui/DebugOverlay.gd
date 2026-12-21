@@ -244,6 +244,27 @@ func _refresh_text() -> void:
 				int(vfx_stats.get("active_burst_rings", 0)),
 			]
 
+		var juice_line := "打击感 -> 未挂载 GameManager"
+		if GameManager != null and GameManager.has_method("is_hitstop_active"):
+			var hs_str := "T%d" % int(GameManager.call("get_hitstop_tier")) if bool(GameManager.call("is_hitstop_active")) else "OFF"
+			var cin_str := str(GameManager.call("get_cinematic_label")) if bool(GameManager.call("is_cinematic_active")) else "OFF"
+			if cin_str.is_empty() and bool(GameManager.call("is_cinematic_active")):
+				cin_str = "ON"
+			var cin_cd := float(GameManager.call("get_cinematic_cooldown"))
+			var zoom_mult := 1.0
+			var cur_scene := tree.current_scene if tree != null else null
+			if cur_scene != null and cur_scene.has_method("get_camera_director"):
+				var dir_obj: Variant = cur_scene.call("get_camera_director")
+				if dir_obj != null and dir_obj.has_method("get_effective_zoom_mult"):
+					zoom_mult = float(dir_obj.call("get_effective_zoom_mult"))
+			juice_line = "打击感 -> TS: %.2f | 卡肉: %s | 特写: %s (CD %.1fs) | 缩放: %.2fx" % [
+				Engine.time_scale,
+				hs_str,
+				cin_str,
+				cin_cd,
+				zoom_mult,
+			]
+
 		_info_label.text = (
 			"【Stage 1/2 雷绳与元素白盒调试面板】  FPS: %d  |  击杀: %d  |  状态: %s\n" % [Engine.get_frames_per_second(), _kill_count, pause_str]
 			+ "出线模式: %s (按 T 切换)   |   判定点: %d / %d\n" % [mode_str, _node_count, _max_nodes]
@@ -252,7 +273,8 @@ func _refresh_text() -> void:
 			+ "共鸣通道: %d   |   元素反应: %d (最近: %s)   |   月感电: %d   |   God Mode [F2]: %s\n" % [
 				bridge_count, _reaction_count, _last_reaction_name, _lunar_count, god_str
 			]
-			+ vfx_line
+			+ vfx_line + "\n"
+			+ juice_line
 		)
 
 	if _pause_banner != null and _pause_banner.visible != GameManager.is_paused:

@@ -156,6 +156,13 @@ func _resolve_reactions_core(
 			ElementalComponent.get_element_color(ElementalComponent.Element.CRYO),
 			target
 		)
+		EventBus.impact_hitstop_requested.emit(
+			target_pos,
+			0,
+			ElementalComponent.get_element_color(ElementalComponent.Element.CRYO),
+			72.0,
+			Vector2.ZERO
+		)
 		reaction_mask |= REACT_SHATTER
 		if out_reactions != null:
 			out_reactions.append("shatter")
@@ -231,6 +238,13 @@ func _resolve_reactions_core(
 			"融化",
 			Color(1.0, 0.48, 0.35, 1.0),
 			target
+		)
+		EventBus.impact_hitstop_requested.emit(
+			target_pos,
+			0,
+			Color(1.0, 0.68, 0.28, 1.0),
+			72.0,
+			Vector2.ZERO
 		)
 		reaction_mask |= REACT_MELT
 		if out_reactions != null:
@@ -485,6 +499,9 @@ func trigger_mixed_polygon_wave(polygon: PackedVector2Array, pylons: Array) -> v
 func _trigger_overload(target: Node, origin: Vector2, source_node: Node) -> void:
 	var r_sq := OVERLOAD_RADIUS * OVERLOAD_RADIUS
 	var hit_target := false
+	var hit_count := 0
+	var hit_boss := false
+	var last_push_dir := Vector2.ZERO
 	var use_grid := EnemySpatialGrid != null
 	var query_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer() if use_grid else ([] as Array[Node2D])
 	var candidates: Array = query_buf if use_grid else _get_enemies()
@@ -505,6 +522,8 @@ func _trigger_overload(target: Node, origin: Vector2, source_node: Node) -> void
 			if enemy_base._is_dying:
 				continue
 			hc = enemy_base.health_comp
+			if enemy_base.is_boss:
+				hit_boss = true
 		else:
 			test_enemy = enemy_node as TestEnemy
 			if test_enemy != null:
@@ -512,6 +531,7 @@ func _trigger_overload(target: Node, origin: Vector2, source_node: Node) -> void
 			else:
 				hc = enemy_node.get_node_or_null("HealthComponent") as HealthComponent
 
+		hit_count += 1
 		if enemy_node == target:
 			hit_target = true
 		if hc != null:
@@ -523,6 +543,7 @@ func _trigger_overload(target: Node, origin: Vector2, source_node: Node) -> void
 			var push_origin := source_pos if (source_node != null and enemy_node == target) else origin
 			var delta_vec := enemy_node.global_position - push_origin
 			var push_dir := delta_vec.normalized() if delta_vec.length_squared() > 0.01 else Vector2.RIGHT
+			last_push_dir = push_dir
 			var impulse := push_dir * 320.0
 			if enemy_base != null:
 				enemy_base.apply_knockback(impulse)
@@ -536,6 +557,9 @@ func _trigger_overload(target: Node, origin: Vector2, source_node: Node) -> void
 
 	if target != null and is_instance_valid(target) and not hit_target:
 		if not (target is BaseEnemy and (target as BaseEnemy)._is_dying):
+			hit_count += 1
+			if target is BaseEnemy and (target as BaseEnemy).is_boss:
+				hit_boss = true
 			var target_hc := _get_health_comp(target)
 			if target_hc != null:
 				target_hc.crack_shield(4.0)
@@ -547,6 +571,14 @@ func _trigger_overload(target: Node, origin: Vector2, source_node: Node) -> void
 		"超载",
 		ElementalComponent.get_element_color(ElementalComponent.Element.PYRO),
 		target
+	)
+	var tier := 1 if (hit_count >= 2 or hit_boss) else 0
+	EventBus.impact_hitstop_requested.emit(
+		origin,
+		tier,
+		Color(1.0, 0.48, 0.16, 1.0),
+		OVERLOAD_RADIUS,
+		last_push_dir
 	)
 
 
