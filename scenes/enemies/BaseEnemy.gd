@@ -488,7 +488,7 @@ func apply_movement_and_knockback(desired_vel: Vector2, respect_element_speed: b
 
 	var sep_vel := Vector2.ZERO
 	if not is_dummy and not is_boss and not _is_dying and EnemySpatialGrid != null:
-		var query_r := hit_radius * 2.2
+		var query_r := maxf(hit_radius * 2.2, hit_radius + EnemySpatialGrid.get_max_hit_radius())
 		var buf := EnemySpatialGrid.acquire_query_buffer()
 		var hit_count := EnemySpatialGrid.query_radius_into(global_position, query_r, buf, self)
 		var max_checks := mini(hit_count, 6)
