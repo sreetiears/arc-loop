@@ -2,7 +2,14 @@ class_name TankEnemy
 extends BaseEnemy
 ## 护盾守卫敌人：黄色粗框方块，自带 70% 护盾减伤；超导/碎冰/超载/融化或 PERFECT 落雷可击碎护盾进入 ShieldBroken。
 
-const DEFAULT_DATA_PATH: String = "res://resources/data/enemies/tank.tres"
+const DEFAULT_DATA: EnemyData = preload("res://resources/data/enemies/tank.tres")
+const FROZEN_FILL_COLOR: Color = Color(0.48, 0.78, 0.92, 0.96)
+const FROZEN_LINE_COLOR: Color = Color(0.28, 0.56, 0.72, 1.0)
+const RIVET_COLOR: Color = Color(0.22, 0.20, 0.25, 1.0)
+const SHIELD_INK_COLOR: Color = Color(0.07, 0.06, 0.09, 1.0)
+const SHIELD_GOLD_COLOR: Color = Color(0.90, 0.74, 0.36, 0.95)
+const CRACKED_BORDER_COLOR: Color = Color(0.45, 0.42, 0.48, 0.75)
+const CRACK_LINE_COLOR: Color = Color(0.14, 0.12, 0.18, 0.92)
 
 
 class AdvanceState extends State:
@@ -22,9 +29,9 @@ class AdvanceState extends State:
 		var desired_vel := Vector2.ZERO
 		if player != null and is_instance_valid(player):
 			var to_player := player.global_position - tank.global_position
-			var dist := to_player.length()
-			if dist > 8.0:
-				desired_vel = (to_player / dist) * tank.move_speed
+			var dist_sq := to_player.length_squared()
+			if dist_sq > 64.0:
+				desired_vel = (to_player / sqrt(dist_sq)) * tank.move_speed
 		tank.apply_movement_and_knockback(desired_vel)
 
 
@@ -45,9 +52,9 @@ class ShieldBrokenState extends State:
 		var desired_vel := Vector2.ZERO
 		if player != null and is_instance_valid(player):
 			var to_player := player.global_position - tank.global_position
-			var dist := to_player.length()
-			if dist > 8.0:
-				desired_vel = (to_player / dist) * (tank.move_speed * 0.85)
+			var dist_sq := to_player.length_squared()
+			if dist_sq > 64.0:
+				desired_vel = (to_player / sqrt(dist_sq)) * (tank.move_speed * 0.85)
 		tank.apply_movement_and_knockback(desired_vel)
 
 
@@ -56,8 +63,8 @@ var _was_shield_cracked: bool = false
 
 func _ensure_components() -> void:
 	super._ensure_components()
-	if enemy_data == null and ResourceLoader.exists(DEFAULT_DATA_PATH):
-		enemy_data = ResourceLoader.load(DEFAULT_DATA_PATH) as EnemyData
+	if enemy_data == null:
+		enemy_data = DEFAULT_DATA
 	if state_machine != null and state_machine.get_node_or_null("Advance") == null:
 		var adv := AdvanceState.new()
 		adv.name = "Advance"
@@ -101,7 +108,7 @@ func _draw_body(canvas: Node2D = self) -> void:
 
 	var fill_col := body_color
 	if frozen:
-		fill_col = Color(0.48, 0.78, 0.92, 0.96)
+		fill_col = FROZEN_FILL_COLOR
 	elif cracked:
 		fill_col = Color(body_color.r * 0.62, body_color.g * 0.60, body_color.b * 0.58, 0.95)
 
@@ -109,23 +116,24 @@ func _draw_body(canvas: Node2D = self) -> void:
 	# 内层石甲斜角块与四角铆钉
 	var inner_rect := Rect2(Vector2(-r * 0.62, -r * 0.62), Vector2(r * 1.24, r * 1.24))
 	canvas.draw_rect(inner_rect, Color(fill_col.r * 0.82, fill_col.g * 0.80, fill_col.b * 0.76, 1.0), true)
-	var line_col := Color(0.28, 0.56, 0.72, 1.0) if frozen else outline_color
+	var line_col := FROZEN_LINE_COLOR if frozen else outline_color
 	canvas.draw_rect(rect, line_col, false, 2.5)
-	var rivet_col := Color(0.22, 0.20, 0.25, 1.0)
-	for sx in [-1.0, 1.0]:
-		for sy in [-1.0, 1.0]:
-			canvas.draw_circle(Vector2(sx * r * 0.76, sy * r * 0.76), 2.2, rivet_col)
+	var rr := r * 0.76
+	canvas.draw_circle(Vector2(-rr, -rr), 2.2, RIVET_COLOR)
+	canvas.draw_circle(Vector2(rr, -rr), 2.2, RIVET_COLOR)
+	canvas.draw_circle(Vector2(-rr, rr), 2.2, RIVET_COLOR)
+	canvas.draw_circle(Vector2(rr, rr), 2.2, RIVET_COLOR)
 
 
 func _draw_combat_overlays() -> void:
 	var cracked := health_comp != null and health_comp.is_shield_cracked()
 	var r := hit_radius
-	var rect := Rect2(Vector2(-r, -r), Vector2(r * 2.0, r * 2.0))
 	if not cracked:
 		var shield_rect := Rect2(Vector2(-r - 3.0, -r - 3.0), Vector2((r + 3.0) * 2.0, (r + 3.0) * 2.0))
-		draw_rect(shield_rect, Color(0.07, 0.06, 0.09, 1.0), false, 4.8)
-		draw_rect(shield_rect, Color(0.90, 0.74, 0.36, 0.95), false, 2.8)
+		draw_rect(shield_rect, SHIELD_INK_COLOR, false, 4.8)
+		draw_rect(shield_rect, SHIELD_GOLD_COLOR, false, 2.8)
 	else:
-		draw_rect(rect, Color(0.45, 0.42, 0.48, 0.75), false, 2.0)
-		draw_line(Vector2(-r, -r), Vector2(r * 0.6, r * 0.6), Color(0.14, 0.12, 0.18, 0.92), 2.5)
-		draw_line(Vector2(r, -r * 0.6), Vector2(-r * 0.5, r), Color(0.14, 0.12, 0.18, 0.92), 2.5)
+		var rect := Rect2(Vector2(-r, -r), Vector2(r * 2.0, r * 2.0))
+		draw_rect(rect, CRACKED_BORDER_COLOR, false, 2.0)
+		draw_line(Vector2(-r, -r), Vector2(r * 0.6, r * 0.6), CRACK_LINE_COLOR, 2.5)
+		draw_line(Vector2(r, -r * 0.6), Vector2(-r * 0.5, r), CRACK_LINE_COLOR, 2.5)

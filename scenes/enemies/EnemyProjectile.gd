@@ -5,7 +5,9 @@ extends Area2D
 const MAX_TRAIL_POINTS: int = 3
 const TRAIL_SAMPLE_INTERVAL: float = 0.045
 const TRAIL_MIN_STEP_DIST: float = 10.0
+const TRAIL_MIN_STEP_DIST_SQ: float = TRAIL_MIN_STEP_DIST * TRAIL_MIN_STEP_DIST
 const INK_COLOR: Color = Color(0.07, 0.06, 0.09, 1.0)
+const HIGHLIGHT_COLOR: Color = Color(0.96, 0.92, 0.84, 0.92)
 
 var velocity: Vector2 = Vector2.ZERO
 var damage: float = 14.0
@@ -20,6 +22,12 @@ var _active: bool = true
 var _col_shape: CollisionShape2D = null
 var _trail: Array[Vector2] = []
 var _trail_sample_timer: float = 0.0
+var _cached_player: Node2D = null
+var _pts_scratch: PackedVector2Array = PackedVector2Array()
+
+
+func _init() -> void:
+	_pts_scratch.resize(MAX_TRAIL_POINTS + 2)
 
 
 func _ready() -> void:
@@ -70,6 +78,7 @@ func reset_for_pool() -> void:
 	_active = false
 	_trail.clear()
 	_trail_sample_timer = 0.0
+	_cached_player = null
 
 
 func on_pool_acquire() -> void:
@@ -103,7 +112,7 @@ func _physics_process(delta: float) -> void:
 	_age += delta
 
 	_trail_sample_timer += delta
-	if _trail.is_empty() or _trail_sample_timer >= TRAIL_SAMPLE_INTERVAL or global_position.distance_to(_trail[_trail.size() - 1]) >= TRAIL_MIN_STEP_DIST:
+	if _trail.is_empty() or _trail_sample_timer >= TRAIL_SAMPLE_INTERVAL or global_position.distance_squared_to(_trail[_trail.size() - 1]) >= TRAIL_MIN_STEP_DIST_SQ:
 		_trail.append(global_position)
 		_trail_sample_timer = 0.0
 		while _trail.size() > MAX_TRAIL_POINTS:
@@ -119,18 +128,16 @@ func _physics_process(delta: float) -> void:
 		_finish_projectile()
 		return
 
-	var tree := get_tree()
-	if tree != null:
-		var thresh_sq := (hit_radius + 14.0) * (hit_radius + 14.0)
-		for p in tree.get_nodes_in_group("player"):
-			var player := p as Node2D
-			if player == null or not is_instance_valid(player):
-				continue
-			if player.global_position.distance_squared_to(global_position) <= thresh_sq:
-				if player.has_method("take_damage"):
-					player.call("take_damage", damage, global_position)
-				_finish_projectile()
-				return
+	if _cached_player == null or not is_instance_valid(_cached_player) or _cached_player.is_queued_for_deletion():
+		var tree := get_tree()
+		_cached_player = tree.get_first_node_in_group("player") as Node2D if tree != null else null
+	if _cached_player != null:
+		var thresh := hit_radius + 14.0
+		if _cached_player.global_position.distance_squared_to(global_position) <= thresh * thresh:
+			if _cached_player.has_method("take_damage"):
+				_cached_player.call("take_damage", damage, global_position)
+			_finish_projectile()
+			return
 
 	queue_redraw()
 
@@ -163,21 +170,27 @@ func _finish_projectile() -> void:
 
 func _draw() -> void:
 	if not _trail.is_empty():
-		var pts: Array[Vector2] = []
+		var pt_count := 0
 		var oldest_local := _trail[0] - global_position
-		if oldest_local.length() < hit_radius + 10.0 and velocity.length_squared() > 1.0:
-			var tail_len := clampf(velocity.length() * 0.14, hit_radius + 8.0, 26.0)
-			pts.append(-velocity.normalized() * tail_len)
-		for pt in _trail:
-			pts.append(pt - global_position)
-		pts.append(Vector2.ZERO)
+		var tail_thresh := hit_radius + 10.0
+		var vel_len_sq := velocity.length_squared()
+		if oldest_local.length_squared() < tail_thresh * tail_thresh and vel_len_sq > 1.0:
+			var vel_len := sqrt(vel_len_sq)
+			var tail_len := clampf(vel_len * 0.14, hit_radius + 8.0, 26.0)
+			_pts_scratch[pt_count] = -(velocity / vel_len) * tail_len
+			pt_count += 1
+		for i in range(_trail.size()):
+			_pts_scratch[pt_count] = _trail[i] - global_position
+			pt_count += 1
+		_pts_scratch[pt_count] = Vector2.ZERO
+		pt_count += 1
 
-		var seg_count := pts.size() - 1
+		var seg_count := pt_count - 1
 		if seg_count >= 1:
 			# 先绘制深墨外轮廓包壳与节点，再叠加渐隐彩色内芯，保证尾尖到弹头平滑渐隐
 			for i in range(seg_count):
-				var p0 := pts[i]
-				var p1 := pts[i + 1]
+				var p0 := _pts_scratch[i]
+				var p1 := _pts_scratch[i + 1]
 				var seg_t := float(i + 1) / float(seg_count)
 				var seg_alpha := clampf(lerpf(0.26, 0.88, seg_t), 0.20, 0.90)
 				var node_r := lerpf(hit_radius * 0.35, hit_radius * 0.62, float(i) / float(maxi(1, seg_count)))
@@ -188,8 +201,8 @@ func _draw() -> void:
 					draw_line(p0, p1, ink_col, core_w + 2.8, true)
 
 			for i in range(seg_count):
-				var p0 := pts[i]
-				var p1 := pts[i + 1]
+				var p0 := _pts_scratch[i]
+				var p1 := _pts_scratch[i + 1]
 				var seg_t := float(i + 1) / float(seg_count)
 				var seg_alpha := clampf(lerpf(0.26, 0.88, seg_t), 0.20, 0.90)
 				var node_r := lerpf(hit_radius * 0.35, hit_radius * 0.62, float(i) / float(maxi(1, seg_count)))
@@ -201,4 +214,4 @@ func _draw() -> void:
 
 	draw_circle(Vector2.ZERO, hit_radius + 1.8, INK_COLOR)
 	draw_circle(Vector2.ZERO, hit_radius, proj_color)
-	draw_circle(Vector2(-hit_radius * 0.22, -hit_radius * 0.22), hit_radius * 0.42, Color(0.96, 0.92, 0.84, 0.92))
+	draw_circle(Vector2(-hit_radius * 0.22, -hit_radius * 0.22), hit_radius * 0.42, HIGHLIGHT_COLOR)

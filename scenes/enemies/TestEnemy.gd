@@ -2,14 +2,20 @@ class_name TestEnemy
 extends CharacterBody2D
 ## Stage 1/2 测试敌人：支持「高血量测试木桩」与「红三角追逐者」、高等元素附着渲染与击退/冻结/减速。
 
-const HIT_FLASH_SHADER_PATH: String = "res://shaders/hit_flash.gdshader"
+const HIT_FLASH_SHADER: Shader = preload("res://shaders/hit_flash.gdshader")
+const QUICKEN_DOT_COLOR: Color = Color(0.35, 0.92, 0.48, 0.95)
+const FROZEN_ARC_COLOR: Color = Color(0.65, 0.94, 1.0, 0.85)
+const HP_BG_COLOR: Color = Color(0.08, 0.07, 0.10, 0.92)
+const HP_BORDER_COLOR: Color = Color(0.03, 0.02, 0.04, 1.0)
+const HP_DUMMY_COLOR: Color = Color(0.56, 0.76, 0.46, 1.0)
+const HP_CHASER_COLOR: Color = Color(0.86, 0.30, 0.34, 1.0)
 
 
 class BodyVisualNode extends Node2D:
 	func _draw() -> void:
-		var p := get_parent()
-		if p != null and p.has_method("_draw_body"):
-			p.call("_draw_body", self)
+		var p := get_parent() as TestEnemy
+		if p != null:
+			p._draw_body(self)
 
 
 @export var is_dummy: bool = false
@@ -36,9 +42,16 @@ var _last_status_sig: int = -1
 var _grid_registered: bool = false
 var _overlay_dirty: bool = false
 var _label_dirty: bool = false
+var _dot_colors_scratch: PackedColorArray = PackedColorArray()
+
+
+func _init() -> void:
+	_dot_colors_scratch.resize(ElementalComponent.ELEMENT_COUNT + 1)
 
 
 func _ready() -> void:
+	collision_layer = 4
+	collision_mask = 1
 	add_to_group("enemies")
 	set_notify_transform(true)
 	health_comp = get_node_or_null("HealthComponent") as HealthComponent
@@ -114,8 +127,7 @@ func _ensure_body_visual() -> void:
 		_hit_flash_mat = _body_visual.material as ShaderMaterial
 	else:
 		_hit_flash_mat = ShaderMaterial.new()
-		if ResourceLoader.exists(HIT_FLASH_SHADER_PATH):
-			_hit_flash_mat.shader = load(HIT_FLASH_SHADER_PATH) as Shader
+		_hit_flash_mat.shader = HIT_FLASH_SHADER
 		_body_visual.material = _hit_flash_mat
 
 	if _hit_flash_mat != null:
@@ -208,17 +220,19 @@ func _physics_process(delta: float) -> void:
 		var speed_mult := elemental_comp.get_move_speed_multiplier() if elemental_comp != null else 1.0
 		var chase_vel := Vector2.ZERO
 		if speed_mult > 0.0:
-			if _target_player == null or not is_instance_valid(_target_player):
-				_target_player = get_tree().get_first_node_in_group("player") as Node2D
+			if _target_player == null or not is_instance_valid(_target_player) or _target_player.is_queued_for_deletion():
+				var tree := get_tree()
+				_target_player = tree.get_first_node_in_group("player") as Node2D if tree != null else null
 			if _target_player != null:
 				var to_player := _target_player.global_position - global_position
-				var dist := to_player.length()
-				if dist > 26.0:
-					chase_vel = (to_player / dist) * move_speed * speed_mult
+				var dist_sq := to_player.length_squared()
+				if dist_sq > 676.0:
+					chase_vel = (to_player / sqrt(dist_sq)) * move_speed * speed_mult
 		velocity = chase_vel + _knockback_vel
-		move_and_slide()
-		if _grid_registered and EnemySpatialGrid != null:
-			EnemySpatialGrid.update_enemy_position(self)
+		if velocity.length_squared() > 0.01:
+			move_and_slide()
+			if _grid_registered and EnemySpatialGrid != null:
+				EnemySpatialGrid.update_enemy_position(self)
 
 	_refresh_status_label()
 	_update_body_redraw_if_needed(false)
@@ -240,8 +254,8 @@ func apply_knockback(impulse: Vector2) -> void:
 func apply_rope_tick(raw_dmg: float, hit_nodes: int) -> void:
 	var icd_ok := false
 	if elemental_comp != null:
-		var res := elemental_comp.apply_element(ElementalComponent.Element.ELECTRO, 1.0, "arc_rope", false, self)
-		icd_ok = bool(res.get("icd_passed", false))
+		var fast_res := elemental_comp.apply_element_fast(ElementalComponent.Element.ELECTRO, 1.0, "arc_rope", false, self)
+		icd_ok = (fast_res >= 0)
 	else:
 		icd_ok = icd_tracker.check_and_consume("arc_rope")
 	_hit_flash_timer = 0.08
@@ -253,7 +267,7 @@ func apply_rope_tick(raw_dmg: float, hit_nodes: int) -> void:
 func apply_lightning_strike(raw_dmg: float) -> void:
 	# 准闭合落雷拥有独立无 ICD 特权，必定挂强雷 (2U) 并叠加 2 层导电降抗
 	if elemental_comp != null:
-		elemental_comp.apply_element(ElementalComponent.Element.ELECTRO, 2.0, "lightning_zone", true, self)
+		elemental_comp.apply_element_fast(ElementalComponent.Element.ELECTRO, 2.0, "lightning_zone", true, self)
 	_hit_flash_timer = 0.14
 	_hit_flash_max = 0.14
 	_update_hit_flash_shader()
@@ -356,41 +370,48 @@ func _draw_body(canvas: Node2D = self) -> void:
 
 
 func _draw() -> void:
-	var active_elems: Array[int] = []
-	if elemental_comp != null:
-		active_elems = elemental_comp.get_active_elements()
+	var aura_mask := elemental_comp.get_aura_mask() if elemental_comp != null else 0
 	var frozen := elemental_comp != null and elemental_comp.is_frozen()
 	var quickened := elemental_comp != null and elemental_comp.has_quicken()
 
-	if not active_elems.is_empty():
-		var primary_col := ElementalComponent.get_element_color(active_elems[0])
+	var primary_elem := 0
+	var dot_count := 0
+	if aura_mask != 0 and elemental_comp != null:
+		for elem in range(1, ElementalComponent.ELEMENT_COUNT):
+			if (aura_mask & (1 << elem)) != 0 and elemental_comp.get_aura_gauge(elem) > ElementalComponent.AURA_EPSILON:
+				if primary_elem == 0:
+					primary_elem = elem
+				else:
+					_dot_colors_scratch[dot_count] = ElementalComponent.get_element_color(elem)
+					dot_count += 1
+
+	if primary_elem != 0:
+		var primary_col := ElementalComponent.get_element_color(primary_elem)
 		primary_col.a = 0.55
 		draw_arc(Vector2.ZERO, hit_radius + 5.0, 0.0, TAU, 24, primary_col, 1.4)
 
-	var dot_colors: Array[Color] = []
-	for i in range(1, active_elems.size()):
-		dot_colors.append(ElementalComponent.get_element_color(active_elems[i]))
 	if quickened:
-		dot_colors.append(Color(0.35, 0.92, 0.48, 0.95))
+		_dot_colors_scratch[dot_count] = QUICKEN_DOT_COLOR
+		dot_count += 1
 
-	if not dot_colors.is_empty():
+	if dot_count > 0:
 		var spacing := 9.0
-		var start_x := -0.5 * float(dot_colors.size() - 1) * spacing
+		var start_x := -0.5 * float(dot_count - 1) * spacing
 		var dot_y := hit_radius + 7.5
-		for i in range(dot_colors.size()):
-			draw_circle(Vector2(start_x + float(i) * spacing, dot_y), 3.2, dot_colors[i])
+		for i in range(dot_count):
+			draw_circle(Vector2(start_x + float(i) * spacing, dot_y), 3.2, _dot_colors_scratch[i])
 
 	# 冻结冰晶描边提示
 	if frozen:
-		draw_arc(Vector2.ZERO, hit_radius + 3.0, 0.0, TAU, 6, Color(0.65, 0.94, 1.0, 0.85), 1.8)
+		draw_arc(Vector2.ZERO, hit_radius + 3.0, 0.0, TAU, 6, FROZEN_ARC_COLOR, 1.8)
 
 	# 头顶血条
 	var bar_w := 44.0
 	var bar_h := 5.0
 	var bar_pos := Vector2(-bar_w * 0.5, -hit_radius - 14.0)
 	var bg_rect := Rect2(bar_pos, Vector2(bar_w, bar_h))
-	draw_rect(bg_rect, Color(0.08, 0.07, 0.10, 0.92), true)
+	draw_rect(bg_rect, HP_BG_COLOR, true)
 	var hp_ratio := clampf(health_comp.current_health / maxf(1.0, health_comp.max_health), 0.0, 1.0)
-	var hp_col := Color(0.56, 0.76, 0.46, 1.0) if is_dummy else Color(0.86, 0.30, 0.34, 1.0)
+	var hp_col := HP_DUMMY_COLOR if is_dummy else HP_CHASER_COLOR
 	draw_rect(Rect2(bar_pos, Vector2(bar_w * hp_ratio, bar_h)), hp_col, true)
-	draw_rect(bg_rect, Color(0.03, 0.02, 0.04, 1.0), false, 1.2)
+	draw_rect(bg_rect, HP_BORDER_COLOR, false, 1.2)

@@ -2,10 +2,21 @@ class_name BossResonantCore
 extends BaseEnemy
 ## 第五关 Boss「元素谐振核」：双环八边形 + 4 颗公转卫星（2400 HP），二阶段转换，弹幕/元素护盾/召怪/虚弱循环。
 
-const DEFAULT_DATA_PATH: String = "res://resources/data/enemies/boss_resonant_core.tres"
-const PROJECTILE_SCENE_PATH: String = "res://scenes/enemies/EnemyProjectile.tscn"
-const SWARMER_SCENE_PATH: String = "res://scenes/enemies/SwarmerEnemy.tscn"
+const DEFAULT_DATA: EnemyData = preload("res://resources/data/enemies/boss_resonant_core.tres")
+const PROJECTILE_SCENE: PackedScene = preload("res://scenes/enemies/EnemyProjectile.tscn")
+const SWARMER_SCENE: PackedScene = preload("res://scenes/enemies/SwarmerEnemy.tscn")
 const SHARD_SHAPE_SPARK: int = 1
+const FROZEN_FILL_COLOR: Color = Color(0.48, 0.78, 0.92, 0.96)
+const STAGGER_FILL_COLOR: Color = Color(0.56, 0.48, 0.70, 0.90)
+const P2_FILL_COLOR: Color = Color(0.70, 0.24, 0.68, 0.96)
+const FROZEN_LINE_COLOR: Color = Color(0.28, 0.56, 0.72, 1.0)
+const INNER_FRAME_BASE_COLOR: Color = Color(0.88, 0.72, 0.38, 0.90)
+const PUPIL_P1_COLOR: Color = Color(0.92, 0.78, 0.42, 1.0)
+const PUPIL_P2_COLOR: Color = Color(0.94, 0.42, 0.52, 1.0)
+const CORE_IRIS_COLOR: Color = Color(0.10, 0.08, 0.14, 1.0)
+const SAT_FILL_COLOR: Color = Color(0.72, 0.48, 0.86, 0.95)
+const SAT_LINE_COLOR: Color = Color(0.07, 0.06, 0.09, 1.0)
+const STAGGER_RING_COLOR: Color = Color(0.92, 0.78, 0.38, 0.80)
 
 const SHIELD_ELEMENTS: Array[int] = [
 	ElementalComponent.Element.PYRO,
@@ -167,6 +178,22 @@ var _boss_spawned_emitted: bool = false
 var _p2_flash_timer: float = 0.0
 var _stagger_arc_timer: float = 0.0
 var _sat_trails: Array = [[], [], [], []]
+var _outer_oct_pts: PackedVector2Array = PackedVector2Array()
+var _outer_oct_loop: PackedVector2Array = PackedVector2Array()
+var _inner_oct_pts: PackedVector2Array = PackedVector2Array()
+var _inner_oct_loop: PackedVector2Array = PackedVector2Array()
+var _shield_oct_pts: PackedVector2Array = PackedVector2Array()
+var _shield_oct_loop: PackedVector2Array = PackedVector2Array()
+
+
+func _init() -> void:
+	super._init()
+	_outer_oct_pts.resize(8)
+	_outer_oct_loop.resize(9)
+	_inner_oct_pts.resize(8)
+	_inner_oct_loop.resize(9)
+	_shield_oct_pts.resize(8)
+	_shield_oct_loop.resize(9)
 
 
 func _ready() -> void:
@@ -177,8 +204,8 @@ func _ready() -> void:
 
 func _ensure_components() -> void:
 	super._ensure_components()
-	if enemy_data == null and ResourceLoader.exists(DEFAULT_DATA_PATH):
-		enemy_data = ResourceLoader.load(DEFAULT_DATA_PATH) as EnemyData
+	if enemy_data == null:
+		enemy_data = DEFAULT_DATA
 	if state_machine != null and state_machine.get_node_or_null("OrbitBarrage") == null:
 		var barrage := OrbitBarrageState.new()
 		barrage.name = "OrbitBarrage"
@@ -393,7 +420,8 @@ func apply_lightning_strike(raw_dmg: float, grade: String = "OK") -> void:
 func _on_reaction_triggered(world_pos: Vector2, _reaction_id: String, _disp: String, _col: Color, target: Node) -> void:
 	if _is_dying or shield_element == ElementalComponent.Element.NONE:
 		return
-	if target == self or world_pos.distance_to(global_position) <= hit_radius + 48.0:
+	var hit_r := hit_radius + 48.0
+	if target == self or world_pos.distance_squared_to(global_position) <= hit_r * hit_r:
 		_shield_broken_flag = true
 		notify_shield_shattered("elemental_reaction")
 
@@ -488,12 +516,7 @@ func _spawn_projectile(pos: Vector2, vel: Vector2, dmg: float, color: Color) -> 
 	if scene != null and scene.has_method("spawn_pooled_projectile"):
 		scene.call("spawn_pooled_projectile", pos, vel, dmg, color)
 		return
-	if not ResourceLoader.exists(PROJECTILE_SCENE_PATH):
-		return
-	var packed := ResourceLoader.load(PROJECTILE_SCENE_PATH) as PackedScene
-	if packed == null:
-		return
-	var proj := packed.instantiate() as EnemyProjectile
+	var proj := PROJECTILE_SCENE.instantiate() as EnemyProjectile
 	if proj == null:
 		return
 	var host := scene if scene != null else get_parent()
@@ -510,16 +533,21 @@ func count_active_non_boss_enemies() -> int:
 		return 0
 	var count := 0
 	for n in tree.get_nodes_in_group("enemies"):
-		if (
-			n != null
-			and is_instance_valid(n)
-			and not n.is_queued_for_deletion()
-			and n.process_mode != Node.PROCESS_MODE_DISABLED
-			and n.get("_is_dying") != true
-			and n.get("is_boss") != true
-			and n.get("is_dummy") != true
-		):
-			count += 1
+		if n == null or not is_instance_valid(n) or n.is_queued_for_deletion():
+			continue
+		if n.process_mode == Node.PROCESS_MODE_DISABLED:
+			continue
+		var be := n as BaseEnemy
+		if be != null:
+			if not be._is_dying and not be.is_boss and not be.is_dummy:
+				count += 1
+		else:
+			var te := n as TestEnemy
+			if te != null:
+				if not te.is_dummy:
+					count += 1
+			elif n.get("_is_dying") != true and n.get("is_boss") != true and n.get("is_dummy") != true:
+				count += 1
 	return count
 
 
@@ -539,15 +567,14 @@ func summon_swarmer_adds(max_spawn: int = 2) -> void:
 		if scene != null and scene.has_method("spawn_pooled_enemy"):
 			scene.call("spawn_pooled_enemy", "swarmer", spawn_pos)
 			continue
-		if ResourceLoader.exists(SWARMER_SCENE_PATH):
-			var packed := ResourceLoader.load(SWARMER_SCENE_PATH) as PackedScene
-			if packed != null:
-				var add := packed.instantiate() as BaseEnemy
-				var host := scene if scene != null else get_parent()
-				if add != null and host != null:
-					host.add_child(add)
-					add.global_position = spawn_pos
-					add.setup(swarmer_data)
+		var add := SWARMER_SCENE.instantiate() as BaseEnemy
+		var host := scene if scene != null else get_parent()
+		if add != null and host != null:
+			host.add_child(add)
+			add.global_position = spawn_pos
+			add.setup(swarmer_data)
+		elif add != null:
+			add.queue_free()
 
 
 func _draw_body(canvas: Node2D = self) -> void:
@@ -556,18 +583,18 @@ func _draw_body(canvas: Node2D = self) -> void:
 	_draw_ground_shadow(canvas, hit_radius * 0.92, hit_radius * 0.62)
 
 	# 外层黑曜紫晶旋转八边形
-	var outer_pts := _make_octagon_points(hit_radius, _outer_rot)
+	_fill_octagon_scratch(hit_radius, _outer_rot, _outer_oct_pts, _outer_oct_loop)
 	var fill_col := body_color
 	if frozen:
-		fill_col = Color(0.48, 0.78, 0.92, 0.96)
+		fill_col = FROZEN_FILL_COLOR
 	elif is_staggered:
-		fill_col = Color(0.56, 0.48, 0.70, 0.90)
+		fill_col = STAGGER_FILL_COLOR
 	elif p2:
-		fill_col = Color(0.70, 0.24, 0.68, 0.96)
+		fill_col = P2_FILL_COLOR
 
-	var line_col := Color(0.28, 0.56, 0.72, 1.0) if frozen else outline_color
-	var inner_frame_col := Color(0.88, 0.72, 0.38, 0.90)
-	var pupil_col := Color(0.92, 0.78, 0.42, 1.0) if not p2 else Color(0.94, 0.42, 0.52, 1.0)
+	var line_col := FROZEN_LINE_COLOR if frozen else outline_color
+	var inner_frame_col := INNER_FRAME_BASE_COLOR
+	var pupil_col := PUPIL_P2_COLOR if p2 else PUPIL_P1_COLOR
 	if _p2_flash_timer > 0.0:
 		var flash_pulse := 0.5 + 0.5 * sin(_p2_flash_timer * 42.0)
 		var flash_t := clampf(_p2_flash_timer / 0.65, 0.0, 1.0)
@@ -577,17 +604,13 @@ func _draw_body(canvas: Node2D = self) -> void:
 		inner_frame_col = inner_frame_col.lerp(Color(1.0, 0.88, 0.78, 1.0), flash_pulse * flash_t)
 		pupil_col = pupil_col.lerp(Color(1.0, 0.92, 0.86, 1.0), flash_pulse * flash_t)
 
-	canvas.draw_colored_polygon(outer_pts, fill_col)
-	var outer_loop := PackedVector2Array(outer_pts)
-	outer_loop.append(outer_pts[0])
-	canvas.draw_polyline(outer_loop, line_col, 3.0)
+	canvas.draw_colored_polygon(_outer_oct_pts, fill_col)
+	canvas.draw_polyline(_outer_oct_loop, line_col, 3.0)
 
 	# 内层反向旋转古铜金八角符文框 + 中心核心瞳孔
-	var inner_pts := _make_octagon_points(hit_radius * 0.56, _inner_rot)
-	var inner_loop := PackedVector2Array(inner_pts)
-	inner_loop.append(inner_pts[0])
-	canvas.draw_polyline(inner_loop, inner_frame_col, 2.0)
-	canvas.draw_circle(Vector2.ZERO, hit_radius * 0.22, Color(0.10, 0.08, 0.14, 1.0))
+	_fill_octagon_scratch(hit_radius * 0.56, _inner_rot, _inner_oct_pts, _inner_oct_loop)
+	canvas.draw_polyline(_inner_oct_loop, inner_frame_col, 2.0)
+	canvas.draw_circle(Vector2.ZERO, hit_radius * 0.22, CORE_IRIS_COLOR)
 	canvas.draw_circle(Vector2.ZERO, hit_radius * 0.12, pupil_col)
 
 
@@ -610,20 +633,27 @@ func _draw_combat_overlays() -> void:
 	for i in range(4):
 		var ang := _sat_rot + float(i) * (PI * 0.5)
 		var sat_pos := Vector2.from_angle(ang) * (hit_radius + 18.0)
-		draw_circle(sat_pos, 5.5, Color(0.72, 0.48, 0.86, 0.95))
-		draw_arc(sat_pos, 5.5, 0.0, TAU, 14, Color(0.07, 0.06, 0.09, 1.0), 1.8)
+		draw_circle(sat_pos, 5.5, SAT_FILL_COLOR)
+		draw_arc(sat_pos, 5.5, 0.0, TAU, 14, SAT_LINE_COLOR, 1.8)
 
 	# 元素护盾外环
 	if shield_element != ElementalComponent.Element.NONE:
 		var s_col := ElementalComponent.get_element_color(shield_element)
-		var shield_pts := _make_octagon_points(hit_radius + 13.0, -_outer_rot * 0.5)
-		var shield_loop := PackedVector2Array(shield_pts)
-		shield_loop.append(shield_pts[0])
-		draw_polyline(shield_loop, Color(s_col.r, s_col.g, s_col.b, 0.90), 3.0)
+		_fill_octagon_scratch(hit_radius + 13.0, -_outer_rot * 0.5, _shield_oct_pts, _shield_oct_loop)
+		draw_polyline(_shield_oct_loop, Color(s_col.r, s_col.g, s_col.b, 0.90), 3.0)
 
 	# 虚弱提示裂纹
 	if is_staggered:
-		draw_arc(Vector2.ZERO, hit_radius + 10.0, 0.0, TAU, 16, Color(0.92, 0.78, 0.38, 0.80), 2.0)
+		draw_arc(Vector2.ZERO, hit_radius + 10.0, 0.0, TAU, 16, STAGGER_RING_COLOR, 2.0)
+
+
+static func _fill_octagon_scratch(radius: float, rot: float, pts: PackedVector2Array, loop: PackedVector2Array) -> void:
+	for i in range(8):
+		var ang := rot + (TAU / 8.0) * float(i)
+		var pt := Vector2.from_angle(ang) * radius
+		pts[i] = pt
+		loop[i] = pt
+	loop[8] = pts[0]
 
 
 static func _make_octagon_points(radius: float, rot: float) -> PackedVector2Array:

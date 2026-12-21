@@ -2,14 +2,26 @@ class_name BaseEnemy
 extends CharacterBody2D
 ## 敌人通用基类：封装 EnemyData 配置应用、ObjectPool 生命周期、组件重置、接触伤害与元素光环/血条绘制。
 
-const HIT_FLASH_SHADER_PATH: String = "res://shaders/hit_flash.gdshader"
+const HIT_FLASH_SHADER: Shader = preload("res://shaders/hit_flash.gdshader")
+const SHADOW_COLOR: Color = Color(0.03, 0.02, 0.04, 0.36)
+const QUICKEN_DOT_COLOR: Color = Color(0.35, 0.92, 0.48, 0.95)
+const ICE_FILL_COLOR: Color = Color(0.56, 0.90, 1.0, 0.28)
+const ICE_HIGHLIGHT_A: Color = Color(0.90, 0.98, 1.0, 0.72)
+const ICE_HIGHLIGHT_B: Color = Color(0.86, 0.96, 1.0, 0.56)
+const ICE_OUTLINE_DARK: Color = Color(0.07, 0.06, 0.09, 0.85)
+const ICE_OUTLINE_LIGHT: Color = Color(0.65, 0.94, 1.0, 0.92)
+const FLAME_OUTER_COLOR: Color = Color(0.98, 0.38, 0.14, 0.94)
+const FLAME_CORE_COLOR: Color = Color(1.0, 0.86, 0.30, 0.96)
+const FLAME_INK_COLOR: Color = Color(0.07, 0.06, 0.09, 0.95)
+const HP_BG_COLOR: Color = Color(0.08, 0.07, 0.10, 0.92)
+const HP_BORDER_COLOR: Color = Color(0.03, 0.02, 0.04, 1.0)
 
 
 class BodyVisualNode extends Node2D:
 	func _draw() -> void:
-		var p := get_parent()
-		if p != null and p.has_method("_draw_body"):
-			p.call("_draw_body", self)
+		var p := get_parent() as BaseEnemy
+		if p != null:
+			p._draw_body(self)
 
 
 @export var enemy_data: EnemyData
@@ -53,10 +65,28 @@ var _last_body_sig: int = -1
 var _last_body_facing: float = NAN
 var _overlay_dirty: bool = false
 
+var _dot_colors_scratch: PackedColorArray = PackedColorArray()
+var _ice_pts_scratch: PackedVector2Array = PackedVector2Array()
+var _ice_loop_scratch: PackedVector2Array = PackedVector2Array()
+var _flame_pts_scratch: PackedVector2Array = PackedVector2Array()
+var _flame_core_scratch: PackedVector2Array = PackedVector2Array()
+var _flame_loop_scratch: PackedVector2Array = PackedVector2Array()
+var _arc_pts_scratch: PackedVector2Array = PackedVector2Array()
+
+
+func _init() -> void:
+	_dot_colors_scratch.resize(ElementalComponent.ELEMENT_COUNT + 1)
+	_ice_pts_scratch.resize(7)
+	_ice_loop_scratch.resize(8)
+	_flame_pts_scratch.resize(3)
+	_flame_core_scratch.resize(3)
+	_flame_loop_scratch.resize(4)
+	_arc_pts_scratch.resize(4)
+
 
 func _ready() -> void:
 	collision_layer = 4
-	collision_mask = 5
+	collision_mask = 1
 	add_to_group("enemies")
 	set_notify_transform(true)
 	_ensure_components()
@@ -109,8 +139,7 @@ func _ensure_body_visual() -> void:
 		_hit_flash_mat = _body_visual.material as ShaderMaterial
 	else:
 		_hit_flash_mat = ShaderMaterial.new()
-		if ResourceLoader.exists(HIT_FLASH_SHADER_PATH):
-			_hit_flash_mat.shader = load(HIT_FLASH_SHADER_PATH) as Shader
+		_hit_flash_mat.shader = HIT_FLASH_SHADER
 		_body_visual.material = _hit_flash_mat
 
 	if _hit_flash_mat != null:
@@ -456,10 +485,42 @@ func apply_movement_and_knockback(desired_vel: Vector2, respect_element_speed: b
 	var move_v := desired_vel * speed_mult
 	if move_v.length_squared() > 1.0:
 		_facing_angle = move_v.angle()
-	velocity = move_v + _knockback_vel
-	move_and_slide()
-	if _grid_registered and EnemySpatialGrid != null:
-		EnemySpatialGrid.update_enemy_position(self)
+
+	var sep_vel := Vector2.ZERO
+	if not is_dummy and not is_boss and not _is_dying and EnemySpatialGrid != null:
+		var query_r := hit_radius * 2.2
+		var buf := EnemySpatialGrid.acquire_query_buffer()
+		var hit_count := EnemySpatialGrid.query_radius_into(global_position, query_r, buf, self)
+		var max_checks := mini(hit_count, 6)
+		for i in range(max_checks):
+			var other := buf[i]
+			if other == null or not is_instance_valid(other):
+				continue
+			var other_r := 18.0
+			if other is BaseEnemy:
+				other_r = (other as BaseEnemy).hit_radius
+			elif other is TestEnemy:
+				other_r = (other as TestEnemy).hit_radius
+			var min_sep := (hit_radius + other_r) * 0.92
+			var diff := global_position - other.global_position
+			var dist_sq := diff.length_squared()
+			if dist_sq < min_sep * min_sep:
+				if dist_sq > 0.0001:
+					var dist := sqrt(dist_sq)
+					var overlap := (min_sep - dist) / maxf(min_sep, 1.0)
+					sep_vel += (diff / dist) * (overlap * 240.0)
+				else:
+					var angle := float((get_instance_id() + i * 7) % 16) * (TAU / 16.0)
+					sep_vel += Vector2.from_angle(angle) * 140.0
+		EnemySpatialGrid.release_query_buffer(buf)
+		if sep_vel.length_squared() > 67600.0:
+			sep_vel = sep_vel.limit_length(260.0)
+
+	velocity = move_v + _knockback_vel + sep_vel
+	if velocity.length_squared() > 0.01:
+		move_and_slide()
+		if _grid_registered and EnemySpatialGrid != null:
+			EnemySpatialGrid.update_enemy_position(self)
 
 
 func get_target_player() -> Node2D:
@@ -497,7 +558,7 @@ func apply_knockback(impulse: Vector2) -> void:
 		return
 	var resist := clampf(knockback_resistance, 0.0, 0.98)
 	_knockback_vel += impulse * (1.0 - resist)
-	if impulse.length() >= 140.0:
+	if impulse.length_squared() >= 19600.0:
 		trigger_squash_stretch(Vector2(1.24, 0.78))
 
 
@@ -513,8 +574,8 @@ func apply_rope_tick(raw_dmg: float, hit_nodes: int) -> void:
 		return
 	var icd_ok := false
 	if elemental_comp != null:
-		var res := elemental_comp.apply_element(ElementalComponent.Element.ELECTRO, 1.0, "arc_rope", false, self)
-		icd_ok = bool(res.get("icd_passed", false))
+		var fast_res := elemental_comp.apply_element_fast(ElementalComponent.Element.ELECTRO, 1.0, "arc_rope", false, self)
+		icd_ok = (fast_res >= 0)
 	elif icd_tracker != null:
 		icd_ok = icd_tracker.check_and_consume("arc_rope")
 	_hit_flash_timer = 0.08
@@ -531,7 +592,7 @@ func apply_lightning_strike(raw_dmg: float, grade: String = "OK") -> void:
 	if grade == "PERFECT":
 		crack_shield(4.0)
 	if elemental_comp != null:
-		elemental_comp.apply_element(ElementalComponent.Element.ELECTRO, 2.0, "lightning_zone", true, self)
+		elemental_comp.apply_element_fast(ElementalComponent.Element.ELECTRO, 2.0, "lightning_zone", true, self)
 	_hit_flash_timer = 0.14
 	_hit_flash_max = 0.14
 	_update_hit_flash_shader()
@@ -579,70 +640,87 @@ func _draw_combat_overlays() -> void:
 func _draw_elemental_auras() -> void:
 	if elemental_comp == null:
 		return
-	var active_elems := elemental_comp.get_active_elements()
+	var aura_mask := elemental_comp.get_aura_mask()
 	var quickened := elemental_comp.has_quicken()
 	var frozen := elemental_comp.is_frozen()
 	var burning := elemental_comp.burning_timer > 0.0
-	var electro_charged := elemental_comp.has_aura(ElementalComponent.Element.HYDRO) and elemental_comp.has_aura(ElementalComponent.Element.ELECTRO)
-	var t := float(Time.get_ticks_msec()) * 0.001 + float(get_instance_id() % 37) * 0.17
+	var electro_charged := (aura_mask & ElementalComponent.EC_AURA_MASK) == ElementalComponent.EC_AURA_MASK
+	if aura_mask == 0 and not quickened and not frozen and not burning:
+		return
 
-	if not active_elems.is_empty():
-		var primary_col := ElementalComponent.get_element_color(active_elems[0])
+	var primary_elem := 0
+	var dot_count := 0
+	if aura_mask != 0:
+		for elem in range(1, ElementalComponent.ELEMENT_COUNT):
+			if (aura_mask & (1 << elem)) != 0 and elemental_comp.get_aura_gauge(elem) > ElementalComponent.AURA_EPSILON:
+				if primary_elem == 0:
+					primary_elem = elem
+				else:
+					_dot_colors_scratch[dot_count] = ElementalComponent.get_element_color(elem)
+					dot_count += 1
+
+	if primary_elem != 0:
+		var primary_col := ElementalComponent.get_element_color(primary_elem)
 		primary_col.a = 0.55
 		draw_arc(Vector2.ZERO, hit_radius + 5.0, 0.0, TAU, 24, primary_col, 1.4)
 
-	var dot_colors: Array[Color] = []
-	for i in range(1, active_elems.size()):
-		dot_colors.append(ElementalComponent.get_element_color(active_elems[i]))
 	if quickened:
-		dot_colors.append(Color(0.35, 0.92, 0.48, 0.95))
+		_dot_colors_scratch[dot_count] = QUICKEN_DOT_COLOR
+		dot_count += 1
 
-	if not dot_colors.is_empty():
+	if dot_count > 0:
 		var spacing := 9.0
-		var start_x := -0.5 * float(dot_colors.size() - 1) * spacing
+		var start_x := -0.5 * float(dot_count - 1) * spacing
 		var dot_y := hit_radius + 7.5
-		for i in range(dot_colors.size()):
-			draw_circle(Vector2(start_x + float(i) * spacing, dot_y), 3.2, dot_colors[i])
+		for i in range(dot_count):
+			draw_circle(Vector2(start_x + float(i) * spacing, dot_y), 3.2, _dot_colors_scratch[i])
 
 	# 1. 冻结多面体冰晶罩（半透明冰蓝多边形 + 内部高光斜线 + 深墨/冰青外轮廓）
 	if frozen:
 		var shell_r := hit_radius + 4.5
 		var sides := 7
-		var ice_pts := PackedVector2Array()
 		for i in range(sides):
 			var ang := -PI * 0.5 + (TAU / float(sides)) * float(i)
 			var r_mod := shell_r * (1.06 if (i % 2 == 0) else 0.94)
-			ice_pts.append(Vector2.from_angle(ang) * r_mod)
-		draw_colored_polygon(ice_pts, Color(0.56, 0.90, 1.0, 0.28))
-		draw_line(ice_pts[0] * 0.72, ice_pts[2] * 0.62, Color(0.90, 0.98, 1.0, 0.72), 1.3)
-		draw_line(ice_pts[5] * 0.68, ice_pts[3] * 0.58, Color(0.86, 0.96, 1.0, 0.56), 1.1)
-		var ice_loop := PackedVector2Array(ice_pts)
-		ice_loop.append(ice_pts[0])
-		draw_polyline(ice_loop, Color(0.07, 0.06, 0.09, 0.85), 2.8)
-		draw_polyline(ice_loop, Color(0.65, 0.94, 1.0, 0.92), 1.6)
+			var pt := Vector2.from_angle(ang) * r_mod
+			_ice_pts_scratch[i] = pt
+			_ice_loop_scratch[i] = pt
+		_ice_loop_scratch[7] = _ice_pts_scratch[0]
+		draw_colored_polygon(_ice_pts_scratch, ICE_FILL_COLOR)
+		draw_line(_ice_pts_scratch[0] * 0.72, _ice_pts_scratch[2] * 0.62, ICE_HIGHLIGHT_A, 1.3)
+		draw_line(_ice_pts_scratch[5] * 0.68, _ice_pts_scratch[3] * 0.58, ICE_HIGHLIGHT_B, 1.1)
+		draw_polyline(_ice_loop_scratch, ICE_OUTLINE_DARK, 2.8)
+		draw_polyline(_ice_loop_scratch, ICE_OUTLINE_LIGHT, 1.6)
+
+	if not burning and not quickened and not electro_charged:
+		return
+
+	var t := float(Time.get_ticks_msec()) * 0.001 + float(get_instance_id() % 37) * 0.17
 
 	# 2. 燃烧：头顶上方周期摆动 1~2 个带深墨描边的炽橙红/暖金火舌
 	if burning:
-		var flame_offsets := [-hit_radius * 0.38, hit_radius * 0.34]
-		for i in range(flame_offsets.size()):
-			var fx := float(flame_offsets[i])
-			var base_y := -hit_radius + 1.0
+		var base_y := -hit_radius + 1.0
+		for i in range(2):
+			var fx := -hit_radius * 0.38 if i == 0 else hit_radius * 0.34
 			var sway := sin(t * 10.5 + float(i) * 2.2) * 2.8
 			var height := (9.5 if i == 0 else 7.5) + cos(t * 12.0 + float(i) * 1.7) * 1.8
 			var half_w := 3.6 if i == 0 else 3.0
-			var flame_pts := PackedVector2Array([
-				Vector2(fx - half_w, base_y),
-				Vector2(fx + sway, base_y - height),
-				Vector2(fx + half_w, base_y),
-			])
-			var core_pts := PackedVector2Array([
-				Vector2(fx - half_w * 0.5, base_y - 0.5),
-				Vector2(fx + sway * 0.8, base_y - height * 0.58),
-				Vector2(fx + half_w * 0.5, base_y - 0.5),
-			])
-			draw_colored_polygon(flame_pts, Color(0.98, 0.38, 0.14, 0.94))
-			draw_colored_polygon(core_pts, Color(1.0, 0.86, 0.30, 0.96))
-			draw_polyline(PackedVector2Array([flame_pts[0], flame_pts[1], flame_pts[2], flame_pts[0]]), Color(0.07, 0.06, 0.09, 0.95), 1.4)
+			var p0 := Vector2(fx - half_w, base_y)
+			var p1 := Vector2(fx + sway, base_y - height)
+			var p2 := Vector2(fx + half_w, base_y)
+			_flame_pts_scratch[0] = p0
+			_flame_pts_scratch[1] = p1
+			_flame_pts_scratch[2] = p2
+			_flame_core_scratch[0] = Vector2(fx - half_w * 0.5, base_y - 0.5)
+			_flame_core_scratch[1] = Vector2(fx + sway * 0.8, base_y - height * 0.58)
+			_flame_core_scratch[2] = Vector2(fx + half_w * 0.5, base_y - 0.5)
+			_flame_loop_scratch[0] = p0
+			_flame_loop_scratch[1] = p1
+			_flame_loop_scratch[2] = p2
+			_flame_loop_scratch[3] = p0
+			draw_colored_polygon(_flame_pts_scratch, FLAME_OUTER_COLOR)
+			draw_colored_polygon(_flame_core_scratch, FLAME_CORE_COLOR)
+			draw_polyline(_flame_loop_scratch, FLAME_INK_COLOR, 1.4)
 
 	# 3. 原激化：周身闪烁 2 条翠绿 Y 字分支小电弧
 	if quickened:
@@ -669,25 +747,24 @@ func _draw_elemental_auras() -> void:
 	# 4. 水雷共存感电：外圈间歇跳动 2 条微型紫电丝折线（雷紫 + 亮白芯）
 	if electro_charged:
 		var step_idx := int(Time.get_ticks_msec() / 90)
+		var r_base := hit_radius + 5.5
 		for i in range(2):
 			var phase_a := 0.48 + 0.52 * absf(sin(t * 9.0 + float(i) * 1.8))
 			var seed_ang := float(step_idx + i * 7 + (get_instance_id() % 19)) * 1.93
 			var a0 := fmod(seed_ang, TAU)
 			var a3 := a0 + (0.65 if i == 0 else -0.65)
-			var r_base := hit_radius + 5.5
-			var p0 := Vector2.from_angle(a0) * r_base
-			var p1 := Vector2.from_angle(lerpf(a0, a3, 0.33)) * (r_base + 4.5 * sin(seed_ang * 2.1))
-			var p2 := Vector2.from_angle(lerpf(a0, a3, 0.67)) * (r_base - 3.5 * cos(seed_ang * 3.3))
-			var p3 := Vector2.from_angle(a3) * r_base
-			var arc_pts := PackedVector2Array([p0, p1, p2, p3])
-			draw_polyline(arc_pts, Color(0.07, 0.06, 0.09, phase_a * 0.85), 3.0, true)
-			draw_polyline(arc_pts, Color(0.74, 0.48, 1.0, phase_a), 1.8, true)
-			draw_polyline(arc_pts, Color(0.96, 0.94, 1.0, phase_a * 0.95), 0.9, true)
+			_arc_pts_scratch[0] = Vector2.from_angle(a0) * r_base
+			_arc_pts_scratch[1] = Vector2.from_angle(lerpf(a0, a3, 0.33)) * (r_base + 4.5 * sin(seed_ang * 2.1))
+			_arc_pts_scratch[2] = Vector2.from_angle(lerpf(a0, a3, 0.67)) * (r_base - 3.5 * cos(seed_ang * 3.3))
+			_arc_pts_scratch[3] = Vector2.from_angle(a3) * r_base
+			draw_polyline(_arc_pts_scratch, Color(0.07, 0.06, 0.09, phase_a * 0.85), 3.0, true)
+			draw_polyline(_arc_pts_scratch, Color(0.74, 0.48, 1.0, phase_a), 1.8, true)
+			draw_polyline(_arc_pts_scratch, Color(0.96, 0.94, 1.0, phase_a * 0.95), 0.9, true)
 
 
 func _draw_ground_shadow(canvas: Node2D, radius: float, y_offset: float) -> void:
 	canvas.draw_set_transform(Vector2(0.0, y_offset), 0.0, Vector2(1.0, 0.52))
-	canvas.draw_circle(Vector2.ZERO, radius, Color(0.03, 0.02, 0.04, 0.36))
+	canvas.draw_circle(Vector2.ZERO, radius, SHADOW_COLOR)
 	canvas.draw_set_transform(Vector2.ZERO)
 
 
@@ -704,7 +781,7 @@ func _draw_health_bar() -> void:
 	var bar_h := 5.0
 	var bar_pos := Vector2(-bar_w * 0.5, -hit_radius - 14.0)
 	var bg_rect := Rect2(bar_pos, Vector2(bar_w, bar_h))
-	draw_rect(bg_rect, Color(0.08, 0.07, 0.10, 0.92), true)
+	draw_rect(bg_rect, HP_BG_COLOR, true)
 	var hp_ratio := clampf(health_comp.current_health / maxf(1.0, health_comp.max_health), 0.0, 1.0)
 	draw_rect(Rect2(bar_pos, Vector2(bar_w * hp_ratio, bar_h)), Color(body_color.r, body_color.g, body_color.b, 1.0), true)
-	draw_rect(bg_rect, Color(0.03, 0.02, 0.04, 1.0), false, 1.2)
+	draw_rect(bg_rect, HP_BORDER_COLOR, false, 1.2)
