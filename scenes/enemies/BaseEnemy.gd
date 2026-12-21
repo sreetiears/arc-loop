@@ -60,6 +60,14 @@ var _visual_scale: Vector2 = Vector2.ONE
 var _breath_phase: float = randf() * TAU
 var _last_flash_amount: float = -1.0
 var _last_rim_electric: float = -1.0
+var _last_impact_frame: float = -1.0
+var _shudder_timer: float = 0.0
+var _shudder_duration: float = 0.0
+var _shudder_amp: float = 0.0
+var _shudder_dir: Vector2 = Vector2.RIGHT
+var _shudder_phase: float = 0.0
+var _impact_frame_timer: float = 0.0
+var _impact_frame_max: float = 0.034
 var _last_overlay_sig: int = -1
 var _last_body_sig: int = -1
 var _last_body_facing: float = NAN
@@ -92,6 +100,7 @@ func _ready() -> void:
 	_ensure_components()
 	_connect_component_signals()
 	setup(enemy_data)
+	set_process(false)
 	if not has_meta("_pool_prewarming") and process_mode != Node.PROCESS_MODE_DISABLED and not _is_dying:
 		if EnemySpatialGrid != null:
 			EnemySpatialGrid.register_enemy(self)
@@ -145,10 +154,30 @@ func _ensure_body_visual() -> void:
 	if _hit_flash_mat != null:
 		_last_flash_amount = -1.0
 		_last_rim_electric = -1.0
+		_last_impact_frame = -1.0
 		_hit_flash_mat.set_shader_parameter("flash_amount", 0.0)
 		_hit_flash_mat.set_shader_parameter("rim_electric", 0.0)
+		_hit_flash_mat.set_shader_parameter("impact_frame", 0.0)
 		_last_flash_amount = 0.0
 		_last_rim_electric = 0.0
+		_last_impact_frame = 0.0
+
+
+func _reset_impact_shudder() -> void:
+	_shudder_timer = 0.0
+	_shudder_duration = 0.0
+	_shudder_amp = 0.0
+	_shudder_dir = Vector2.RIGHT
+	_shudder_phase = 0.0
+	_impact_frame_timer = 0.0
+	_impact_frame_max = 0.034
+	_last_impact_frame = -1.0
+	if _hit_flash_mat != null:
+		_hit_flash_mat.set_shader_parameter("impact_frame", 0.0)
+		_last_impact_frame = 0.0
+	if _body_visual != null and is_instance_valid(_body_visual):
+		_body_visual.position = Vector2.ZERO
+	set_process(false)
 
 
 func _reset_hit_flash_visuals() -> void:
@@ -156,15 +185,95 @@ func _reset_hit_flash_visuals() -> void:
 	_hit_flash_max = 0.14
 	_last_flash_amount = -1.0
 	_last_rim_electric = -1.0
+	_reset_impact_shudder()
 	if _hit_flash_mat != null:
 		_hit_flash_mat.set_shader_parameter("flash_amount", 0.0)
 		_hit_flash_mat.set_shader_parameter("rim_electric", 0.0)
+		_hit_flash_mat.set_shader_parameter("impact_frame", 0.0)
 		_last_flash_amount = 0.0
 		_last_rim_electric = 0.0
+		_last_impact_frame = 0.0
 	_last_body_sig = -1
 	_last_body_facing = NAN
 	if _body_visual != null and is_instance_valid(_body_visual):
+		_body_visual.position = Vector2.ZERO
 		_body_visual.queue_redraw()
+
+
+func apply_impact_shudder(
+	epicenter: Vector2,
+	intensity: float,
+	duration: float,
+	accent_color: Color = Color(1.0, 0.86, 0.42, 1.0),
+	with_impact_frame: bool = false
+) -> void:
+	if _is_dying or process_mode == Node.PROCESS_MODE_DISABLED:
+		return
+	var diff := global_position - epicenter
+	var dir := diff.normalized() if diff.length_squared() > 0.01 else Vector2.RIGHT
+	_shudder_dir = dir
+	_shudder_amp = maxf(_shudder_amp, clampf(intensity, 2.0, 12.0))
+	var clamped_dur := clampf(duration, 0.03, 0.18)
+	_shudder_duration = maxf(_shudder_duration, clamped_dur)
+	_shudder_timer = maxf(_shudder_timer, clamped_dur)
+	trigger_squash_stretch(Vector2(1.28, 0.74))
+	if with_impact_frame:
+		_impact_frame_max = 0.034
+		_impact_frame_timer = 0.034
+		if _hit_flash_mat != null:
+			_hit_flash_mat.set_shader_parameter("impact_tint", accent_color)
+			_hit_flash_mat.set_shader_parameter("impact_frame", 1.0)
+			_last_impact_frame = 1.0
+		_update_body_redraw_if_needed(true)
+	set_process(true)
+
+
+func _process(delta: float) -> void:
+	if _is_dying:
+		_reset_impact_shudder()
+		return
+	if GameManager != null and (GameManager.is_paused or GameManager.current_state != GameManager.GameState.PLAYING):
+		if _body_visual != null and is_instance_valid(_body_visual):
+			_body_visual.position = Vector2.ZERO
+		return
+
+	var unscaled_dt := clampf(delta / maxf(Engine.time_scale, 0.02), 0.0, 0.05)
+	if unscaled_dt <= 0.0:
+		return
+
+	if _shudder_timer > 0.0:
+		_shudder_timer = maxf(0.0, _shudder_timer - unscaled_dt)
+		_shudder_phase += unscaled_dt * 115.0
+		var decay := clampf(_shudder_timer / maxf(0.001, _shudder_duration), 0.0, 1.0)
+		var perp := Vector2(-_shudder_dir.y, _shudder_dir.x)
+		var axial := sin(_shudder_phase) * _shudder_amp * decay
+		var lateral := cos(_shudder_phase * 1.43) * _shudder_amp * 0.35 * decay
+		if _body_visual != null and is_instance_valid(_body_visual):
+			_body_visual.position = _shudder_dir * axial + perp * lateral
+		if _shudder_timer <= 0.0:
+			_shudder_amp = 0.0
+			_shudder_duration = 0.0
+			if _body_visual != null and is_instance_valid(_body_visual):
+				_body_visual.position = Vector2.ZERO
+
+	if _impact_frame_timer > 0.0:
+		_impact_frame_timer = maxf(0.0, _impact_frame_timer - unscaled_dt)
+		var imp := clampf(_impact_frame_timer / maxf(0.001, _impact_frame_max), 0.0, 1.0) if _impact_frame_timer > 0.0 else 0.0
+		if _hit_flash_mat != null and absf(imp - _last_impact_frame) > 0.001:
+			_hit_flash_mat.set_shader_parameter("impact_frame", imp)
+			_last_impact_frame = imp
+			_update_body_redraw_if_needed(true)
+
+	if _shudder_timer <= 0.0 and _impact_frame_timer <= 0.0:
+		_shudder_amp = 0.0
+		_shudder_duration = 0.0
+		if _body_visual != null and is_instance_valid(_body_visual):
+			_body_visual.position = Vector2.ZERO
+		if _hit_flash_mat != null and _last_impact_frame != 0.0:
+			_hit_flash_mat.set_shader_parameter("impact_frame", 0.0)
+			_last_impact_frame = 0.0
+			_update_body_redraw_if_needed(true)
+		set_process(false)
 
 
 func _kill_spawn_bounce_tween() -> void:
@@ -277,8 +386,9 @@ func _compute_body_visual_sig() -> int:
 	var cracked := 1 if (health_comp != null and health_comp.is_shield_cracked()) else 0
 	var dying := 1 if _is_dying else 0
 	var flash_on := 1 if _hit_flash_timer > 0.0 else 0
-	var rim_q := clampi(int(round(_last_rim_electric * 1000.0)), 0, 4095) if _last_rim_electric >= 0.0 else 0
-	var sig := frozen | (cracked << 1) | (dying << 2) | (flash_on << 3) | (rim_q << 4)
+	var imp_on := 1 if _impact_frame_timer > 0.0 else 0
+	var rim_q := clampi(int(round(_last_rim_electric * 1000.0)), 0, 2047) if _last_rim_electric >= 0.0 else 0
+	var sig := frozen | (cracked << 1) | (dying << 2) | (flash_on << 3) | (imp_on << 4) | (rim_q << 5)
 	sig |= ((_get_body_visual_sig() & 0xFF) << 16)
 	return sig
 
@@ -413,6 +523,7 @@ func on_pool_release() -> void:
 			EnemySpatialGrid.unregister_enemy(self)
 	_visual_scale = Vector2.ONE
 	_kill_spawn_bounce_tween()
+	_reset_impact_shudder()
 	if is_in_group("enemies"):
 		remove_from_group("enemies")
 	velocity = Vector2.ZERO
@@ -613,6 +724,7 @@ func _on_died() -> void:
 			EnemySpatialGrid.unregister_enemy(self)
 	_visual_scale = Vector2.ONE
 	_kill_spawn_bounce_tween()
+	_reset_impact_shudder()
 	if is_in_group("enemies"):
 		remove_from_group("enemies")
 	EventBus.enemy_killed.emit(global_position)
