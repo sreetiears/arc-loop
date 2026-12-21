@@ -491,30 +491,32 @@ func apply_movement_and_knockback(desired_vel: Vector2, respect_element_speed: b
 		var query_r := maxf(hit_radius * 2.2, hit_radius + EnemySpatialGrid.get_max_hit_radius())
 		var buf := EnemySpatialGrid.acquire_query_buffer()
 		var hit_count := EnemySpatialGrid.query_radius_into(global_position, query_r, buf, self)
-		var max_checks := mini(hit_count, 6)
-		for i in range(max_checks):
-			var other := buf[i]
-			if other == null or not is_instance_valid(other):
-				continue
-			var other_r := 18.0
-			if other is BaseEnemy:
-				other_r = (other as BaseEnemy).hit_radius
-			elif other is TestEnemy:
-				other_r = (other as TestEnemy).hit_radius
-			var min_sep := (hit_radius + other_r) * 0.92
-			var diff := global_position - other.global_position
-			var dist_sq := diff.length_squared()
-			if dist_sq < min_sep * min_sep:
-				if dist_sq > 0.0001:
-					var dist := sqrt(dist_sq)
-					var overlap := (min_sep - dist) / maxf(min_sep, 1.0)
-					sep_vel += (diff / dist) * (overlap * 240.0)
-				else:
-					var angle := float((get_instance_id() + i * 7) % 16) * (TAU / 16.0)
-					sep_vel += Vector2.from_angle(angle) * 140.0
+		if hit_count > 0:
+			var max_checks := mini(hit_count, 32)
+			var start_idx := (get_instance_id() & 0x7FFFFFFF) % hit_count
+			for step in range(max_checks):
+				var other := buf[(start_idx + step) % hit_count]
+				if other == null or not is_instance_valid(other):
+					continue
+				var other_r := 18.0
+				if other is BaseEnemy:
+					other_r = (other as BaseEnemy).hit_radius
+				elif other is TestEnemy:
+					other_r = (other as TestEnemy).hit_radius
+				var min_sep := (hit_radius + other_r) * 0.92
+				var diff := global_position - other.global_position
+				var dist_sq := diff.length_squared()
+				if dist_sq < min_sep * min_sep:
+					if dist_sq > 0.0001:
+						var dist := sqrt(dist_sq)
+						var overlap := (min_sep - dist) / maxf(min_sep, 1.0)
+						sep_vel += (diff / dist) * (overlap * 280.0)
+					else:
+						var angle := float((get_instance_id() + other.get_instance_id() * 13) & 15) * (TAU / 16.0)
+						sep_vel += Vector2.from_angle(angle) * 180.0
 		EnemySpatialGrid.release_query_buffer(buf)
-		if sep_vel.length_squared() > 67600.0:
-			sep_vel = sep_vel.limit_length(260.0)
+		if sep_vel.length_squared() > 78400.0:
+			sep_vel = sep_vel.limit_length(280.0)
 
 	velocity = move_v + _knockback_vel + sep_vel
 	if velocity.length_squared() > 0.01:
