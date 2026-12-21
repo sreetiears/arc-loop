@@ -6,6 +6,7 @@ signal portal_entered(portal_type: String)
 
 const UNLOCK_WAVE_DURATION: float = 0.45
 const UNLOCK_MOTE_COUNT: int = 7
+const UNLOCK_ENTRY_GRACE: float = 0.55
 
 @export var portal_type: String = "rope"
 @export var portal_radius: float = 44.0
@@ -19,6 +20,8 @@ var _anim_time: float = 0.0
 var _unlock_wave_elapsed: float = -1.0
 var _use_local_ring_fallback: bool = false
 var _unlock_motes: Array[Dictionary] = []
+var _entry_grace_timer: float = 0.0
+var _monitoring_armed: bool = false
 
 var _col_shape: CollisionShape2D
 var _title_label: Label
@@ -44,6 +47,12 @@ func _process(delta: float) -> void:
 		return
 
 	_anim_time += delta
+
+	if is_unlocked and not _monitoring_armed:
+		var unscaled_dt := clampf(delta / maxf(Engine.time_scale, 0.02), 0.0, 0.05)
+		_entry_grace_timer = maxf(0.0, _entry_grace_timer - unscaled_dt)
+		if _entry_grace_timer <= 0.0:
+			_arm_portal_collision()
 
 	if _unlock_wave_elapsed >= 0.0:
 		_unlock_wave_elapsed += delta
@@ -82,14 +91,26 @@ func set_custom_labels(p_title: String, p_unlocked_sub: String = "", p_locked_su
 	_refresh_visuals()
 
 
+func _arm_portal_collision() -> void:
+	_monitoring_armed = true
+	set_deferred("monitoring", true)
+	if _col_shape != null:
+		_col_shape.set_deferred("disabled", false)
+
+
 func unlock() -> void:
 	var was_unlocked := is_unlocked
 	is_unlocked = true
 	_triggered = false
 	_ensure_children()
-	set_deferred("monitoring", true)
-	if _col_shape != null:
-		_col_shape.set_deferred("disabled", false)
+	if not was_unlocked:
+		_entry_grace_timer = UNLOCK_ENTRY_GRACE
+		_monitoring_armed = false
+		set_deferred("monitoring", false)
+		if _col_shape != null:
+			_col_shape.set_deferred("disabled", true)
+	elif _entry_grace_timer <= 0.0 and not _monitoring_armed:
+		_arm_portal_collision()
 	_refresh_visuals()
 	if not was_unlocked:
 		_trigger_unlock_ceremony()
@@ -99,6 +120,8 @@ func unlock() -> void:
 func lock() -> void:
 	is_unlocked = false
 	_triggered = false
+	_entry_grace_timer = 0.0
+	_monitoring_armed = false
 	_unlock_wave_elapsed = -1.0
 	_use_local_ring_fallback = false
 	_unlock_motes.clear()
