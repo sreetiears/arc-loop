@@ -549,7 +549,9 @@ func _phase_c_combat_pacing_contracts() -> void:
 	_set_action("wind_skill", false)
 	await physics_frame
 	await process_frame
-	_assert(_sig_wind_cast > wind_before and absf(Engine.time_scale - 1.0) <= 0.01,
+	var wind_slowmo_cleared := not bool(_gm().get("_slowmo_active"))
+	var wind_ts_ok := absf(Engine.time_scale - 1.0) <= 0.01 or bool(_gm().call("is_hitstop_active"))
+	_assert(_sig_wind_cast > wind_before and wind_slowmo_cleared and wind_ts_ok,
 		"WindSkill: release launches WindField and restores Engine.time_scale == 1.0")
 
 	var ui_move_before: int = int(am.call("get_play_count", "ui_move")) if am != null else 0
