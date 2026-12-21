@@ -54,6 +54,7 @@ func _ready() -> void:
 	EventBus.loop_triggered.connect(_on_loop_triggered)
 	EventBus.pylon_charged.connect(_on_pylon_charged)
 	EventBus.pause_toggled.connect(_on_pause_toggled)
+	EventBus.player_died.connect(_on_player_died)
 	queue_redraw()
 
 
@@ -359,6 +360,19 @@ func _on_cinematic_closeup_started(
 func _on_pause_toggled(paused: bool) -> void:
 	if paused:
 		_camera_director.on_paused()
+
+
+func _on_player_died() -> void:
+	if player == null or not is_instance_valid(player):
+		return
+	player._is_dead = false
+	player.current_health = player.max_health
+	player._hit_invuln_timer = 1.0
+	EventBus.player_health_changed.emit(player.current_health, player.max_health)
+	var popup := _acquire_popup()
+	if popup != null:
+		popup.setup_reaction(player.global_position + Vector2(0.0, -36.0), "训练场护盾已重置生命", Color(0.42, 0.94, 0.64, 1.0))
+		_register_active_popup(popup)
 
 
 func _setup_grid_backdrop() -> void:
