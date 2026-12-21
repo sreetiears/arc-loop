@@ -1,81 +1,88 @@
 # 电弧回路（ARC LOOP）
 
-围绕「**联结（Connection / Link）**」主题打造的 Godot 4.7.2（GDScript, Forward Plus + HDR 2D）2D 俯视角霓虹几何动作肉鸽游戏。
+围绕「**联结（Connection / Link）**」主题打造的 **Godot 4.7.2** 2D 俯视角动作肉鸽游戏。  
+支持 **100% 全键盘零鼠标操作**，单局完整流程约 4～5 分钟。所有画面与音效均由代码与着色器程序化生成，零外部第三方版权素材。
 
-## 核心玩法与阶段演进（S1 -> S2 -> S3 -> S4）
-- **Stage 1 · 底层雷绳引擎**：`40px` 定距采样、超长尾部动态回收、`0.2s` 距离衰减电击与多点软上限叠加、20 层导电降抗；基于路径累计转向角（$\ge 250^\circ$）与缺口比的准闭合检测，结合等周商 $Q = 4\pi A / P^2$ 量化圆度并降下 `PERFECT / GREAT / OK` 三档无 ICD 分形天雷。
-- **Stage 2 · 高等元素论 + `Q` 插桩通道 + 月感电**：实现 `1U/2U` 元素量线性衰减、`2.5s / 3-hit` 独立 ICD、水雷共存、风扩散（`火 > 水 > 雷 > 冰`）、7 组双桩共鸣通道及多桩闭合大阵；水桩满层召唤 `FastNoiseLite` 雷暴云 + HDR 弯月环 + 分形月雷与 `-7°` 倾斜暴击飘字；全键盘 `E / L` 短按 $\pm 30^\circ$ 微吸附瞬发及长按慢放调角风场。
-- **Stage 3 · 5 间单屏地下城与肉鸽构筑**：`ObjectPool` 对象池 + 节点式 FSM 状态机；4 种特色小怪（`Swarmer`、`Charger`、`Cutter`、`Tank`）+ Room 5 Boss `BossResonantCore`；20 份 `.tres` 配置资产、双分支传送门与 10 项全键盘肉鸽三选一词条；通关解锁无尽模式（Room 6+）及 `F1/F2/F3` 调试工具链。
-- **Stage 4 · 视听精修、引导优化与正式封包（v1.0 FINAL）**：
-  - **程序化零版权音效引擎（`AudioManager.gd`）**：27 组 `22050Hz 16-bit Mono` `AudioStreamWAV` 合成音效、14 路 `--headless` 安全轮转语音池、2.2s 连杀升调（`pitch_scale` `1.0 -> 1.45`）、严谨受击判伤防误触与 `[M]` 全局静音开关。
-  - **双 Shader 视听升级**：`grid_bg.gdshader` 接入四大场景（`DungeonRoom` / `Stage1Arena` / `TitleScreen` / `ResultScreen`），支持闭合落雷/桩终极/Boss 响应式脉冲；`hit_flash.gdshader` 隔离挂载于 `BodyVisual` 子节点，受击闪白不遮蔽血条、元素光环与战斗预警线。
-  - **引导、打击感与 UI 可读性**：Room 1 地面引导动态脉冲与首圈后文案切换；`CutterEnemy` 切线预警虚线与准星；`Tank`/`Boss` 破盾独立信号与飘字；通道激活/断线过热/进房回血飘字；Boss 二阶段专属过载提示；`HUD` 静音/连杀/激活通道展示、`ResultScreen` 闭合回路统计与 `tools/package_release.ps1` 一键封包脚本。
+## 快速试玩
 
-## 环境要求
-- **引擎**：Godot 4.7.2 Standard（GDScript，Forward Plus + `HDR 2D`）
-- **主场景入口**：`res://scenes/main/TitleScreen.tscn`（支持主菜单 `A/D` 直选 Room `1~5`、无尽模式或 `Stage1Arena.tscn` 自由训练场）
+- 前往 [Releases（最新版本）](https://github.com/sreetiears/arc-loop/releases/latest) 下载 Windows x64 单文件 **`arc_loop.exe`**（已内嵌 PCK，无需安装，双击即可运行）。
+- 主菜单支持直接进入 **新手教学**、**正式冒险（Room 1～5）**、**无尽模式（Room 6+）** 与 **自由训练场**。
 
-## 全键盘零鼠标操作说明
+## 核心玩法与特色
+
+### 雷绳闭环与等周商天雷
+- 拖曳雷绳时按固定间距生成带电判定点，持续对周围敌人造成距离衰减电击，并叠加导电降抗层数（最高 20 层）。
+- 当移动轨迹形成准闭合回路（累计转向角 ≥ 250° 且缺口比达标）时，自动吸附封口并依据等周商 $Q = 4\pi A / P^2$ 评估圆度，降下 **`PERFECT` / `GREAT` / `OK`** 三档无内置冷却（ICD）的分形天雷。
+
+### 元素反应与双桩共鸣通道
+- 内置火、水、冰、草、雷、风多元素反应体系（含 `1U / 2U` 元素量线性衰减、`2.5s / 3-hit` 独立 ICD、水雷共存与风扩散优先级）。
+- 按 `Q` 在脚下插下元素桩并用雷绳依次连过两根元素桩，即可建立跨属性**双桩共鸣通道**，配合多桩闭环打出连锁爆发。
+- 水桩满层充能可召唤「**月感电 · 雷暴云**」，降下分形月雷并弹出倾斜暴击数字。
+- 风场技能（`E / L`）支持短按 ±30° 微吸附瞬发，以及长按慢放、方向键精确调角后发射。
+
+### 地下城闯关、Boss 战与肉鸽构筑
+- 内置 **6 步交互式新手教学**，循序渐进引导拖线、冲刺画圈、充能月感电、插桩建通道、风场与破盾护线。
+- **5 间递进单屏房间**：涵盖追逐者（`Swarmer`）、冲锋者（`Charger`）、剪线者（`Cutter`）、护盾守卫（`Tank`）四类机制各异的敌人，以及 Room 5 首领「**元素谐振核**」（带元素护盾与二阶段相位过载）。
+- 清场后开启双分支强化传送门（雷绳分支 / 元素 · 风场分支），提供 **10 项全键盘肉鸽三选一词条**；通关后解锁**无尽模式（Room 6+）**。
+
+### 打击感演出与程序化视听
+- **分层卡肉与特写系统**：4 档爆炸顿帧（弹性缓出恢复、高档抢占）与三方时间缩放仲裁（风场慢放 / 卡肉 / 特写）。
+- **统一相机导演 `CameraDirector`**：非缩放定向震屏、冲击后坐力弹簧、微缩放推镜与三段式爆发特写拉近（含竞技场防露黑边钳制）。
+- **自研着色器**：响应式网格背景（`grid_bg.gdshader`）、受击与冲击帧闪白（`hit_flash.gdshader`）、屏幕空间色差与冲击波后处理（`impact_post_fx.gdshader`）、雷绳 / 危险域 / 月感电云层着色器。
+- **零版权合成音效**：运行时纯数学波形合成 `22050Hz 16-bit Mono` `AudioStreamWAV` 音效池，支持连杀升调与 `[M]` 全局静音。
+
+## 操作说明
+
+全流程支持纯键盘操作（雷绳同时保留鼠标右键作为可选输入）：
 
 | 按键 | 功能 |
 | :--- | :--- |
-| `W A S D` / `↑ ↓ ← →` | 菜单导航 / 八方向移动与朝向（TitleScreen 中 `A/D` 选择起始房间 `1~5`） |
-| `Space` / `J` | 菜单确认 / 拖出雷绳（默认按住出线、松开收线；按 `T` 切换常驻自动拖线） |
-| `Shift` / `K` | 相位冲刺（短无敌帧，冲刺中不断线） |
+| `W A S D` / `↑ ↓ ← →` | 菜单导航 / 八方向移动（标题页 `A/D` 选择起始房间 `1～5`） |
+| `Space` / `J` | 菜单确认 / 拖出雷绳（默认按住出线、松开收线；`T` 切换常驻自动拖线） |
+| `Shift` / `K` | 相位冲刺（含短无敌帧，冲刺中不断线，支持卡肉期间输入缓冲） |
 | `Q` / `U` | 在脚下插下当前装填的元素桩并自动轮转 |
 | `Tab` / `1~4` / `I` | 切换装填元素（`1` 火、`2` 水、`3` 冰、`4` 草）；三选一界面 `1~3` 选卡 |
-| `E` / `L` | 发射风场（短按朝向微吸附瞬发；长按慢放并用方向键旋转调角，松手发射） |
-| `M` | 全局静音开关（Title / 战斗 / 暂停 / 结算全界面即时切换） |
-| `Esc` / `R` | 暂停菜单（继续战斗 / 重新开始 / 返回主菜单）/ 快速重开当前场景 |
-| `F1` / `F2` / `F3` | 调试跳关与自动选卡 / 无敌模式开关 / 数学与 `ObjectPool` 对象池调试面板显隐 |
+| `E` / `L` | 风场技能（短按微吸附瞬发；长按慢放并用方向键旋转调角，松手发射） |
+| `M` | 全局静音开关（标题 / 战斗 / 暂停 / 结算全界面生效） |
+| `H` | 折叠 / 展开 HUD 键位提示精简模式 |
+| `Esc` / `R` | 暂停菜单（继续 / 重开 / 返回主菜单）/ 快速重开当前场景 |
+| `F1` / `F2` / `F3` | 调试跳关与自动选卡 / 无敌模式开关 / 数学与对象池实时调试面板 |
 
-## 无头校验、全量测试与打包脚本（串行执行）
+## 项目结构
 
-> **重要提示**：在 Windows 下运行多个 `Godot --headless` 进程操作同一工程目录会产生缓存与输入竞争，请务必串行运行或直接使用一键脚本。
+```text
+arc_loop/
+├── autoload/        # 全局单例：EventBus、GameManager、ReactionResolver、PylonLinkManager、AudioManager、VFXManager、EnemySpatialGrid
+├── components/      # 通用组件：元素附着与衰减、生命值、对象池、状态机
+├── resources/       # 房间、敌人与肉鸽强化词条的 .tres 数据资源
+├── scenes/
+│   ├── main/        # 主场景：TitleScreen、TutorialLevel、DungeonRoom、Stage1Arena、ResultScreen、CameraDirector
+│   ├── player/      # 主角控制、雷绳系统（几何/战斗/视觉）、插桩器、风场技能
+│   ├── enemies/     # 4 种机制小怪、测试木桩、首领元素谐振核与敌方弹幕
+│   ├── world/       # 元素桩、共鸣通道、落雷区、风场、月感电雷暴云、传送门与飘字
+│   ├── vfx/         # 池化特效节点（碎屑、冲击波环、焦痕、残影、分形电弧）
+│   └── ui/          # 战斗 HUD、肉鸽三选一、教学浮层、自由训练场暂停与调试面板
+├── shaders/         # 自研 GLSL/Godot 着色器
+├── tests/           # 14 套无头自动化测试与对抗探针脚本
+└── tools/           # 一键串行校验、测试与导出脚本（package_release.ps1）
+```
+
+## 源码运行与测试构建
+
+### 本地运行
+1. 安装 **Godot 4.7.2 Standard**。
+2. 在 Godot 编辑器中导入并打开仓库内的 `project.godot`，按 `F5` 启动（入口场景：`res://scenes/main/TitleScreen.tscn`）。
+
+### 自动化测试与打包
+仓库提供 Windows PowerShell 5.1 一键校验与封包脚本，串行执行资源导入、主场景冒烟、**14 套无头自动化测试套件**（覆盖核心机制、元素反应、关卡流程、特效上限、性能契约、打击感与游玩体验回归）以及 `.pck` / 独立 `.exe` 导出：
 
 ```powershell
-# 一键串行校验与打包（推荐）
-Set-Location d:\pr_g\fresh\anliqun\game\arc_loop
 powershell -ExecutionPolicy Bypass -File .\tools\package_release.ps1
 ```
 
-也可手动逐条串行执行（每步后检查 `$LASTEXITCODE`）：
+> 导出单文件 `build/arc_loop.exe` 需在对应路径放置 Godot 4.7.2 官方导出模板（`windows_release_x86_64.exe`）；未放置模板时脚本会自动跳过 `.exe` 导出并完成测试与 `.pck` 校验。
 
-```powershell
-$godot = "..\tools\godot\Godot_v4.7.2-stable_win64_console.exe"
+## 技术栈与素材说明
 
-# 1. 资源导入与主场景冒烟
-& $godot --headless --path . --import --quit
-& $godot --headless --path . --quit-after 30
-
-# 2. Stage 2 / 3 / 4 全量自动化测试与对抗探针（串行）
-& $godot --headless --path . --script res://tests/run_stage2_tests.gd
-& $godot --headless --path . --script res://tests/challenger_probes.gd
-& $godot --headless --path . --script res://tests/run_stage3_tests.gd
-& $godot --headless --path . --script res://tests/challenger_s3_probes.gd
-& $godot --headless --path . --script res://tests/run_stage4_tests.gd
-& $godot --headless --path . --script res://tests/challenger_s4_probes.gd
-
-# 3. 资源包校验（无需导出模板）
-& $godot --headless --path . --export-pack "Windows Desktop" "build/arc_loop.pck"
-
-# 4. Windows 单文件 .exe 导出（需在 tools/godot/editor_data/export_templates/4.7.2.stable/ 放置官方导出模板）
-& $godot --headless --path . --export-release "Windows Desktop" "build/arc_loop.exe"
-```
-
-## 1～3 分钟 MP4 实机演示视频录制分镜清单（Shotlist）
-
-总建议时长：**02:15**（1080p / 60fps，开启游戏音效，零旁白即可清晰展示机制）：
-
-1. **00:00 – 00:15｜标题界面与零鼠标操控总览**
-   - 展示 `TitleScreen` 动态脉冲网格背景与右侧全键盘键位图例，按 `A/D` 切换起始房间后再按 `Space` 进入 Room 1。
-2. **00:15 – 00:40｜Room 1 新手引导与首次闭合落雷**
-   - 沿地面旋转脉冲虚线圆拖曳雷绳电击追逐者，触发首次 `PERFECT/GREAT` 准闭合天雷，展示引导文案动态切换与连杀升调提示音。
-3. **00:40 – 01:10｜`Q` 补桩、双桩共鸣通道与「月感电」雷暴云**
-   - 按 `Q` 插桩并用雷绳磁吸连过两根元素桩，展示中点 `"通道: <名称>"` 飘字与 HUD `激活通道`；触发水桩满 4 层召唤「月感电·雷暴云」，展示银青弯月、分形月雷与 `-7°` 倾斜暴击数字。
-4. **01:10 – 01:35｜风场聚怪扩散与双传送门三选一**
-   - 长按 `E` 展示慢放调角风场聚怪扩散清场；走入上方发光传送门，键盘 `A/D` + `Space` 完成肉鸽三选一强化进入下一房间（展示进房 `+20 HP 回路修复`）。
-5. **01:35 – 02:00｜Room 3 剪线者预警与护盾守卫破盾**
-   - 展示 `CutterEnemy` 紫红切线预警虚线及冲刺规避（或触发过热飘字），用超载/超导/`PERFECT` 落雷击碎 `TankEnemy` 护盾触发 `"护盾击破!"` 顿帧与碎冰音效。
-6. **02:00 – 02:20｜Room 5 Boss「元素谐振核」与结算闭环**
-   - 展示 Boss 元素护盾破盾、二阶段 `"相位过载 · II"` 切换、击败进入 `ResultScreen`（显示击杀/反应/闭合回路次数与无尽模式入口），演示 `M` 静音切换或 `F3` 调试面板收尾。
+- **引擎与语言**：Godot 4.7.2 Standard / GDScript（Forward Plus + HDR 2D）
+- **视觉与音频**：全部几何角色、场景、特效均通过 GDScript 与自研 Shader 程序化绘制；全部音效由 `AudioManager` / `AudioSfxSynthesizer` 在运行时通过数学波形合成为 `AudioStreamWAV`，不包含任何外部第三方版权图片、模型或音频素材。
