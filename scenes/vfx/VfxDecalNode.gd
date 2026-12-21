@@ -6,6 +6,8 @@ enum Kind {
 	SCORCH,
 }
 
+var _vfx_in_idle: bool = false
+
 var kind: int = Kind.DEATH_STAIN
 var elapsed: float = 0.0
 var duration: float = 3.5

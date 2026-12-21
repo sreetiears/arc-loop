@@ -1,6 +1,8 @@
 extends Node2D
 ## 对象池化冲刺残影节点。
 
+var _vfx_in_idle: bool = false
+
 var elapsed: float = 0.0
 var duration: float = 0.20
 var base_alpha: float = 0.68

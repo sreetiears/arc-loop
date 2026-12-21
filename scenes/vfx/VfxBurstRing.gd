@@ -18,6 +18,8 @@ enum Mode {
 
 const INK_COLOR: Color = Color(0.07, 0.06, 0.09, 1.0)
 
+var _vfx_in_idle: bool = false
+
 var mode: int = Mode.RING
 var elapsed: float = 0.0
 var duration: float = 0.28

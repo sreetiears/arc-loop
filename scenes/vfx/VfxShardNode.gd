@@ -9,6 +9,8 @@ enum Shape {
 	FLAME,
 }
 
+var _vfx_in_idle: bool = false
+
 var shape_kind: int = Shape.POLYGON_SHARD
 var elapsed: float = 0.0
 var duration: float = 0.38

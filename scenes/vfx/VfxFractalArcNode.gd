@@ -1,6 +1,8 @@
 extends Node2D
 ## 对象池化分形电弧节点。
 
+var _vfx_in_idle: bool = false
+
 var elapsed: float = 0.0
 var duration: float = 0.14
 var width: float = 1.8

@@ -7,7 +7,8 @@ static func acquire_capped(active_arr: Array, idle_arr: Array, max_cap: int, wor
 		while active_arr.size() >= max_cap:
 			var oldest := active_arr.pop_front() as Node2D
 			if oldest != null and is_instance_valid(oldest) and not oldest.is_queued_for_deletion() and oldest.get_parent() == world:
-				oldest.call("reset_pool_state")
+				oldest.reset_pool_state()
+				oldest._vfx_in_idle = false
 				active_arr.append(oldest)
 				return oldest
 
@@ -25,6 +26,7 @@ static func acquire_uncapped(active_arr: Array, idle_arr: Array, world: Node2D, 
 	if node == null:
 		node = factory_script.new() as Node2D
 
+	node._vfx_in_idle = false
 	attach_to_world(node, world)
 	active_arr.append(node)
 	return node
@@ -36,6 +38,7 @@ static func attach_to_world(node: Node2D, world: Node2D) -> void:
 		p.remove_child(node)
 	if node.get_parent() != world:
 		world.add_child(node)
+	node._vfx_in_idle = false
 	node.visible = true
 	node.process_mode = Node.PROCESS_MODE_INHERIT
 
@@ -49,9 +52,9 @@ static func recycle_to_idle(node: Node2D, idle_arr: Array, idle_pool: Node2D) ->
 	if idle_pool != null and is_instance_valid(idle_pool) and node.get_parent() != idle_pool:
 		idle_pool.add_child(node)
 	node.visible = false
-	if node.has_method("reset_pool_state"):
-		node.call("reset_pool_state")
-	if not idle_arr.has(node):
+	node.reset_pool_state()
+	if not node._vfx_in_idle:
+		node._vfx_in_idle = true
 		idle_arr.append(node)
 
 
@@ -63,11 +66,17 @@ static func recycle_active_list(active_arr: Array, idle_arr: Array, idle_pool: N
 
 
 static func step_active_list(active_arr: Array, idle_arr: Array, idle_pool: Node2D, dt: float) -> void:
-	for i in range(active_arr.size() - 1, -1, -1):
+	var write_idx: int = 0
+	var count: int = active_arr.size()
+	for i in range(count):
 		var node := active_arr[i] as Node2D
 		if node == null or not is_instance_valid(node) or node.is_queued_for_deletion():
-			active_arr.remove_at(i)
 			continue
-		if not bool(node.call("step", dt)):
-			active_arr.remove_at(i)
+		if node.step(dt):
+			if write_idx != i:
+				active_arr[write_idx] = node
+			write_idx += 1
+		else:
 			recycle_to_idle(node, idle_arr, idle_pool)
+	if write_idx < count:
+		active_arr.resize(write_idx)

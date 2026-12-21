@@ -59,8 +59,7 @@ var _vignette_duration: float = 0.0
 var _vignette_intensity: float = 0.0
 
 var _reaction_frame_id: int = -1
-var _reaction_frame_counts: Dictionary = {}
-var _reaction_frame_cells: Dictionary = {}
+var _reaction_frame_burst_counts: Dictionary = {}
 var _reaction_frame_total: int = 0
 
 
@@ -179,10 +178,7 @@ func _on_world_layer_tree_exiting(exiting_layer: Node2D) -> void:
 	_active_fractal_arcs.clear()
 	_internal_fractal_arcs = 0
 	_external_fractal_counts.clear()
-	_reaction_frame_id = -1
-	_reaction_frame_counts.clear()
-	_reaction_frame_cells.clear()
-	_reaction_frame_total = 0
+	_reset_reaction_frame_state()
 	reset_debug_peaks()
 	_world_layer = null
 	_world_layer_scene = null
@@ -347,7 +343,7 @@ func set_external_fractal_arc_count(source_id: String, count: int) -> void:
 
 func get_active_fractal_arc_count() -> int:
 	var total := _internal_fractal_arcs
-	for k in _external_fractal_counts.keys():
+	for k in _external_fractal_counts:
 		total += maxi(0, int(_external_fractal_counts[k]))
 	return total
 
@@ -389,10 +385,7 @@ func clear_all_active() -> void:
 
 	_internal_fractal_arcs = 0
 	_external_fractal_counts.clear()
-	_reaction_frame_id = -1
-	_reaction_frame_counts.clear()
-	_reaction_frame_cells.clear()
-	_reaction_frame_total = 0
+	_reset_reaction_frame_state()
 	reset_debug_peaks()
 
 	_vignette_elapsed = 0.0
@@ -460,35 +453,49 @@ func _on_rope_cut(world_pos: Vector2, _overheat_duration: float) -> void:
 	VfxPresets.spawn_rope_cut(self, world, world_pos)
 
 
+func _reset_reaction_frame_state() -> void:
+	_reaction_frame_id = -1
+	_reaction_frame_total = 0
+	for rid in _reaction_frame_burst_counts:
+		var entry := _reaction_frame_burst_counts[rid] as Dictionary
+		entry["frame"] = -1
+		entry["count"] = 0
+		(entry["cells"] as Dictionary).clear()
+
+
 func _on_reaction_triggered(world_pos: Vector2, reaction_id: String, _display_name: String, color: Color, target: Node) -> void:
 	var cur_frame: int = Engine.get_process_frames()
 	if cur_frame != _reaction_frame_id:
 		_reaction_frame_id = cur_frame
-		_reaction_frame_counts.clear()
-		_reaction_frame_cells.clear()
 		_reaction_frame_total = 0
 
 	if _reaction_frame_total >= MAX_TOTAL_REACTION_BURSTS_PER_FRAME:
 		return
 
-	var cur_count: int = int(_reaction_frame_counts.get(reaction_id, 0))
+	var entry: Dictionary
+	if _reaction_frame_burst_counts.has(reaction_id):
+		entry = _reaction_frame_burst_counts[reaction_id]
+		if int(entry["frame"]) != cur_frame:
+			entry["frame"] = cur_frame
+			entry["count"] = 0
+			(entry["cells"] as Dictionary).clear()
+	else:
+		entry = {"frame": cur_frame, "count": 0, "cells": {}}
+		_reaction_frame_burst_counts[reaction_id] = entry
+
+	var cur_count: int = int(entry["count"])
 	if cur_count >= MAX_SAME_REACTION_BURSTS_PER_FRAME:
 		return
 
 	var cx: int = floori(world_pos.x / REACTION_VFX_CELL_SIZE)
 	var cy: int = floori(world_pos.y / REACTION_VFX_CELL_SIZE)
 	var cell_key: int = (cx & 0xFFFFFFFF) | (cy << 32)
-	var cells_dict: Dictionary
-	if _reaction_frame_cells.has(reaction_id):
-		cells_dict = _reaction_frame_cells[reaction_id]
-		if cells_dict.has(cell_key):
-			return
-	else:
-		cells_dict = {}
-		_reaction_frame_cells[reaction_id] = cells_dict
+	var cells_dict: Dictionary = entry["cells"]
+	if cells_dict.has(cell_key):
+		return
 
 	cells_dict[cell_key] = true
-	_reaction_frame_counts[reaction_id] = cur_count + 1
+	entry["count"] = cur_count + 1
 	_reaction_frame_total += 1
 
 	spawn_reaction_burst(world_pos, reaction_id, color, target)
