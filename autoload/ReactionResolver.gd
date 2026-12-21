@@ -15,11 +15,34 @@ const AGGRAVATE_DAMAGE: float = 22.0
 const SHATTER_DAMAGE: float = 35.0
 const GRASS_SEED_SCENE_PATH: String = "res://scenes/world/GrassSeed.tscn"
 
+const INFUSED_ELEM_MASK: int = 7
+const REACT_SWIRL: int = 1 << 3
+const REACT_SHATTER: int = 1 << 4
+const REACT_ELECTRO_CHARGED: int = 1 << 5
+const REACT_OVERLOAD: int = 1 << 6
+const REACT_SUPERCONDUCT: int = 1 << 7
+const REACT_VAPORIZE: int = 1 << 8
+const REACT_MELT: int = 1 << 9
+const REACT_FREEZE: int = 1 << 10
+const REACT_AGGRAVATE: int = 1 << 11
+const REACT_BURNING: int = 1 << 12
+const REACT_BLOOM: int = 1 << 13
+
 const SWIRL_PRIORITY: Array[int] = [
 	ElementalComponent.Element.PYRO,
 	ElementalComponent.Element.HYDRO,
 	ElementalComponent.Element.ELECTRO,
 	ElementalComponent.Element.CRYO,
+]
+
+const _SWIRL_NAME_BY_ELEM: Array[String] = [
+	"swirl_无",
+	"swirl_雷",
+	"swirl_火",
+	"swirl_水",
+	"swirl_冰",
+	"swirl_草",
+	"swirl_风",
 ]
 
 var sim_time: float = 0.0
@@ -38,50 +61,88 @@ func apply_and_resolve(
 	allow_swirl_chain: bool = true
 ) -> Dictionary:
 	var reactions: Array[String] = []
-	var infused_elem: int = ElementalComponent.Element.NONE
-
-	if elem_comp == null or incoming_elem == ElementalComponent.Element.NONE or incoming_gauge <= ElementalComponent.AURA_EPSILON:
+	var packed := _resolve_reactions_core(
+		target,
+		elem_comp,
+		incoming_elem,
+		incoming_gauge,
+		source_node,
+		allow_swirl_chain,
+		reactions
+	)
+	if packed < 0:
 		return {
 			"applied": false,
 			"reactions": reactions,
-			"infused_element": infused_elem,
+			"infused_element": ElementalComponent.Element.NONE,
 		}
+	return {
+		"applied": true,
+		"reactions": reactions,
+		"infused_element": packed & INFUSED_ELEM_MASK,
+	}
+
+
+## 零分配反应结算快路径：返回 -1 表示未附着；>= 0 时低 3 位为 infused_element，高位为 REACT_* 掩码。
+func apply_and_resolve_fast(
+	target: Node,
+	elem_comp: ElementalComponent,
+	incoming_elem: int,
+	incoming_gauge: float,
+	source_node: Node = null,
+	allow_swirl_chain: bool = true
+) -> int:
+	return _resolve_reactions_core(
+		target,
+		elem_comp,
+		incoming_elem,
+		incoming_gauge,
+		source_node,
+		allow_swirl_chain,
+		null
+	)
+
+
+func _resolve_reactions_core(
+	target: Node,
+	elem_comp: ElementalComponent,
+	incoming_elem: int,
+	incoming_gauge: float,
+	source_node: Node,
+	allow_swirl_chain: bool,
+	out_reactions: Variant
+) -> int:
+	if elem_comp == null or incoming_elem == ElementalComponent.Element.NONE or incoming_gauge <= ElementalComponent.AURA_EPSILON:
+		return -1
 
 	var target_pos := _get_node_pos(target)
 
 	# 1. 风元素：永不常驻，触发扩散（按 火 > 水 > 雷 > 冰 优先级并支持水雷双扩散）
 	if incoming_elem == ElementalComponent.Element.ANEMO:
 		if not allow_swirl_chain:
-			return {
-				"applied": false,
-				"reactions": reactions,
-				"infused_element": infused_elem,
-			}
-		var swirled_elems: Array[int] = []
+			return -1
+		var swirl_mask: int = 0
+		var infused_elem: int = ElementalComponent.Element.NONE
 		for e in SWIRL_PRIORITY:
 			if elem_comp.has_aura(e):
-				swirled_elems.append(e)
+				swirl_mask |= (1 << e)
+				if infused_elem == ElementalComponent.Element.NONE:
+					infused_elem = e
 
-		if swirled_elems.is_empty():
-			return {
-				"applied": false,
-				"reactions": reactions,
-				"infused_element": ElementalComponent.Element.NONE,
-			}
+		if swirl_mask == 0:
+			return -1
 
-		infused_elem = swirled_elems[0]
-		for e in swirled_elems:
-			elem_comp.consume_aura(e, SWIRL_CONSUME)
-			trigger_swirl_at_point(target_pos, e, SWIRL_RADIUS, SWIRL_DAMAGE, target)
-			reactions.append("swirl_%s" % ElementalComponent.get_element_name(e))
+		for e in SWIRL_PRIORITY:
+			if (swirl_mask & (1 << e)) != 0:
+				elem_comp.consume_aura(e, SWIRL_CONSUME)
+				trigger_swirl_at_point(target_pos, e, SWIRL_RADIUS, SWIRL_DAMAGE, target)
+				if out_reactions != null:
+					out_reactions.append(_SWIRL_NAME_BY_ELEM[e])
 
-		return {
-			"applied": true,
-			"reactions": reactions,
-			"infused_element": infused_elem,
-		}
+		return infused_elem | REACT_SWIRL
 
 	var remaining := incoming_gauge
+	var reaction_mask: int = 0
 
 	# 2. 碎冰校验：雷或强冲击命中已冻结目标
 	if incoming_elem == ElementalComponent.Element.ELECTRO and elem_comp.is_frozen():
@@ -95,7 +156,9 @@ func apply_and_resolve(
 			ElementalComponent.get_element_color(ElementalComponent.Element.CRYO),
 			target
 		)
-		reactions.append("shatter")
+		reaction_mask |= REACT_SHATTER
+		if out_reactions != null:
+			out_reactions.append("shatter")
 
 	# 3. 水雷共存（感电）：不立即互消，两者共存并立即跳电一次（含 0.15s 节流）
 	var is_ec_pair := (
@@ -106,12 +169,10 @@ func apply_and_resolve(
 		elem_comp.set_or_refresh_aura(incoming_elem, remaining)
 		if elem_comp.can_trigger_immediate_ec():
 			process_electro_charged_tick(target, elem_comp)
-		reactions.append("electro_charged")
-		return {
-			"applied": true,
-			"reactions": reactions,
-			"infused_element": incoming_elem,
-		}
+		reaction_mask |= REACT_ELECTRO_CHARGED
+		if out_reactions != null:
+			out_reactions.append("electro_charged")
+		return incoming_elem | reaction_mask
 
 	# 4. 超载（火 + 雷）：1:1 消耗 + 115px 爆炸与击退
 	if remaining > ElementalComponent.AURA_EPSILON and _has_pair(elem_comp, incoming_elem, ElementalComponent.Element.PYRO, ElementalComponent.Element.ELECTRO):
@@ -120,7 +181,9 @@ func apply_and_resolve(
 		elem_comp.consume_aura(other, consumed)
 		remaining -= consumed
 		_trigger_overload(target, target_pos, source_node)
-		reactions.append("overload")
+		reaction_mask |= REACT_OVERLOAD
+		if out_reactions != null:
+			out_reactions.append("overload")
 
 	# 5. 超导（冰 + 雷）：1:1 消耗 + 125px 寒雾破甲 + 40% 减速
 	if remaining > ElementalComponent.AURA_EPSILON and _has_pair(elem_comp, incoming_elem, ElementalComponent.Element.CRYO, ElementalComponent.Element.ELECTRO):
@@ -129,7 +192,9 @@ func apply_and_resolve(
 		elem_comp.consume_aura(other, consumed)
 		remaining -= consumed
 		_trigger_superconduct(target, target_pos)
-		reactions.append("superconduct")
+		reaction_mask |= REACT_SUPERCONDUCT
+		if out_reactions != null:
+			out_reactions.append("superconduct")
 
 	# 6. 蒸发（火 + 水）：1:1 消耗 + 增幅爆发伤害
 	if remaining > ElementalComponent.AURA_EPSILON and _has_pair(elem_comp, incoming_elem, ElementalComponent.Element.PYRO, ElementalComponent.Element.HYDRO):
@@ -145,7 +210,9 @@ func apply_and_resolve(
 			Color(1.0, 0.58, 0.28, 1.0),
 			target
 		)
-		reactions.append("vaporize")
+		reaction_mask |= REACT_VAPORIZE
+		if out_reactions != null:
+			out_reactions.append("vaporize")
 
 	# 7. 融化（火 + 冰）：1:1 消耗 + 破盾高倍率爆发
 	if remaining > ElementalComponent.AURA_EPSILON and _has_pair(elem_comp, incoming_elem, ElementalComponent.Element.PYRO, ElementalComponent.Element.CRYO):
@@ -165,7 +232,9 @@ func apply_and_resolve(
 			Color(1.0, 0.48, 0.35, 1.0),
 			target
 		)
-		reactions.append("melt")
+		reaction_mask |= REACT_MELT
+		if out_reactions != null:
+			out_reactions.append("melt")
 
 	# 8. 冻结（水 + 冰）：1:1 消耗 + 1.8s 冻结定身
 	if remaining > ElementalComponent.AURA_EPSILON and _has_pair(elem_comp, incoming_elem, ElementalComponent.Element.HYDRO, ElementalComponent.Element.CRYO):
@@ -181,7 +250,9 @@ func apply_and_resolve(
 			ElementalComponent.get_element_color(ElementalComponent.Element.CRYO),
 			target
 		)
-		reactions.append("freeze")
+		reaction_mask |= REACT_FREEZE
+		if out_reactions != null:
+			out_reactions.append("freeze")
 
 	# 9. 原激化 / 超激化（草 + 雷）
 	var quicken_triggered := false
@@ -199,7 +270,9 @@ func apply_and_resolve(
 			Color(0.45, 0.95, 0.60, 1.0),
 			target
 		)
-		reactions.append("aggravate")
+		reaction_mask |= REACT_AGGRAVATE
+		if out_reactions != null:
+			out_reactions.append("aggravate")
 		quicken_triggered = true
 	elif incoming_elem == ElementalComponent.Element.ELECTRO and elem_comp.has_quicken() and not quicken_triggered:
 		elem_comp.apply_quicken(5.0)
@@ -211,7 +284,9 @@ func apply_and_resolve(
 			Color(0.55, 0.98, 0.68, 1.0),
 			target
 		)
-		reactions.append("aggravate")
+		reaction_mask |= REACT_AGGRAVATE
+		if out_reactions != null:
+			out_reactions.append("aggravate")
 
 	# 10. 燃烧（火 + 草）：1:1 消耗 + 2.0s 持续灼烧
 	if remaining > ElementalComponent.AURA_EPSILON and _has_pair(elem_comp, incoming_elem, ElementalComponent.Element.PYRO, ElementalComponent.Element.DENDRO):
@@ -227,7 +302,9 @@ func apply_and_resolve(
 			ElementalComponent.get_element_color(ElementalComponent.Element.PYRO),
 			target
 		)
-		reactions.append("burning")
+		reaction_mask |= REACT_BURNING
+		if out_reactions != null:
+			out_reactions.append("burning")
 
 	# 11. 绽放（草 + 水）：1:1 消耗 + 生产草种子
 	if remaining > ElementalComponent.AURA_EPSILON and _has_pair(elem_comp, incoming_elem, ElementalComponent.Element.DENDRO, ElementalComponent.Element.HYDRO):
@@ -243,17 +320,15 @@ func apply_and_resolve(
 			ElementalComponent.get_element_color(ElementalComponent.Element.DENDRO),
 			target
 		)
-		reactions.append("bloom")
+		reaction_mask |= REACT_BLOOM
+		if out_reactions != null:
+			out_reactions.append("bloom")
 
 	# 12. 剩余元素量附着/刷新
 	if remaining > ElementalComponent.AURA_EPSILON:
 		elem_comp.set_or_refresh_aura(incoming_elem, remaining)
 
-	return {
-		"applied": true,
-		"reactions": reactions,
-		"infused_element": incoming_elem,
-	}
+	return incoming_elem | reaction_mask
 
 
 func process_electro_charged_tick(target: Node, elem_comp: ElementalComponent) -> void:
@@ -324,7 +399,7 @@ func trigger_swirl_at_point(
 			hit_exclude = true
 			continue
 		if ec != null:
-			ec.apply_element_direct(element, ElementalComponent.GAUGE_WEAK, false, null)
+			ec.apply_element_direct_fast(element, ElementalComponent.GAUGE_WEAK, false, null)
 
 	if use_grid:
 		EnemySpatialGrid.release_query_buffer(query_buf)
@@ -401,7 +476,7 @@ func trigger_mixed_polygon_wave(polygon: PackedVector2Array, pylons: Array) -> v
 		if not _is_point_in_or_near_polygon(enemy_node.global_position, polygon, 24.0):
 			continue
 		for elem in unique_elems:
-			ec.apply_element(elem, ElementalComponent.GAUGE_WEAK, "polygon_mixed_wave", true, null)
+			ec.apply_element_fast(elem, ElementalComponent.GAUGE_WEAK, "polygon_mixed_wave", true, null)
 
 	if use_grid:
 		EnemySpatialGrid.release_query_buffer(query_buf)
@@ -561,7 +636,7 @@ func acquire_grass_seed(parent_host: Node = null) -> Node2D:
 				pool.name = "_ReactionObjectPool"
 				scene.add_child(pool)
 				pool.register_pool("grass_seed", GRASS_SEED_SCENE_PATH, 8, scene)
-		if not pool._pools.has("grass_seed"):
+		if not pool.has_pool("grass_seed"):
 			pool.register_pool("grass_seed", GRASS_SEED_SCENE_PATH, 8, scene)
 		var pooled_seed := pool.acquire("grass_seed") as Node2D
 		if pooled_seed != null:

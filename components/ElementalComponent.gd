@@ -252,6 +252,28 @@ func apply_element(
 	return res
 
 
+## 零分配快速元素附着：返回 -1 表示未附着（无效/ICD拦截/风无扩散）；
+## 返回 >= 0 表示已附着：低 3 位 (ret & 7) 为 infused_element，高位 (ret >> 3) 为反应位掩码。
+func apply_element_fast(
+	element: int,
+	gauge_u: float,
+	source_key: String,
+	bypass_icd: bool = false,
+	source_node: Node = null
+) -> int:
+	if element == Element.NONE or gauge_u <= AURA_EPSILON:
+		return -1
+
+	if not bypass_icd:
+		var tracker := _resolve_icd_tracker()
+		if not tracker.check_and_consume(source_key):
+			return -1
+
+	var res_mask := ReactionResolver.apply_and_resolve_fast(get_parent(), self, element, gauge_u, source_node, true)
+	_sync_process_state()
+	return res_mask
+
+
 func apply_element_direct(
 	element: int,
 	gauge_u: float,
@@ -270,6 +292,24 @@ func apply_element_direct(
 	res["icd_passed"] = true
 	_sync_process_state()
 	return res
+
+
+## 零分配直附元素快路径（跳过 ICD）：返回约定同 apply_element_fast。
+func apply_element_direct_fast(
+	element: int,
+	gauge_u: float,
+	allow_swirl_chain: bool = true,
+	source_node: Node = null
+) -> int:
+	if element == Element.NONE or gauge_u <= AURA_EPSILON:
+		return -1
+	var res_mask := ReactionResolver.apply_and_resolve_fast(get_parent(), self, element, gauge_u, source_node, allow_swirl_chain)
+	_sync_process_state()
+	return res_mask
+
+
+static func unpack_infused_element(fast_result: int) -> int:
+	return (fast_result & 7) if fast_result >= 0 else Element.NONE
 
 
 func set_or_refresh_aura(elem: int, gauge: float) -> void:
