@@ -33,6 +33,8 @@ static func build_all_streams() -> Dictionary:
 	streams["defeat"] = _synth_arpeggio([392.00, 349.23, 293.66, 220.00], 0.125, 0.28)
 	streams["ui_move"] = _synth_ui_move()
 	streams["ui_confirm"] = _synth_arpeggio([587.33, 880.0], 0.055, 0.24)
+	streams["impact_crunch"] = _synth_impact_crunch()
+	streams["closeup_whoosh"] = _synth_closeup_whoosh()
 	return streams
 
 
@@ -458,3 +460,59 @@ static func _synth_arpeggio(freqs: Array, step_dur: float, gain: float) -> Audio
 			var sample := (sin(TAU * f * local_t) * 0.80 + sin(TAU * f * 2.0 * local_t) * 0.12) * env * gain
 			buf[i] = clampf(buf[i] + sample, -1.0, 1.0)
 	return _create_wav_from_samples(_post_process_warm(buf, 3200.0))
+
+
+static func _synth_impact_crunch() -> AudioStreamWAV:
+	var dur := 0.15
+	var n := int(dur * SAMPLE_RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var phase := 0.0
+	var rng := 9187
+	var hp_prev := 0.0
+	for i in range(n):
+		var t := float(i) / float(SAMPLE_RATE)
+		var u := t / dur
+		# 低频次声重击（115Hz -> 34Hz）
+		var sub_freq := lerpf(115.0, 34.0, pow(u, 0.55))
+		phase += TAU * sub_freq / float(SAMPLE_RATE)
+		var sub_env := exp(-t * 22.0) * minf(1.0, t / 0.004)
+		var sub_body := tanh(sin(phase) * 1.9) * sub_env * 0.68
+		# 0.025s 高频清脆碎裂瞬态
+		rng = _lcg_next(rng)
+		var white := _lcg_bipolar(rng)
+		var hp_noise := white - hp_prev * 0.85
+		hp_prev = white
+		var crack_env := exp(-t * 110.0) if t < 0.04 else 0.0
+		var crack := hp_noise * crack_env * 0.48
+		buf[i] = clampf(sub_body + crack, -1.0, 1.0)
+	return _create_wav_from_samples(_post_process_warm(buf, 2600.0))
+
+
+static func _synth_closeup_whoosh() -> AudioStreamWAV:
+	var dur := 0.46
+	var n := int(dur * SAMPLE_RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var phase := 0.0
+	var rng := 4271
+	var lp := 0.0
+	var bp := 0.0
+	for i in range(n):
+		var t := float(i) / float(SAMPLE_RATE)
+		var u := t / dur
+		# 电影感低频下潜（88Hz -> 32Hz）
+		var sub_freq := lerpf(88.0, 32.0, pow(u, 0.72))
+		phase += TAU * sub_freq / float(SAMPLE_RATE)
+		var sub_env := _adsr(t, dur, 0.045, 0.14, 0.52, 0.16)
+		var sub_tone := sin(phase) * sub_env * 0.44
+		# 带通滤波空气抽吸扫频
+		rng = _lcg_next(rng)
+		var white := _lcg_bipolar(rng)
+		var sweep := lerpf(0.06, 0.34, sin(clampf(u, 0.0, 1.0) * PI))
+		lp = lp * (1.0 - sweep) + white * sweep
+		bp = bp * 0.82 + (white - lp) * 0.18
+		var air_env := _adsr(t, dur, 0.055, 0.12, 0.38, 0.18)
+		var air := (lp * 0.70 + bp * 0.45) * air_env * 0.46
+		buf[i] = clampf(sub_tone + air, -1.0, 1.0)
+	return _create_wav_from_samples(_post_process_warm(buf, 1900.0))

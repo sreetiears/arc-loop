@@ -21,6 +21,8 @@ var _last_player_hp: float = -1.0
 
 var _cooldown_durations: Dictionary = {
 	"electro_tick": ELECTRO_TICK_COOLDOWN,
+	"impact_crunch": 0.09,
+	"closeup_whoosh": 0.35,
 }
 var _cooldowns: Dictionary = {}
 var _reaction_sfx_cooldowns: Dictionary = {}
@@ -228,6 +230,8 @@ func _connect_signals() -> void:
 	EventBus.portal_entered.connect(_on_portal_entered)
 	EventBus.upgrade_chosen.connect(_on_upgrade_chosen)
 	EventBus.boss_spawned.connect(_on_boss_spawned)
+	EventBus.impact_hitstop_triggered.connect(_on_impact_hitstop_triggered)
+	EventBus.cinematic_closeup_started.connect(_on_cinematic_closeup_started)
 
 
 func _on_rope_tick_hit(_world_pos: Vector2, _hit_count: int) -> void:
@@ -349,6 +353,41 @@ func _on_upgrade_chosen(_upgrade: Resource) -> void:
 
 func _on_boss_spawned(_boss: Node, _display_name: String, _max_hp: float) -> void:
 	play_sfx("boss_spawn")
+
+
+func _on_impact_hitstop_triggered(
+	_world_pos: Vector2,
+	tier: int,
+	_accent_color: Color,
+	_radius: float,
+	_direction: Vector2,
+	_freeze_dur: float,
+	_recover_dur: float
+) -> void:
+	if tier <= 0:
+		return
+	var pitch := 1.14
+	var vol_db := -4.5
+	if tier == 2:
+		pitch = 0.98
+		vol_db = -1.5
+	elif tier >= 3:
+		pitch = 0.86
+		vol_db = 0.5
+	play_sfx("impact_crunch", pitch, vol_db)
+
+
+func _on_cinematic_closeup_started(
+	_world_pos: Vector2,
+	_zoom_mult: float,
+	_time_scale: float,
+	_duration: float,
+	priority: int,
+	_accent_color: Color,
+	_label: String
+) -> void:
+	var pitch := 0.92 if priority >= 2 else 1.02
+	play_sfx("closeup_whoosh", pitch, -1.5)
 
 
 # ------------------------------------------------------------------------------
