@@ -156,10 +156,10 @@ func _build_ui() -> void:
 	_action_label.add_theme_color_override("font_color", UI.TEXT)
 	_action_bar.add_child(_action_label)
 
-	# 暂停半透明遮罩与可导航暂停菜单（兼容 _pause_banner / _pause_label 属性）
+	# 暂停半透明遮罩与可导航暂停菜单（兼容 _pause_banner / _pause_label 属性 + 鼠标悬停点击）
 	_pause_backdrop = ColorRect.new()
 	_pause_backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_pause_backdrop.color = Color(0.03, 0.02, 0.05, 0.72)
+	_pause_backdrop.color = UI.DIM_BACKDROP
 	_pause_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_pause_backdrop.visible = GameManager.is_paused
 	add_child(_pause_backdrop)
@@ -169,75 +169,90 @@ func _build_ui() -> void:
 	_pause_banner.anchor_right = 0.5
 	_pause_banner.anchor_top = 0.5
 	_pause_banner.anchor_bottom = 0.5
-	_pause_banner.offset_left = -180.0
-	_pause_banner.offset_top = -124.0
-	_pause_banner.offset_right = 180.0
-	_pause_banner.offset_bottom = 124.0
+	_pause_banner.offset_left = -210.0
+	_pause_banner.offset_top = -152.0
+	_pause_banner.offset_right = 210.0
+	_pause_banner.offset_bottom = 152.0
 	_pause_banner.visible = GameManager.is_paused
 	_pause_banner.focus_mode = Control.FOCUS_NONE
 	_pause_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_pause_banner.add_theme_stylebox_override("panel", UI.panel_style(UI.PANEL_SOLID, UI.GOLD, 2, 16.0))
+	_pause_banner.add_theme_stylebox_override("panel", UI.modal_frame_style(UI.GOLD_DIM, 24.0))
 	add_child(_pause_banner)
 
 	var pause_vbox := VBoxContainer.new()
 	pause_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	pause_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	pause_vbox.add_theme_constant_override("separation", 10)
 	_pause_banner.add_child(pause_vbox)
 
-	_pause_label = Label.new()
-	_pause_label.focus_mode = Control.FOCUS_NONE
-	_pause_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_pause_label = UI.make_label("已暂停 · 自由训练场", 26, UI.GOLD_BRIGHT, 5, true)
 	_pause_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_pause_label.text = "已暂停 · 自由训练场"
-	_pause_label.add_theme_font_size_override("font_size", 24)
-	_pause_label.add_theme_color_override("font_color", UI.GOLD)
 	pause_vbox.add_child(_pause_label)
 
-	var pause_sub := Label.new()
-	pause_sub.focus_mode = Control.FOCUS_NONE
-	pause_sub.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	pause_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	pause_sub.text = "[W/S] 选择   [Space/Enter] 确认   [Esc] 继续"
-	pause_sub.add_theme_font_size_override("font_size", 12)
-	pause_sub.add_theme_color_override("font_color", UI.TEXT_DIM)
-	pause_vbox.add_child(pause_sub)
+	pause_vbox.add_child(UI.make_divider(320.0, UI.FRAME))
 
 	_pause_buttons.clear()
 	_pause_button_labels.clear()
-	for opt_text in ["继续训练", "重置训练场", "返回主菜单"]:
+	var opt_texts := ["继续训练", "重置训练场", "返回主菜单"]
+	for i in range(opt_texts.size()):
 		var btn_panel := PanelContainer.new()
 		btn_panel.focus_mode = Control.FOCUS_NONE
-		btn_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		btn_panel.custom_minimum_size = Vector2(260.0, 38.0)
-		var btn_lbl := Label.new()
-		btn_lbl.focus_mode = Control.FOCUS_NONE
-		btn_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		btn_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+		btn_panel.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		btn_panel.custom_minimum_size = Vector2(300.0, 42.0)
+		btn_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		var opt_idx := i
+		btn_panel.mouse_entered.connect(func() -> void:
+			_on_pause_btn_hovered(opt_idx)
+		)
+		btn_panel.gui_input.connect(func(ev: InputEvent) -> void:
+			_on_pause_btn_gui_input(ev, opt_idx)
+		)
+		var btn_lbl := UI.make_label(opt_texts[i], 18, UI.TEXT_DIM, 3, true)
 		btn_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		btn_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		btn_lbl.text = opt_text
-		btn_lbl.add_theme_font_size_override("font_size", 18)
 		btn_panel.add_child(btn_lbl)
 		pause_vbox.add_child(btn_panel)
 		_pause_buttons.append(btn_panel)
 		_pause_button_labels.append(btn_lbl)
+
+	pause_vbox.add_child(UI.make_divider(320.0, UI.FRAME_DIM))
+
+	var pause_hints := UI.make_hint_row([["W/S", "选择"], ["Space", "确认"], ["Esc", "继续"]])
+	pause_hints.alignment = BoxContainer.ALIGNMENT_CENTER
+	pause_vbox.add_child(pause_hints)
 	_refresh_pause_selection()
 
-	_hint_label = Label.new()
-	_hint_label.anchor_top = 1.0
-	_hint_label.anchor_bottom = 1.0
-	_hint_label.anchor_right = 1.0
-	_hint_label.offset_left = 18.0
-	_hint_label.offset_top = -42.0
-	_hint_label.offset_right = -18.0
-	_hint_label.offset_bottom = -10.0
-	_hint_label.focus_mode = Control.FOCUS_NONE
-	_hint_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_hint_label.add_theme_font_size_override("font_size", 13)
-	_hint_label.add_theme_color_override("font_color", UI.TEXT_DIM)
-	_hint_label.add_theme_color_override("font_outline_color", UI.INK)
-	_hint_label.add_theme_constant_override("outline_size", 3)
-	_hint_label.text = "[WASD/方向键] 移动  |  [Space/J] 雷绳(T切换常驻)  |  [Shift/K] 冲刺  |  [Q/U] 插桩  |  [Tab/1-4/I] 换元素  |  [E/L] 风场(短按吸附/长按调角)  |  [Esc] 暂停菜单  |  [R] 重开  |  [F1/F2/F3] 调试"
-	add_child(_hint_label)
+	var hint_strip := PanelContainer.new()
+	hint_strip.anchor_top = 1.0
+	hint_strip.anchor_bottom = 1.0
+	hint_strip.anchor_right = 1.0
+	hint_strip.offset_left = 14.0
+	hint_strip.offset_top = -42.0
+	hint_strip.offset_right = -14.0
+	hint_strip.offset_bottom = -10.0
+	hint_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var strip_sb := StyleBoxFlat.new()
+	strip_sb.bg_color = Color(0.055, 0.048, 0.068, 0.72)
+	strip_sb.border_color = UI.FRAME_DIM
+	strip_sb.set_border_width_all(1)
+	strip_sb.set_corner_radius_all(3)
+	strip_sb.content_margin_left = 12.0
+	strip_sb.content_margin_right = 12.0
+	strip_sb.content_margin_top = 4.0
+	strip_sb.content_margin_bottom = 4.0
+	hint_strip.add_theme_stylebox_override("panel", strip_sb)
+	add_child(hint_strip)
+
+	_hint_label = UI.make_label(
+		"[WASD/方向键] 移动  |  [Space/J] 雷绳(T切换常驻)  |  [Shift/K] 冲刺  |  [Q/U] 插桩  |  [Tab/1-4/I] 换元素  |  [E/L] 风场(短按吸附/长按调角)  |  [Esc] 暂停菜单  |  [R] 重开  |  [F1/F2/F3] 调试",
+		12,
+		UI.TEXT_DIM,
+		3
+	)
+	_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_hint_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	hint_strip.add_child(_hint_label)
 
 
 func _on_rope_updated(node_count: int, max_nodes: int, turning_deg: float, min_gap: float) -> void:
@@ -297,6 +312,27 @@ func _set_pause_visible(paused: bool) -> void:
 			_refresh_pause_selection()
 
 
+func _on_pause_btn_hovered(idx: int) -> void:
+	if _pause_banner == null or not _pause_banner.visible:
+		return
+	if idx < 0 or idx >= _pause_buttons.size() or idx == _pause_selected_idx:
+		return
+	_pause_selected_idx = idx
+	_play_ui_sfx("ui_move")
+	_refresh_pause_selection()
+
+
+func _on_pause_btn_gui_input(event: InputEvent, idx: int) -> void:
+	if _pause_banner == null or not _pause_banner.visible:
+		return
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+			_pause_selected_idx = idx
+			_refresh_pause_selection()
+			_execute_pause_option(idx)
+
+
 func _refresh_pause_selection() -> void:
 	for i in range(_pause_buttons.size()):
 		var is_sel := (i == _pause_selected_idx)
@@ -304,7 +340,7 @@ func _refresh_pause_selection() -> void:
 		_pause_button_labels[i].add_theme_font_size_override("font_size", 20 if is_sel else 18)
 		_pause_button_labels[i].add_theme_color_override(
 			"font_color",
-			UI.GOLD if is_sel else UI.TEXT_DIM
+			UI.GOLD_BRIGHT if is_sel else UI.TEXT_DIM
 		)
 
 

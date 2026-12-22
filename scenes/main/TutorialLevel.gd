@@ -263,14 +263,14 @@ func _setup_object_pools() -> void:
 
 func _setup_portals() -> void:
 	if left_portal != null:
-		left_portal.setup("tutorial_start_run", Vector2(-260.0, -340.0))
+		left_portal.setup("tutorial_start_run", Vector2(-370.0, -328.0))
 		left_portal.set_custom_labels("正式冒险 · Room 1", "步入开启正式挑战", "完成教学后开启")
 		left_portal.visible = true
 		if not left_portal.portal_entered.is_connected(_on_portal_entered):
 			left_portal.portal_entered.connect(_on_portal_entered)
 
 	if right_portal != null:
-		right_portal.setup("tutorial_title", Vector2(260.0, -340.0))
+		right_portal.setup("tutorial_title", Vector2(370.0, -328.0))
 		right_portal.set_custom_labels("返回主菜单", "步入回到标题页", "完成教学后开启")
 		right_portal.visible = true
 		if not right_portal.portal_entered.is_connected(_on_portal_entered):
