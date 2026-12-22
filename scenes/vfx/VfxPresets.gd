@@ -44,19 +44,40 @@ static func spawn_reaction_burst(vfx: Node, world: Node2D, world_pos: Vector2, r
 
 		"superconduct", "freeze", "shatter", "permafrost_shatter", "pylon_cryo_normal", "pylon_cryo_ult":
 			var is_ult_ice := (reaction_id == "pylon_cryo_ult" or reaction_id == "permafrost_shatter")
-			var ice_col := Color(0.70, 0.86, 1.0, 0.95) if reaction_id == "superconduct" else Color(0.56, 0.90, 1.0, 0.95)
-			var end_r_ice := 62.0 if is_ult_ice else 44.0
-			var dur_ice := 0.36 if is_ult_ice else 0.30
+			var is_superconduct := (reaction_id == "superconduct")
+			var is_cryo_pylon_normal := (reaction_id == "pylon_cryo_normal")
+			var ice_col := Color(0.70, 0.86, 1.0, 0.95) if is_superconduct else Color(0.56, 0.90, 1.0, 0.95)
+			var end_r_ice := 46.0
+			if reaction_id == "pylon_cryo_ult":
+				end_r_ice = 112.0
+			elif is_cryo_pylon_normal:
+				end_r_ice = 92.0
+			elif is_superconduct:
+				end_r_ice = 84.0
+			elif is_ult_ice:
+				end_r_ice = 64.0
+			var dur_ice := 0.36 if (is_ult_ice or is_superconduct or is_cryo_pylon_normal) else 0.30
 
 			var hex_ring: Node2D = vfx._acquire_burst_ring(world)
 			if hex_ring != null:
-				hex_ring.call("setup_ice_hex", world_pos, 12.0, end_r_ice, ice_col, dur_ice, 8)
+				hex_ring.call("setup_ice_hex", world_pos, 14.0, end_r_ice, ice_col, dur_ice, 8)
+
+			if is_superconduct:
+				# 与 125px 超导寒雾破甲范围对齐的外圈霜电波 + 1 道短促霜紫电弧
+				vfx.spawn_burst_ring(world_pos, 22.0, 122.0, Color(0.72, 0.78, 1.0, 0.72), 0.34, 1.0, 7, false)
+				var sc_ang := randf_range(0.0, TAU)
+				var sc_dir := Vector2.from_angle(sc_ang)
+				vfx.spawn_fractal_arc(world_pos - sc_dir * 24.0, world_pos + sc_dir * 34.0, Color(0.76, 0.66, 1.0, 0.94), 0.16, 1.9, 8.5, 8)
+			elif is_cryo_pylon_normal:
+				vfx.spawn_burst_ring(world_pos, 24.0, 155.0, Color(0.58, 0.88, 1.0, 0.66), 0.36, 1.0, 7, false)
+			elif reaction_id == "pylon_cryo_ult":
+				vfx.spawn_burst_ring(world_pos, 30.0, 212.0, Color(0.50, 0.92, 1.0, 0.76), 0.42, 1.0, 7, false)
 
 			var spd_mult := 1.28 if (reaction_id == "shatter" or reaction_id == "permafrost_shatter" or is_ult_ice) else 1.0
 			for i in range(6):
 				var ang := (TAU / 6.0) * float(i) + randf_range(-0.22, 0.22)
 				var c_col := ice_col if (i % 2 == 0) else Color(0.88, 0.96, 1.0, 0.96)
-				if reaction_id == "superconduct" and i % 3 == 0:
+				if is_superconduct and i % 3 == 0:
 					c_col = Color(0.74, 0.64, 1.0, 0.94)
 				vfx.spawn_shard(
 					world_pos + Vector2.from_angle(ang) * 8.0,

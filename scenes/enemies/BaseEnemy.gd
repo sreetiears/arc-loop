@@ -758,9 +758,20 @@ func _draw_elemental_auras() -> void:
 	var quickened := elemental_comp.has_quicken()
 	var frozen := elemental_comp.is_frozen()
 	var burning := elemental_comp.burning_timer > 0.0
+	var superconducted := health_comp != null and health_comp._superconduct_timer > 0.0
 	var electro_charged := (aura_mask & ElementalComponent.EC_AURA_MASK) == ElementalComponent.EC_AURA_MASK
-	if aura_mask == 0 and not quickened and not frozen and not burning:
+	if aura_mask == 0 and not quickened and not frozen and not burning and not superconducted:
 		return
+
+	if superconducted and not frozen:
+		# 超导破甲态：外圈 4 段冰紫裂甲环，清晰标示 -25% 雷抗易伤目标
+		var sc_r := hit_radius + 7.5
+		var sc_col := Color(0.68, 0.84, 1.0, 0.72)
+		var sc_accent := Color(0.76, 0.58, 1.0, 0.65)
+		for seg_i in range(4):
+			var a0 := float(seg_i) * (PI * 0.5) + 0.18
+			var a1 := a0 + (PI * 0.5) - 0.36
+			draw_arc(Vector2.ZERO, sc_r, a0, a1, 8, sc_col if (seg_i % 2 == 0) else sc_accent, 1.8)
 
 	var primary_elem := 0
 	var dot_count := 0

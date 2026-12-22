@@ -253,7 +253,7 @@ func setup(world_pos: Vector2, amount: float, is_lightning: bool, icd_applied: b
 	on_finished = prev_cb
 	_ensure_label()
 
-	global_position = world_pos + Vector2(randf_range(-16.0, 16.0), -22.0)
+	global_position = world_pos + Vector2(randf_range(-14.0, 14.0), -24.0)
 	z_index = 50
 
 	_accumulated_amount = amount
@@ -352,7 +352,7 @@ func setup_reaction(world_pos: Vector2, text: String, color: Color) -> void:
 	on_finished = prev_cb
 	_ensure_label()
 
-	global_position = world_pos + Vector2(randf_range(-20.0, 20.0), -34.0)
+	global_position = world_pos + Vector2(randf_range(-10.0, 10.0), -44.0)
 	z_index = 52
 
 	_label.visible = true

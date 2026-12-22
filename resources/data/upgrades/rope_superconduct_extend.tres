@@ -5,7 +5,7 @@
 [resource]
 script = ExtResource("1_upg")
 id = "rope_superconduct_extend"
-title = "超导延长"
+title = "超延电索"
 description = "雷绳最大长度与节点上限 +35%，判定点间距缩减 15%，大幅提升缠绕覆盖密度。"
 portal_category = "rope"
 sub_branch = "rope"

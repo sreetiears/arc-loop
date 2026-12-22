@@ -144,9 +144,13 @@ func _resolve_reactions_core(
 	var remaining := incoming_gauge
 	var reaction_mask: int = 0
 
-	# 2. 碎冰校验：雷或强冲击命中已冻结目标
+	# 2. 碎冰校验：雷或强冲击命中已冻结目标（同步结算冰雷消耗，避免同帧叠加重复触发超导飘字）
 	if incoming_elem == ElementalComponent.Element.ELECTRO and elem_comp.is_frozen():
 		elem_comp.freeze_timer = 0.0
+		if elem_comp.has_aura(ElementalComponent.Element.CRYO):
+			var shatter_consumed := minf(remaining, elem_comp.get_aura_gauge(ElementalComponent.Element.CRYO))
+			elem_comp.consume_aura(ElementalComponent.Element.CRYO, shatter_consumed)
+			remaining -= shatter_consumed
 		_apply_superconduct_to_node(target, elem_comp)
 		_deal_damage(target, SHATTER_DAMAGE, ElementalComponent.Element.ELECTRO, true, "shatter")
 		EventBus.reaction_triggered.emit(
