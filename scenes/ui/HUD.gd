@@ -717,11 +717,15 @@ func _refresh_all() -> void:
 			_last_wave_boss = boss_int
 			_last_wave_tut = tut_int
 			if tut_int == 1:
-				_wave_label.text = "教学 %d/%d" % [_wave_idx, _total_waves]
+				_wave_label.text = ""
 			else:
 				_wave_label.text = "首领战" if _is_boss_room else "第 %d/%d 波" % [_wave_idx, _total_waves]
 
 	if _enemy_label != null:
+		var is_tut_enemy := (GameManager != null and GameManager.is_tutorial_mode)
+		var should_show_enemy := (not _skill_panel_collapsed) and (not is_tut_enemy)
+		if _enemy_label.visible != should_show_enemy:
+			_enemy_label.visible = should_show_enemy
 		var alive_enemies := 0
 		if EnemySpatialGrid != null:
 			alive_enemies = EnemySpatialGrid.get_active_count()

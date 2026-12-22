@@ -94,6 +94,7 @@ var _world_guide_labels: Array[Label] = []
 var _step_entities: Array[Node] = []
 var _step3_hydro_pylon: ElementalPylon = null
 var _step3_hydro_label: Label = null
+var _step4_target_label: Label = null
 var _saved_pylon_cast_cooldown: float = -1.0
 
 
@@ -265,14 +266,14 @@ func _setup_portals() -> void:
 	if left_portal != null:
 		left_portal.setup("tutorial_start_run", Vector2(-370.0, -328.0))
 		left_portal.set_custom_labels("正式冒险 · Room 1", "步入开启正式挑战", "完成教学后开启")
-		left_portal.visible = true
+		left_portal.visible = false
 		if not left_portal.portal_entered.is_connected(_on_portal_entered):
 			left_portal.portal_entered.connect(_on_portal_entered)
 
 	if right_portal != null:
 		right_portal.setup("tutorial_title", Vector2(370.0, -328.0))
 		right_portal.set_custom_labels("返回主菜单", "步入回到标题页", "完成教学后开启")
-		right_portal.visible = true
+		right_portal.visible = false
 		if not right_portal.portal_entered.is_connected(_on_portal_entered):
 			right_portal.portal_entered.connect(_on_portal_entered)
 
@@ -319,6 +320,7 @@ func _enter_step(step_idx: int) -> void:
 	_spawned_step6_enemies = false
 	_step3_hydro_pylon = null
 	_step3_hydro_label = null
+	_step4_target_label = null
 	_step3_respawn_cd = 0.0
 
 	if hud != null:
@@ -363,9 +365,9 @@ func _setup_step_1_rope_tick() -> void:
 		tutorial_overlay.set_step_data(
 			0, TOTAL_STEPS,
 			STEP_TITLES[0],
-			"按住 [Space / J] 拖出雷绳并围绕木桩移动，持续电击敌人即可叠层降抗。",
+			"按住 [Space/J] 拖出雷绳，靠近木桩电击叠层降抗。",
 			"电击 0 / 3",
-			[["WASD", "移动"], ["Space/J", "按住出线"], ["T", "切常驻"]],
+			[["WASD", "移动"], ["Space/J", "拖线"], ["T", "切常驻"]],
 			STEP_TITLES, _completed_steps
 		)
 
@@ -377,14 +379,14 @@ func _setup_step_2_dash_and_loop() -> void:
 	_spawn_pooled_enemy("swarmer", STEP2_CENTER_POS + Vector2(-78.0, -25.0))
 	_spawn_pooled_enemy("swarmer", STEP2_CENTER_POS + Vector2(78.0, -25.0))
 	_spawn_pooled_enemy("swarmer", STEP2_CENTER_POS + Vector2(0.0, -78.0))
-	_add_world_label("沿虚线圆圈绕一圈自动落雷", STEP2_CENTER_POS + Vector2(0.0, -182.0), Color(0.92, 0.82, 0.56, 0.92))
+	_add_world_label("沿虚线绕圈自动落雷", STEP2_CENTER_POS + Vector2(0.0, -172.0), Color(0.92, 0.82, 0.56, 0.92))
 	if tutorial_overlay != null:
 		tutorial_overlay.set_step_data(
 			1, TOTAL_STEPS,
 			STEP_TITLES[1],
-			"按 [Shift / K] 体验冲刺不断线，再拖线沿虚线绕圈围住敌人，自动闭合降下天雷。",
-			"冲刺 ○  |  画圈落雷 ○",
-			[["Shift/K", "相位冲刺"], ["Space/J", "拖线画圈"]],
+			"按 [Shift/K] 冲刺，再沿虚线画圈围怪自动降下天雷。",
+			"冲刺 ○  |  落雷 ○",
+			[["Shift/K", "冲刺"], ["Space/J", "画圈落雷"]],
 			STEP_TITLES, _completed_steps
 		)
 
@@ -411,17 +413,17 @@ func _setup_step_3_pylons_and_lunar() -> void:
 		ElementalComponent.get_element_color(ElementalComponent.Element.HYDRO)
 	)
 
-	_spawn_pooled_enemy("swarmer", Vector2(150.0, -130.0))
-	_spawn_pooled_enemy("swarmer", Vector2(270.0, -130.0))
-	_spawn_pooled_enemy("swarmer", Vector2(-170.0, -130.0))
+	_spawn_pooled_enemy("swarmer", Vector2(150.0, -110.0))
+	_spawn_pooled_enemy("swarmer", Vector2(270.0, -110.0))
+	_spawn_pooled_enemy("swarmer", Vector2(-170.0, -110.0))
 
 	if tutorial_overlay != null:
 		tutorial_overlay.set_step_data(
 			2, TOTAL_STEPS,
 			STEP_TITLES[2],
-			"拖曳雷绳穿过野生元素桩为其充能！水桩已预充 2/4 格，再电 2 次立即召唤「月感电·雷暴云」。",
+			"拖雷绳碰右侧水桩 2 次，召唤「月感电·雷暴云」。",
 			"充能 0 / 2",
-			[["Space/J", "拖线触碰桩体"]],
+			[["Space/J", "拖线充能"]],
 			STEP_TITLES, _completed_steps
 		)
 
@@ -435,7 +437,8 @@ func _setup_step_4_cast_pylon_and_bridge() -> void:
 	if hydro != null:
 		hydro.reset_cooldown = 3.0
 	_add_world_label("野生水桩", STEP4_WILD_POS + Vector2(0.0, -56.0), ElementalComponent.get_element_color(ElementalComponent.Element.HYDRO))
-	_add_world_label("在此按 Q 插草桩", STEP4_TARGET_POS + Vector2(0.0, -56.0), ElementalComponent.get_element_color(ElementalComponent.Element.DENDRO))
+	_step4_target_label = _add_world_label("在此按 Q 插草桩", STEP4_TARGET_POS + Vector2(0.0, -56.0), ElementalComponent.get_element_color(ElementalComponent.Element.DENDRO))
+	_spawn_dummy(Vector2(0.0, 62.0))
 
 	if player != null and is_instance_valid(player):
 		var caster := player.get_node_or_null("PylonCaster") as PylonCaster
@@ -450,9 +453,9 @@ func _setup_step_4_cast_pylon_and_bridge() -> void:
 		tutorial_overlay.set_step_data(
 			3, TOTAL_STEPS,
 			STEP_TITLES[3],
-			"按 [Q / U] 插下一根元素桩（推荐在右侧菱形处插草桩），再用雷绳依次连过两根桩激活共鸣通道！",
-			"插桩 ○  |  连线通道 ○",
-			[["Q/U", "插元素桩"], ["Tab/1-4", "切元素"], ["Space/J", "连过双桩"]],
+			"在右侧菱形处按 [Q/U] 插草桩，再用雷绳连过双桩。",
+			"插桩 ○  |  通道 ○",
+			[["Q/U", "插桩"], ["Tab/1-4", "切元素"], ["Space/J", "连过双桩"]],
 			STEP_TITLES, _completed_steps
 		)
 
@@ -460,12 +463,12 @@ func _setup_step_4_cast_pylon_and_bridge() -> void:
 func _setup_step_5_wind_skill() -> void:
 	_s5_wind_cast = false
 	_spawn_pylon(STEP5_PYRO_POS, ElementalComponent.Element.PYRO, true)
-	_add_world_label("火桩 · 可被风扩散染色", STEP5_PYRO_POS + Vector2(0.0, -56.0), ElementalComponent.get_element_color(ElementalComponent.Element.PYRO))
+	_add_world_label("火桩 · 风扩散染色", STEP5_PYRO_POS + Vector2(0.0, -54.0), ElementalComponent.get_element_color(ElementalComponent.Element.PYRO))
 
-	_spawn_pooled_enemy("swarmer", Vector2(-80.0, -85.0))
-	_spawn_pooled_enemy("swarmer", Vector2(80.0, -85.0))
-	_spawn_pooled_enemy("swarmer", Vector2(-45.0, -10.0))
-	_spawn_pooled_enemy("swarmer", Vector2(45.0, -10.0))
+	_spawn_pooled_enemy("swarmer", Vector2(-80.0, -75.0))
+	_spawn_pooled_enemy("swarmer", Vector2(80.0, -75.0))
+	_spawn_pooled_enemy("swarmer", Vector2(-45.0, 0.0))
+	_spawn_pooled_enemy("swarmer", Vector2(45.0, 0.0))
 
 	if player != null and is_instance_valid(player):
 		var wind := player.get_node_or_null("WindSkillSystem") as WindSkillSystem
@@ -477,9 +480,9 @@ func _setup_step_5_wind_skill() -> void:
 		tutorial_overlay.set_step_data(
 			4, TOTAL_STEPS,
 			STEP_TITLES[4],
-			"面朝敌群短按 [E / L] 瞬发风场（自带微吸附）；也可长按进入慢放，用 WASD 精调角度松手发射！",
+			"朝敌群按 [E/L] 瞬发风场聚怪（长按可慢放调角）。",
 			"风场 0 / 1",
-			[["E/L", "短按瞬发 / 长按瞄准"], ["WASD", "调整方向"]],
+			[["E/L", "瞬发 / 长按瞄准"], ["WASD", "调角"]],
 			STEP_TITLES, _completed_steps
 		)
 
@@ -495,10 +498,10 @@ func _setup_step_6_combat_trial() -> void:
 	_add_world_label("冰桩 · 超导破黄盾", STEP6_CRYO_POS + Vector2(0.0, -56.0), ElementalComponent.get_element_color(ElementalComponent.Element.CRYO))
 	_add_world_label("火桩 · 超载击退", STEP6_PYRO_POS + Vector2(0.0, -56.0), ElementalComponent.get_element_color(ElementalComponent.Element.PYRO))
 
-	_spawn_pooled_enemy("tank", Vector2(0.0, -180.0))
-	_spawn_pooled_enemy("cutter", Vector2(-260.0, -190.0))
-	_spawn_pooled_enemy("swarmer", Vector2(240.0, -190.0))
-	_spawn_pooled_enemy("swarmer", Vector2(110.0, -220.0))
+	_spawn_pooled_enemy("tank", Vector2(0.0, -115.0))
+	_spawn_pooled_enemy("cutter", Vector2(-245.0, -125.0))
+	_spawn_pooled_enemy("swarmer", Vector2(235.0, -125.0))
+	_spawn_pooled_enemy("swarmer", Vector2(105.0, -145.0))
 	_s6_initial_count = 4
 	_spawned_step6_enemies = true
 
@@ -506,9 +509,9 @@ func _setup_step_6_combat_trial() -> void:
 		tutorial_overlay.set_step_data(
 			5, TOTAL_STEPS,
 			STEP_TITLES[5],
-			"击败小队！警惕紫红「剪线者」切断雷绳；利用冰系超导、超载或完美落雷击碎黄色「护盾守卫」。",
+			"击败小队！用冰桩超导、超载或完美落雷击破黄盾。",
 			"击败 0 / 4",
-			[["Space/J", "绕圈落雷"], ["Q/U", "补桩连阵"], ["E/L", "风场控场"]],
+			[["Space/J", "落雷"], ["Q/U", "补桩"], ["E/L", "风场"]],
 			STEP_TITLES, _completed_steps
 		)
 
@@ -538,8 +541,10 @@ func _finish_tutorial() -> void:
 	if tutorial_overlay != null:
 		tutorial_overlay.show_tutorial_completed(STEP_TITLES)
 	if left_portal != null:
+		left_portal.visible = true
 		left_portal.unlock()
 	if right_portal != null:
+		right_portal.visible = true
 		right_portal.unlock()
 	if player != null and is_instance_valid(player):
 		_trigger_grid_pulse(player.global_position, 1.0)
@@ -623,6 +628,8 @@ func _on_pylon_cast(pylon: Node, _element: int, _active_count: int, _max_count: 
 	if _current_step != 3 or _step_completed or _tutorial_finished:
 		return
 	_s4_pylon_placed = true
+	if _step4_target_label != null and is_instance_valid(_step4_target_label):
+		_step4_target_label.visible = false
 	if pylon is Node2D and is_instance_valid(pylon):
 		_s4_placed_pos = (pylon as Node2D).global_position
 	_refresh_step4_progress()
@@ -654,8 +661,8 @@ func _refresh_step4_progress() -> void:
 	if tutorial_overlay != null:
 		var p_mark := "✓" if _s4_pylon_placed else "○"
 		var b_mark := "✓" if _s4_bridge_done else "○"
-		var instr := "很好！现在按住 [Space / J] 依次经过两根元素桩，锁定独立共鸣通道！" if (_s4_pylon_placed and not _s4_bridge_done) else ""
-		tutorial_overlay.update_progress("插桩 %s  |  连线通道 %s" % [p_mark, b_mark], instr)
+		var instr := "按住 [Space/J] 依次连过两根桩，激活「超绽放流水线」！" if (_s4_pylon_placed and not _s4_bridge_done) else ""
+		tutorial_overlay.update_progress("插桩 %s  |  通道 %s" % [p_mark, b_mark], instr)
 	if _s4_bridge_done:
 		_complete_current_step("✓ 共鸣通道已建立！下一步：风场聚怪与扩散")
 

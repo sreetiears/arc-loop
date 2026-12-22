@@ -100,6 +100,8 @@ func _ready() -> void:
 	_status_label.add_theme_color_override("font_color", Color(0.85, 0.92, 1.0, 0.9))
 	_status_label.add_theme_color_override("font_outline_color", Color(0.02, 0.03, 0.06, 0.95))
 	_status_label.add_theme_constant_override("outline_size", 2)
+	if GameManager != null and GameManager.is_tutorial_mode:
+		_status_label.visible = false
 	add_child(_status_label)
 
 	_refresh_status_label()
