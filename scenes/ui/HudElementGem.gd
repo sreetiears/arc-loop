@@ -27,7 +27,7 @@ var _pop: float = 0.0
 
 
 func _init() -> void:
-	custom_minimum_size = Vector2(30.0, 44.0)
+	custom_minimum_size = Vector2(32.0, 48.0)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	focus_mode = Control.FOCUS_NONE
 
@@ -43,7 +43,7 @@ func _process(delta: float) -> void:
 
 
 func _draw() -> void:
-	var center := Vector2(15.0, 16.0)
+	var center := Vector2(16.0, 16.0)
 
 	# ① 暗石菱形凹槽底座（确保非激活元素在暗色地牢底上也清晰可见）
 	var sock_r := 12.5
@@ -100,6 +100,6 @@ func _draw() -> void:
 		var f := get_theme_default_font()
 		if f != null:
 			var col := UI.GOLD_BRIGHT if active else UI.TEXT_DIM
-			var base_y := 40.5
-			draw_string_outline(f, Vector2(0.0, base_y), key_hint, HORIZONTAL_ALIGNMENT_CENTER, 30.0, 10, 3, UI.INK)
-			draw_string(f, Vector2(0.0, base_y), key_hint, HORIZONTAL_ALIGNMENT_CENTER, 30.0, 10, col)
+			var base_y := 45.0
+			draw_string_outline(f, Vector2(0.0, base_y), key_hint, HORIZONTAL_ALIGNMENT_CENTER, 32.0, 10, 3, UI.INK)
+			draw_string(f, Vector2(0.0, base_y), key_hint, HORIZONTAL_ALIGNMENT_CENTER, 32.0, 10, col)

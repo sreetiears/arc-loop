@@ -43,12 +43,25 @@ static func build_ui(hud: CanvasLayer) -> void:
 	hud.add_child(low_hp_vig)
 	hud._low_hp_vignette = low_hp_vig
 
-	# 1. 左上角玩家生命区（块状墨线血条 + 25% 刻度线 + 掉血拖尾 + 5 房迷你进度）
+	# 1. 左上角玩家生命区（暗石古铜底框 + 块状墨线血条 + 25% 刻度线 + 掉血拖尾 + 5 房迷你进度）
 	var status_panel := PanelContainer.new()
 	status_panel.name = "StatusPanel"
-	status_panel.position = Vector2(20.0, 14.0)
+	status_panel.position = Vector2(16.0, 12.0)
 	status_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	status_panel.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+	var status_sb := StyleBoxFlat.new()
+	status_sb.bg_color = Color(0.058, 0.050, 0.072, 0.80)
+	status_sb.border_color = Color(UI.FRAME.r, UI.FRAME.g, UI.FRAME.b, 0.58)
+	status_sb.set_border_width_all(1)
+	status_sb.border_width_top = 2
+	status_sb.set_corner_radius_all(4)
+	status_sb.content_margin_left = 12.0
+	status_sb.content_margin_right = 12.0
+	status_sb.content_margin_top = 8.0
+	status_sb.content_margin_bottom = 8.0
+	status_sb.shadow_color = Color(0.0, 0.0, 0.0, 0.36)
+	status_sb.shadow_size = 6
+	status_sb.shadow_offset = Vector2(0.0, 2.0)
+	status_panel.add_theme_stylebox_override("panel", status_sb)
 	hud.add_child(status_panel)
 	hud._status_panel = status_panel
 
@@ -350,15 +363,33 @@ static func build_ui(hud: CanvasLayer) -> void:
 	hud._slot_wind = slot_wind
 
 	var skill_gap := Control.new()
-	skill_gap.custom_minimum_size = Vector2(12.0, 0.0)
+	skill_gap.custom_minimum_size = Vector2(6.0, 0.0)
 	skill_gap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	skill_panel.add_child(skill_gap)
 
+	var elem_tray := PanelContainer.new()
+	elem_tray.size_flags_vertical = Control.SIZE_SHRINK_END
+	elem_tray.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var elem_sb := StyleBoxFlat.new()
+	elem_sb.bg_color = Color(0.060, 0.052, 0.074, 0.82)
+	elem_sb.border_color = Color(UI.FRAME.r, UI.FRAME.g, UI.FRAME.b, 0.52)
+	elem_sb.set_border_width_all(1)
+	elem_sb.border_width_top = 2
+	elem_sb.set_corner_radius_all(4)
+	elem_sb.content_margin_left = 10.0
+	elem_sb.content_margin_right = 10.0
+	elem_sb.content_margin_top = 6.0
+	elem_sb.content_margin_bottom = 6.0
+	elem_sb.shadow_color = Color(0.0, 0.0, 0.0, 0.34)
+	elem_sb.shadow_size = 5
+	elem_sb.shadow_offset = Vector2(0.0, 2.0)
+	elem_tray.add_theme_stylebox_override("panel", elem_sb)
+	skill_panel.add_child(elem_tray)
+
 	var elem_vbox := VBoxContainer.new()
-	elem_vbox.size_flags_vertical = Control.SIZE_SHRINK_END
 	elem_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	elem_vbox.add_theme_constant_override("separation", 2)
-	skill_panel.add_child(elem_vbox)
+	elem_vbox.add_theme_constant_override("separation", 3)
+	elem_tray.add_child(elem_vbox)
 
 	var gem_row := HBoxContainer.new()
 	gem_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -418,14 +449,15 @@ static func build_ui(hud: CanvasLayer) -> void:
 	br_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	br_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var br_sb := StyleBoxFlat.new()
-	br_sb.bg_color = Color(0.055, 0.048, 0.068, 0.62)
-	br_sb.border_color = Color(UI.FRAME_DIM.r, UI.FRAME_DIM.g, UI.FRAME_DIM.b, 0.65)
+	br_sb.bg_color = Color(0.058, 0.050, 0.072, 0.78)
+	br_sb.border_color = Color(UI.FRAME.r, UI.FRAME.g, UI.FRAME.b, 0.52)
 	br_sb.set_border_width_all(1)
-	br_sb.set_corner_radius_all(3)
-	br_sb.content_margin_left = 10.0
-	br_sb.content_margin_right = 10.0
-	br_sb.content_margin_top = 4.0
-	br_sb.content_margin_bottom = 4.0
+	br_sb.border_width_top = 2
+	br_sb.set_corner_radius_all(4)
+	br_sb.content_margin_left = 12.0
+	br_sb.content_margin_right = 12.0
+	br_sb.content_margin_top = 6.0
+	br_sb.content_margin_bottom = 6.0
 	br_panel.add_theme_stylebox_override("panel", br_sb)
 	hud.add_child(br_panel)
 
