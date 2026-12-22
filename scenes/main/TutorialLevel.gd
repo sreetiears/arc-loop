@@ -862,8 +862,9 @@ func _add_world_label(text: String, world_pos: Vector2, color: Color) -> Label:
 
 
 func _clear_step_entities() -> void:
+	_popup_mgr.clear()
 	if object_pool != null:
-		for key in ["swarmer", "charger", "cutter", "tank", "enemy_projectile", "grass_seed", "bouncing_fireball"]:
+		for key in ["swarmer", "charger", "cutter", "tank", "enemy_projectile", "damage_popup", "grass_seed", "bouncing_fireball"]:
 			object_pool.release_all(key)
 
 	for lbl in _world_guide_labels:
