@@ -28,6 +28,7 @@
 ### 打击感演出与程序化视听
 - **分层卡肉与特写系统**：4 档爆炸顿帧（弹性缓出恢复、高档抢占）与三方时间缩放仲裁（风场慢放 / 卡肉 / 特写）。
 - **统一相机导演 `CameraDirector`**：非缩放定向震屏、冲击后坐力弹簧、微缩放推镜与三段式爆发特写拉近（含竞技场防露黑边钳制）。
+- **前端视觉与交互体验**：主菜单动态「电弧回路」奥术星盘图腾与 5 层快捷刻度、矢量技能图标槽与带 `[1-4]` 键标的棱晶元素槽、无重叠顶部横幅与低血量边缘警报晕影、Boss 延迟掉血拖尾与 50% 二阶段刻度、定制词条矢量徽章与胜利/战败纹章；在保持 100% 全键盘操作的同时无缝支持鼠标悬停与点击。
 - **自研着色器**：响应式网格背景（`grid_bg.gdshader`）、受击与冲击帧闪白（`hit_flash.gdshader`）、屏幕空间色差与冲击波后处理（`impact_post_fx.gdshader`）、雷绳 / 危险域 / 月感电云层着色器。
 - **零版权合成音效**：运行时纯数学波形合成 `22050Hz 16-bit Mono` `AudioStreamWAV` 音效池，支持连杀升调与 `[M]` 全局静音。
 
@@ -74,7 +75,7 @@ arc_loop/
 2. 在 Godot 编辑器中导入并打开仓库内的 `project.godot`，按 `F5` 启动（入口场景：`res://scenes/main/TitleScreen.tscn`）。
 
 ### 自动化测试与打包
-仓库提供 Windows PowerShell 5.1 一键校验与封包脚本，串行执行资源导入、主场景冒烟、**14 套无头自动化测试套件**（覆盖核心机制、元素反应、关卡流程、特效上限、性能契约、打击感与游玩体验回归）以及 `.pck` / 独立 `.exe` 导出：
+仓库提供 Windows PowerShell 5.1 一键校验与封包脚本，串行执行资源导入、主场景冒烟、**14 套无头自动化测试套件**（包含 `run_tutorial_tests.gd`、`run_stage2_tests.gd`、`run_stage3_tests.gd`、Stage 4 全量验收 `run_stage4_tests.gd`、特效/性能契约、`run_impact_juice_tests.gd` 与 `run_gameplay_ux_tests.gd`）以及 `.pck` / 独立 `.exe` 导出：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\tools\package_release.ps1

@@ -370,7 +370,7 @@ func _build_candidate_cards(portal_category: String) -> Array[UpgradeData]:
 func _build_ui() -> void:
 	_backdrop = ColorRect.new()
 	_backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_backdrop.color = Color(0.022, 0.018, 0.030, 0.90)
+	_backdrop.color = Color(0.020, 0.017, 0.028, 0.94)
 	_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_backdrop)
 

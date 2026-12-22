@@ -147,7 +147,7 @@ func _draw() -> void:
 			var px := start_x + float(i) * (pip_w + gap)
 			var pip_r := Rect2(px, pip_y, pip_w, pip_h)
 			draw_rect(pip_r.grow(1.0), UI.INK, true)
-			var pip_col := _accent.lerp(Color.WHITE, 0.18) if i < _pips_filled else Color(0.24, 0.22, 0.25, 0.95)
+			var pip_col := _accent.lerp(Color.WHITE, 0.22) if i < _pips_filled else Color(0.36, 0.33, 0.39, 0.95)
 			draw_rect(pip_r, pip_col, true)
 
 	# ⑧ 右上角标（雷绳节点数 / 常驻标识）

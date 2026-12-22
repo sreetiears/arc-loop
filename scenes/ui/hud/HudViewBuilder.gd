@@ -262,6 +262,8 @@ static func build_ui(hud: CanvasLayer) -> void:
 
 	var hint_label := UI.make_label("", 12, UI.TEXT, 3)
 	hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	hint_label.custom_minimum_size = Vector2(336.0, 0.0)
 	hint_banner.add_child(hint_label)
 	hud._hint_label = hint_label
 

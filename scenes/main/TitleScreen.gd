@@ -56,9 +56,9 @@ class TitleArcEmblem extends Control:
 			draw_circle(Vector2(px, py), r + 0.9, Color(0.04, 0.03, 0.05, 0.18 * pulse))
 			draw_circle(Vector2(px, py), r, col)
 
-		# 2. 居于左标题与右操作栏之间的奥术「电弧回路」星盘图腾
-		var center := Vector2(sz.x * 0.545, sz.y * 0.49)
-		var base_r := minf(sz.x, sz.y) * 0.27
+		# 2. 居于左标题与右操作栏之间负空间的奥术「电弧回路」星盘图腾（不与左右栏重叠）
+		var center := Vector2(sz.x * 0.505, sz.y * 0.48)
+		var base_r := minf(sz.x, sz.y) * 0.205
 		var is_boss_sel := (selected_menu == 0 and selected_room == 5)
 		var primary_arc := Color(0.86, 0.36, 0.42, 1.0) if is_boss_sel else Color(0.46, 0.84, 0.98, 1.0)
 		var gold := UI.GOLD
@@ -317,9 +317,9 @@ func _build_ui() -> void:
 	var left_vbox := VBoxContainer.new()
 	left_vbox.anchor_top = 0.5
 	left_vbox.anchor_bottom = 0.5
-	left_vbox.offset_left = 78.0
+	left_vbox.offset_left = 64.0
 	left_vbox.offset_top = -286.0
-	left_vbox.offset_right = 610.0
+	left_vbox.offset_right = 510.0
 	left_vbox.offset_bottom = 286.0
 	left_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
 	left_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -355,7 +355,7 @@ func _build_ui() -> void:
 	_menu_labels.clear()
 	for i in range(4):
 		var panel := PanelContainer.new()
-		panel.custom_minimum_size = Vector2(448.0, 46.0)
+		panel.custom_minimum_size = Vector2(416.0, 46.0)
 		panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		panel.mouse_filter = Control.MOUSE_FILTER_STOP
 		panel.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -427,8 +427,8 @@ func _build_ui() -> void:
 	legend_panel.anchor_right = 1.0
 	legend_panel.anchor_top = 0.5
 	legend_panel.anchor_bottom = 0.5
-	legend_panel.offset_left = -468.0
-	legend_panel.offset_right = -56.0
+	legend_panel.offset_left = -436.0
+	legend_panel.offset_right = -42.0
 	legend_panel.offset_top = -222.0
 	legend_panel.offset_bottom = 222.0
 	legend_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
