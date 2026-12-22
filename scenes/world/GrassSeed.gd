@@ -200,6 +200,8 @@ func trigger_hyperbloom(is_frost_override: bool = false) -> void:
 		var delta_vec := _target.global_position - global_position
 		if delta_vec.length_squared() > 0.01:
 			_flight_dir = delta_vec.normalized()
+	else:
+		_flight_dir = Vector2.from_angle(randf() * TAU)
 	_trail_points.clear()
 	_trail_points.append(global_position)
 
@@ -257,8 +259,9 @@ func _process(delta: float) -> void:
 			_flight_dir = to_target / dist
 			global_position += _flight_dir * HOMING_SPEED * delta
 		else:
-			global_position += _flight_dir * HOMING_SPEED * delta
-			if _homing_elapsed >= 0.35:
+			# 无有效敌方目标时仅原地小幅盘旋并快速消散，不再直飞屏幕上方空爆贴字
+			global_position += _flight_dir * (HOMING_SPEED * 0.18) * delta
+			if _homing_elapsed >= 0.22:
 				_explode()
 				queue_redraw()
 				return
@@ -288,21 +291,26 @@ func _explode() -> void:
 	var radius := get_explosion_radius()
 	var r_sq := radius * radius
 	var hit_target: Node = null
+	var impact_pos: Vector2 = global_position
 	if _is_valid_target_enemy(_target):
+		impact_pos = _target.global_position
+		global_position = impact_pos
 		_hit_target_ids[_target.get_instance_id()] = true
 
 	if EnemySpatialGrid != null:
 		var query_r := radius + EnemySpatialGrid.get_max_hit_radius()
 		var query_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer()
-		var cand_count: int = EnemySpatialGrid.query_radius_into(global_position, query_r, query_buf)
+		var cand_count: int = EnemySpatialGrid.query_radius_into(impact_pos, query_r, query_buf)
 		for i in range(cand_count):
 			var enemy := query_buf[i]
 			if not _is_valid_target_enemy(enemy):
 				continue
-			if enemy.global_position.distance_squared_to(global_position) > r_sq:
+			if enemy.global_position.distance_squared_to(impact_pos) > r_sq:
 				continue
 			if hit_target == null:
 				hit_target = enemy
+				impact_pos = enemy.global_position
+				global_position = impact_pos
 			_hit_target_ids[enemy.get_instance_id()] = true
 
 			var ec: ElementalComponent = null
@@ -342,21 +350,22 @@ func _explode() -> void:
 				)
 		EnemySpatialGrid.release_query_buffer(query_buf)
 
-	var reaction_col := Color(0.48, 0.88, 1.0, 1.0) if is_frost else Color(0.38, 0.95, 0.56, 1.0)
-	EventBus.reaction_triggered.emit(
-		global_position,
-		"hyperbloom",
-		"超绽放",
-		reaction_col,
-		hit_target
-	)
+	if hit_target != null:
+		var reaction_col := Color(0.48, 0.88, 1.0, 1.0) if is_frost else Color(0.38, 0.95, 0.56, 1.0)
+		EventBus.reaction_triggered.emit(
+			impact_pos,
+			"hyperbloom",
+			"超绽放",
+			reaction_col,
+			hit_target
+		)
 
-	if _ricochets_left > 0:
+	if hit_target != null and _ricochets_left > 0:
 		var next_target := _find_nearest_enemy(_hit_target_ids, 420.0)
 		if next_target != null:
 			_ricochets_left -= 1
 			_ricochet_fx.append({
-				"world_pos": global_position,
+				"world_pos": impact_pos,
 				"radius": radius,
 				"ttl": 0.24,
 				"max_ttl": 0.24,
@@ -369,9 +378,11 @@ func _explode() -> void:
 			return
 
 	_exploded = true
-	_explode_fx_ttl = 0.24
+	_explode_fx_ttl = 0.24 if hit_target != null else 0.0
 	remove_from_group("dendro_cores")
 	_active_cores.erase(self)
+	if hit_target == null and _ricochet_fx.is_empty():
+		_release_or_free()
 
 
 func _find_nearest_enemy(exclude_ids: Dictionary = {}, max_radius: float = INF) -> Node2D:

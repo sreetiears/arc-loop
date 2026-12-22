@@ -11,14 +11,16 @@ const SHARD_SHAPE_FLAME: int = 4
 func tick_hyperbloom_line(bridge: Node2D, a: Vector2, b: Vector2) -> void:
 	var seg_dir := (b - a).normalized()
 	var perp := Vector2(-seg_dir.y, seg_dir.x)
+	var has_enemies := EnemySpatialGrid != null and EnemySpatialGrid.get_active_count() > 0
+	var auto_delay := 0.08 if has_enemies else -1.0
 	for i in range(2):
 		var t := 0.33 if i == 0 else 0.67
 		var spawn_pos := a.lerp(b, t) + perp * randf_range(-16.0, 16.0)
 		var seed_node := _spawn_grass_seed(bridge)
 		if seed_node is GrassSeed:
-			(seed_node as GrassSeed).setup(spawn_pos, false, false, 0.08)
+			(seed_node as GrassSeed).setup(spawn_pos, false, false, auto_delay)
 		elif seed_node != null and seed_node.has_method("setup"):
-			seed_node.call("setup", spawn_pos, false, false, 0.08)
+			seed_node.call("setup", spawn_pos, false, false, auto_delay)
 
 
 func tick_vaporize_overload(bridge: Node2D, a: Vector2, b: Vector2) -> void:
@@ -305,12 +307,14 @@ func tick_rime_spore_array(bridge: Node2D, a: Vector2, b: Vector2) -> void:
 	if has_grid:
 		EnemySpatialGrid.release_query_buffer(seg_buf)
 
+	var has_enemies := EnemySpatialGrid != null and EnemySpatialGrid.get_active_count() > 0
+	var auto_delay := 0.45 if has_enemies else -1.0
 	var spawn_pos := a.lerp(b, randf_range(0.25, 0.75)) + Vector2(randf_range(-20.0, 20.0), randf_range(-20.0, 20.0))
 	var seed_node := _spawn_grass_seed(bridge)
 	if seed_node is GrassSeed:
-		(seed_node as GrassSeed).setup(spawn_pos, false, true, 0.45)
+		(seed_node as GrassSeed).setup(spawn_pos, false, true, auto_delay)
 	elif seed_node != null and seed_node.has_method("setup"):
-		seed_node.call("setup", spawn_pos, false, true, 0.45)
+		seed_node.call("setup", spawn_pos, false, true, auto_delay)
 
 
 func pull_toward_corridor(bridge: Node2D, a: Vector2, b: Vector2, pull_radius: float, delta: float) -> void:
