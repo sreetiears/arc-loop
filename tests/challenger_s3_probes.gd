@@ -521,7 +521,7 @@ func _probe_6_boss_phase2_shields_projectiles_godmode() -> void:
 		var hc := boss.get_node("HealthComponent")
 		var ec := boss.get_node("ElementalComponent")
 		var fsm := boss.get_node("StateMachine")
-		hc.call("apply_electro_damage", 1600.0, 0, true, true)
+		hc.call("apply_electro_damage", float(hc.get("max_health")) * 0.70, 0, true, true)
 		_check(bool(boss.call("is_phase_2")), "S3-Probe6a: Boss enters Phase 2 at <= 50% HP")
 
 		for elem_to_apply in [3, 4, 6]:

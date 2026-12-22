@@ -1,6 +1,6 @@
 class_name BossResonantCore
 extends BaseEnemy
-## 第五关 Boss「元素谐振核」：双环八边形 + 4 颗公转卫星（2400 HP），二阶段转换，弹幕/元素护盾/召怪/虚弱循环。
+## 第五关 Boss「元素谐振核」：双环八边形 + 4 颗公转卫星（3600 HP），二阶段转换，弹幕/元素护盾/召怪/虚弱循环。
 
 const DEFAULT_DATA: EnemyData = preload("res://resources/data/enemies/boss_resonant_core.tres")
 const PROJECTILE_SCENE: PackedScene = preload("res://scenes/enemies/EnemyProjectile.tscn")

@@ -115,9 +115,9 @@ var _last_run_kills: int = -1
 var _last_elapsed_sec: int = -1
 var _last_bridge_count: int = -1
 
-var _boss_max_hp: float = 2400.0
-var _boss_current_hp: float = 2400.0
-var _boss_hp_lag_value: float = 2400.0
+var _boss_max_hp: float = 3600.0
+var _boss_current_hp: float = 3600.0
+var _boss_hp_lag_value: float = 3600.0
 var _boss_shield_elem: int = ElementalComponent.Element.NONE
 var _boss_fill_elem: int = -999
 var _last_pip_room: int = -999

@@ -6,7 +6,7 @@
 script = ExtResource("1_enemy")
 id = "boss_resonant_core"
 display_name = "元素谐振核"
-max_health = 2400.0
+max_health = 3600.0
 move_speed = 42.0
 hit_radius = 48.0
 contact_damage = 24.0

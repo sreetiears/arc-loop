@@ -6,7 +6,7 @@
 script = ExtResource("1_enemy")
 id = "charger"
 display_name = "冲锋者"
-max_health = 175.0
+max_health = 290.0
 move_speed = 82.0
 hit_radius = 20.0
 contact_damage = 18.0

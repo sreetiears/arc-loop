@@ -544,26 +544,28 @@ func _probe_4_shield_break_non_reentrancy_and_boss_p2_boundary() -> void:
 	b_fsm.call("transition_to", "ElementalShield")
 	var shield_elem_init := int(boss.get("shield_element"))
 
-	# Reduce to 1201.0 (just above 50% = 1200.0)
+	# Reduce to half_hp + 1.0 (just above 50%)
+	var boss_max: float = float(b_hc.get("max_health"))
+	var half_hp: float = boss_max * 0.5
 	sb_log["count"] = 0
 	sb_log["rx_count"] = 0
 	sb_log["hs_count"] = 0
 	sb_log["shake_max"] = 0.0
 	var boss_sfx_0 := int(am.call("get_play_count", "boss_spawn")) if am != null else 0
 
-	b_hc.set("current_health", 1201.0)
-	b_hc.emit_signal("health_changed", 1201.0, 2400.0)
+	b_hc.set("current_health", half_hp + 1.0)
+	b_hc.emit_signal("health_changed", half_hp + 1.0, boss_max)
 	_check(
 		not bool(boss.call("is_phase_2"))
 		and int(sb_log["hs_count"]) == 0
 		and (int(am.call("get_play_count", "boss_spawn")) == boss_sfx_0 if am != null else true),
-		"S4-Probe4d: Boss at HP=1201 (>50%) has NOT entered Phase 2"
+		"S4-Probe4d: Boss at HP=%.0f (>50%%) has NOT entered Phase 2" % (half_hp + 1.0)
 	)
 
-	# Drop by 1.0 to exact HP == 1200.0 (50.0% boundary)
+	# Drop by 1.0 to exact HP == half_hp (50.0% boundary)
 	var run_rx_before := int(gm.get("run_reactions"))
-	b_hc.set("current_health", 1200.0)
-	b_hc.emit_signal("health_changed", 1200.0, 2400.0)
+	b_hc.set("current_health", half_hp)
+	b_hc.emit_signal("health_changed", half_hp, boss_max)
 	_step_node(boss, 0.05, 0.05)
 
 	_check(
@@ -576,16 +578,16 @@ func _probe_4_shield_break_non_reentrancy_and_boss_p2_boundary() -> void:
 		and int(boss.get("shield_element")) == shield_elem_init
 		and str(b_fsm.call("get_current_state_name")) == "ElementalShield"
 		and (int(am.call("get_play_count", "boss_spawn")) == boss_sfx_0 + 1 if am != null else true),
-		"S4-Probe4e: Exact HP==50% (1200/2400) triggers P2 once without shattering shield or emitting reaction_triggered"
+		"S4-Probe4e: Exact HP==50%% (%.0f/%.0f) triggers P2 once without shattering shield or emitting reaction_triggered" % [half_hp, boss_max]
 	)
 
 	# Heal above 50% and drop back below 50%: P2 must NOT fire a second time
 	sb_log["hs_count"] = 0
 	var boss_sfx_1 := int(am.call("get_play_count", "boss_spawn")) if am != null else 0
-	b_hc.set("current_health", 1800.0)
-	b_hc.emit_signal("health_changed", 1800.0, 2400.0)
-	b_hc.set("current_health", 900.0)
-	b_hc.emit_signal("health_changed", 900.0, 2400.0)
+	b_hc.set("current_health", boss_max * 0.75)
+	b_hc.emit_signal("health_changed", boss_max * 0.75, boss_max)
+	b_hc.set("current_health", boss_max * 0.35)
+	b_hc.emit_signal("health_changed", boss_max * 0.35, boss_max)
 	_check(
 		int(sb_log["hs_count"]) == 0
 		and (int(am.call("get_play_count", "boss_spawn")) == boss_sfx_1 if am != null else true),
@@ -615,8 +617,9 @@ func _probe_4_shield_break_non_reentrancy_and_boss_p2_boundary() -> void:
 	sb_log["hs_count"] = 0
 	var boss_sfx_2 := int(am.call("get_play_count", "boss_spawn")) if am != null else 0
 	var b2_hc := boss2.get_node("HealthComponent")
+	var boss2_max: float = float(b2_hc.get("max_health"))
 	b2_hc.set("current_health", 0.0)
-	b2_hc.emit_signal("health_changed", 0.0, 2400.0)
+	b2_hc.emit_signal("health_changed", 0.0, boss2_max)
 	_check(
 		int(sb_log["hs_count"]) == 0
 		and (int(am.call("get_play_count", "boss_spawn")) == boss_sfx_2 if am != null else true),

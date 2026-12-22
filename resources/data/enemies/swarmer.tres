@@ -6,7 +6,7 @@
 script = ExtResource("1_enemy")
 id = "swarmer"
 display_name = "追逐者"
-max_health = 110.0
+max_health = 180.0
 move_speed = 105.0
 hit_radius = 16.0
 contact_damage = 12.0

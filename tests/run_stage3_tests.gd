@@ -661,7 +661,9 @@ func _test_s3_enemies_boss_and_player_survival() -> void:
 	await _wait_for_scene_change(5)
 	var room5 := current_scene
 	_assert(room5 != null and room5.name == "DungeonRoom", "S3: start_new_run(5) 加载 DungeonRoom")
-	_assert(int(boss_events["spawned"]) == 1 and is_equal_approx(float(boss_events["max_hp"]), 2400.0), "S3: Room 5 生成 BossResonantCore (2400 HP) 并发射 1 次 boss_spawned (actual=%d, max_hp=%.1f)" % [int(boss_events["spawned"]), float(boss_events["max_hp"])])
+	var boss_res: Resource = gm.call("load_enemy_data", "boss_resonant_core") as Resource
+	var expected_boss_hp: float = float(boss_res.get("max_health")) if boss_res != null else 3600.0
+	_assert(int(boss_events["spawned"]) == 1 and is_equal_approx(float(boss_events["max_hp"]), expected_boss_hp), "S3: Room 5 生成 BossResonantCore (%.0f HP) 并发射 1 次 boss_spawned (actual=%d, max_hp=%.1f)" % [expected_boss_hp, int(boss_events["spawned"]), float(boss_events["max_hp"])])
 
 	var boss: Node2D = null
 	for n in get_nodes_in_group("enemies"):

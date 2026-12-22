@@ -83,7 +83,7 @@ func _ready() -> void:
 		health_comp.auto_reset_on_zero = true
 		hit_radius = 24.0
 	else:
-		health_comp.max_health = 160.0
+		health_comp.max_health = 240.0
 		health_comp.auto_reset_on_zero = false
 		hit_radius = 16.0
 

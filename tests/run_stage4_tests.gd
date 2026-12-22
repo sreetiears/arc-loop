@@ -915,7 +915,8 @@ func _test_4_combat_juice_and_telegraphs() -> void:
 	var boss_sfx_before := int(am.call("get_play_count", "boss_spawn")) if am != null else 0
 
 	var b_hc := boss.get_node("HealthComponent")
-	b_hc.call("apply_electro_damage", 4500.0, 0, false, false) # 4500 * 0.35 * 0.85 ≈ 1338 dmg -> HP ≈ 1061 (<= 1200)
+	var p2_raw_dmg: float = float(b_hc.get("max_health")) * 1.90 # max_hp * 1.90 * 0.35 * 0.85 ≈ 56.5% max_hp -> 稳定进入 <=50% HP
+	b_hc.call("apply_electro_damage", p2_raw_dmg, 0, false, false)
 	_step_subtree(boss, 0.05, 0.05)
 	var boss_sfx_after := int(am.call("get_play_count", "boss_spawn")) if am != null else 0
 
