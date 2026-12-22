@@ -3,26 +3,55 @@ extends RefCounted
 
 const AMBIENT_DUST_COUNT: int = 18
 
+static var _torch_glow_tex: ImageTexture = null
+
+
+static func _get_torch_glow_texture() -> ImageTexture:
+	if _torch_glow_tex == null:
+		var sz := 96
+		var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+		var half := float(sz - 1) * 0.5
+		for y in range(sz):
+			var dy := (float(y) - half) / half
+			for x in range(sz):
+				var dx := (float(x) - half) / half
+				var r := sqrt(dx * dx + dy * dy)
+				if r >= 1.0:
+					img.set_pixel(x, y, Color(1.0, 1.0, 1.0, 0.0))
+				else:
+					var falloff := pow(1.0 - r, 2.35)
+					img.set_pixel(x, y, Color(1.0, 1.0, 1.0, falloff))
+		_torch_glow_tex = ImageTexture.create_from_image(img)
+	return _torch_glow_tex
+
 
 class TorchGlowLayer extends Node2D:
 	var room: Node2D = null
+	var glow_tex: ImageTexture = null
 
 	func _draw() -> void:
 		if room == null or not is_instance_valid(room):
 			return
 		var anchors: Array = room.get("_torch_anchors")
 		var t: float = float(room.get("_ambient_time"))
+		var tex: ImageTexture = glow_tex
 		for anchor in anchors:
 			if not (anchor is Dictionary):
 				continue
 			var pos: Vector2 = anchor.get("pos", Vector2.ZERO)
 			var inward: Vector2 = anchor.get("inward", Vector2.DOWN)
 			var phase: float = float(anchor.get("phase", 0.0))
-			var flicker: float = 0.88 + 0.12 * (0.5 + 0.5 * sin(t * 7.2 + phase) * cos(t * 4.3 + phase * 1.7))
-			var glow_center: Vector2 = pos + inward * 28.0
-			draw_circle(glow_center, 78.0 * (0.96 + 0.04 * flicker), Color(0.96, 0.50, 0.16, minf(0.16, 0.065 * flicker)))
-			draw_circle(glow_center, 48.0 * (0.95 + 0.05 * flicker), Color(0.98, 0.56, 0.18, minf(0.16, 0.11 * flicker)))
-			draw_circle(glow_center, 24.0 * (0.94 + 0.06 * flicker), Color(1.0, 0.66, 0.24, minf(0.16, 0.155 * flicker)))
+			var flicker: float = 0.90 + 0.10 * (0.5 + 0.5 * sin(t * 7.2 + phase) * cos(t * 4.3 + phase * 1.7))
+			var glow_center: Vector2 = pos + inward * 26.0
+			if tex != null:
+				var outer_r: float = 112.0 * (0.96 + 0.04 * flicker)
+				var outer_rect := Rect2(glow_center - Vector2(outer_r, outer_r), Vector2(outer_r * 2.0, outer_r * 2.0))
+				draw_texture_rect(tex, outer_rect, false, Color(0.95, 0.48, 0.16, 0.17 * flicker))
+				var inner_r: float = 52.0 * (0.94 + 0.06 * flicker)
+				var inner_rect := Rect2(glow_center - Vector2(inner_r, inner_r), Vector2(inner_r * 2.0, inner_r * 2.0))
+				draw_texture_rect(tex, inner_rect, false, Color(1.0, 0.74, 0.30, 0.18 * flicker))
+			else:
+				draw_circle(glow_center, 78.0 * (0.96 + 0.04 * flicker), Color(0.96, 0.50, 0.16, minf(0.14, 0.065 * flicker)))
 
 
 class AmbientDustLayer extends Node2D:
@@ -107,6 +136,14 @@ class TorchDecorLayer extends Node2D:
 			draw_colored_polygon(outer_poly, Color(0.95, 0.52, 0.16, 0.94))
 			draw_colored_polygon(inner_poly, Color(1.0, 0.86, 0.42, 0.96))
 
+			# 2 粒轻柔上浮余烬微光（纯周期三角函数，零动态内存分配）
+			for sp_i in range(2):
+				var sp_t := fmod(t * (0.68 + float(sp_i) * 0.24) + phase * 0.37 + float(sp_i) * 0.5, 1.0)
+				var sp_alpha := sin(sp_t * PI) * 0.72
+				if sp_alpha > 0.05:
+					var sp_pos := flame_base + Vector2(sin(sp_t * 5.2 + phase + float(sp_i) * 2.1) * 4.5, -10.0 - sp_t * 22.0)
+					draw_circle(sp_pos, 1.4 * (1.0 - sp_t * 0.4), Color(1.0, 0.80, 0.34, sp_alpha))
+
 
 static func setup(room: Node2D, arena_half_size: Vector2) -> void:
 	room._torch_anchors.clear()
@@ -123,14 +160,14 @@ static func setup(room: Node2D, arena_half_size: Vector2) -> void:
 	var hw := arena_half_size.x
 	var hh := arena_half_size.y
 
-	# 6 盏对称内墙火把（顶部双火把 x = ±hw*0.72 避开 ±320 传送门，左右墙各两盏）
+	# 6 盏对称左右石墙火把（彻底避开顶部 HUD/Boss血条/双传送门/教学卡片 与 底部技能栏）
 	var anchor_defs: Array[Dictionary] = [
-		{"pos": Vector2(-hw * 0.72, -hh + 4.0), "inward": Vector2.DOWN, "phase": 0.4},
-		{"pos": Vector2(hw * 0.72, -hh + 4.0), "inward": Vector2.DOWN, "phase": 1.7},
-		{"pos": Vector2(-hw + 4.0, -hh * 0.48), "inward": Vector2.RIGHT, "phase": 2.9},
-		{"pos": Vector2(-hw + 4.0, hh * 0.48), "inward": Vector2.RIGHT, "phase": 4.1},
-		{"pos": Vector2(hw - 4.0, -hh * 0.48), "inward": Vector2.LEFT, "phase": 5.3},
-		{"pos": Vector2(hw - 4.0, hh * 0.48), "inward": Vector2.LEFT, "phase": 6.5},
+		{"pos": Vector2(-hw + 4.0, -hh * 0.62), "inward": Vector2.RIGHT, "phase": 0.4},
+		{"pos": Vector2(-hw + 4.0, 0.0), "inward": Vector2.RIGHT, "phase": 1.9},
+		{"pos": Vector2(-hw + 4.0, hh * 0.62), "inward": Vector2.RIGHT, "phase": 3.4},
+		{"pos": Vector2(hw - 4.0, -hh * 0.62), "inward": Vector2.LEFT, "phase": 4.8},
+		{"pos": Vector2(hw - 4.0, 0.0), "inward": Vector2.LEFT, "phase": 6.1},
+		{"pos": Vector2(hw - 4.0, hh * 0.62), "inward": Vector2.LEFT, "phase": 7.5},
 	]
 	for a_def in anchor_defs:
 		room._torch_anchors.append(a_def)
@@ -168,6 +205,7 @@ static func setup(room: Node2D, arena_half_size: Vector2) -> void:
 	room._torch_glow_layer.name = "TorchGlowLayer"
 	room._torch_glow_layer.z_index = -5
 	room._torch_glow_layer.room = room
+	room._torch_glow_layer.glow_tex = _get_torch_glow_texture()
 	room.add_child(room._torch_glow_layer)
 
 	room._ambient_dust_layer = AmbientDustLayer.new()

@@ -182,54 +182,85 @@ static func draw_arena(
 	var hw := arena_half_size.x
 	var hh := arena_half_size.y
 
-	# 1. Room 1 地面动态引导虚线圆环与旋转引导点（粉笔羊皮纸质感）
+	# 1. Room 1 地面动态引导虚线圆环与旋转引导点（粉笔羊皮纸质感 + 方向箭头）
 	if show_floor_guide:
 		var guide_r := 145.0
 		var segments := 36
-		var guide_col := Color(0.82, 0.76, 0.62, 0.30)
+		var guide_col := Color(0.86, 0.78, 0.60, 0.38)
 		for i in range(segments):
 			if i % 2 == 1:
 				continue
 			var a1 := (TAU / float(segments)) * float(i)
 			var a2 := (TAU / float(segments)) * float(i + 1)
-			canvas.draw_arc(Vector2.ZERO, guide_r, a1, a2, 4, guide_col, 1.6)
+			canvas.draw_arc(Vector2.ZERO, guide_r, a1, a2, 4, guide_col, 1.8)
 
 		var pulse_angle := guide_anim_time * 1.85
 		var pulse_pos := Vector2(cos(pulse_angle), sin(pulse_angle)) * guide_r
-		canvas.draw_circle(pulse_pos, 4.5, Color(0.92, 0.84, 0.64, 0.78))
+		var tangent := Vector2(-sin(pulse_angle), cos(pulse_angle))
+		var normal := Vector2(cos(pulse_angle), sin(pulse_angle))
+		var arrow_pts := PackedVector2Array([
+			pulse_pos + tangent * 8.5,
+			pulse_pos - tangent * 4.5 + normal * 4.8,
+			pulse_pos - tangent * 4.5 - normal * 4.8,
+		])
+		canvas.draw_colored_polygon(arrow_pts, Color(0.95, 0.85, 0.58, 0.86))
+		canvas.draw_circle(pulse_pos - tangent * 9.0, 2.4, Color(0.92, 0.82, 0.56, 0.45))
 
-	# 2. 2.5D 地牢石柱（投影 + 石柱主体 + 顶面斜角 + 顶部高光 + 深墨描边）
+	# 2. 2.5D 地牢石柱（投影 + 石柱主体 + 顶面斜角 + 古铜镶边 + 雕纹菱形 + 深墨描边）
+	var bronze_trim := Color(0.52, 0.42, 0.28, 0.72)
 	for rect in obstacle_rects:
-		var shadow_rect := Rect2(rect.position + Vector2(4.0, 6.0), rect.size)
-		canvas.draw_rect(shadow_rect, Color(0.03, 0.02, 0.04, 0.38), true)
-		canvas.draw_rect(rect, Color(0.17, 0.15, 0.20, 1.0), true)
-		var cap_h := minf(rect.size.y * 0.68, rect.size.y - 6.0)
+		var shadow_rect := Rect2(rect.position + Vector2(5.0, 8.0), rect.size)
+		canvas.draw_rect(shadow_rect, Color(0.02, 0.015, 0.035, 0.44), true)
+		canvas.draw_rect(rect, Color(0.16, 0.145, 0.195, 1.0), true)
+		var cap_h := minf(rect.size.y * 0.70, rect.size.y - 6.0)
 		if cap_h > 4.0:
 			var cap_rect := Rect2(rect.position + Vector2(2.0, 2.0), Vector2(rect.size.x - 4.0, cap_h))
-			canvas.draw_rect(cap_rect, Color(0.25, 0.22, 0.29, 1.0), true)
+			canvas.draw_rect(cap_rect, Color(0.25, 0.225, 0.295, 1.0), true)
 			canvas.draw_line(
 				rect.position + Vector2(2.0, 3.0),
 				rect.position + Vector2(rect.size.x - 2.0, 3.0),
-				Color(0.35, 0.31, 0.39, 1.0),
+				Color(0.39, 0.35, 0.44, 1.0),
 				2.0
 			)
-		canvas.draw_rect(rect, Color(0.07, 0.06, 0.09, 1.0), false, 2.2)
+			# 顶面古铜细框与中心微雕菱形
+			var inset_rect := cap_rect.grow(-5.0)
+			if inset_rect.size.x > 10.0 and inset_rect.size.y > 10.0:
+				canvas.draw_rect(inset_rect, Color(0.44, 0.36, 0.26, 0.45), false, 1.2)
+				var pc := inset_rect.get_center()
+				var dr := minf(inset_rect.size.x, inset_rect.size.y) * 0.22
+				var dpts := PackedVector2Array([
+					pc + Vector2(0.0, -dr),
+					pc + Vector2(dr, 0.0),
+					pc + Vector2(0.0, dr),
+					pc + Vector2(-dr, 0.0),
+					pc + Vector2(0.0, -dr),
+				])
+				canvas.draw_polyline(dpts, Color(0.56, 0.45, 0.30, 0.42), 1.3, true)
+		canvas.draw_rect(rect, Color(0.06, 0.05, 0.08, 1.0), false, 2.4)
 
-	# 3. 2.5D 地牢石墙围栏（内墙地面投影 + 外厚石墙 + 等距砖缝 + 顶墙亮沿）
-	canvas.draw_rect(Rect2(Vector2(-hw, -hh), Vector2(hw * 2.0, 12.0)), Color(0.03, 0.02, 0.04, 0.34), true)
+	# 3. 2.5D 地牢石墙围栏（内墙地面投影 + 地面古铜边框线 + 外厚石墙 + 等距砖缝 + 四角铜铆扣）
+	canvas.draw_rect(Rect2(Vector2(-hw, -hh), Vector2(hw * 2.0, 14.0)), Color(0.025, 0.02, 0.04, 0.38), true)
+	canvas.draw_rect(Rect2(Vector2(-hw, -hh), Vector2(10.0, hh * 2.0)), Color(0.025, 0.02, 0.04, 0.20), true)
+	canvas.draw_rect(Rect2(Vector2(hw - 10.0, -hh), Vector2(10.0, hh * 2.0)), Color(0.025, 0.02, 0.04, 0.20), true)
+
+	# 地面内嵌古铜装饰框线（极克制，增强场地边界空间感）
+	var inlay_rect := Rect2(Vector2(-hw + 12.0, -hh + 12.0), Vector2(hw * 2.0 - 24.0, hh * 2.0 - 24.0))
+	canvas.draw_rect(inlay_rect, Color(0.46, 0.38, 0.27, 0.16), false, 1.2)
+
 	var wall_t := 22.0
 	var arena_rect := Rect2(Vector2(-hw, -hh), Vector2(hw * 2.0, hh * 2.0))
 	var wall_col := Color(0.19, 0.17, 0.22, 1.0)
-	var wall_top_col := Color(0.27, 0.24, 0.31, 1.0)
-	var ink_col := Color(0.07, 0.06, 0.09, 1.0)
+	var wall_top_col := Color(0.28, 0.25, 0.32, 1.0)
+	var ink_col := Color(0.06, 0.05, 0.08, 1.0)
 	var seam_col := Color(0.08, 0.07, 0.10, 0.65)
 	# 上/下/左/右石墙块
 	canvas.draw_rect(Rect2(Vector2(-hw - wall_t, -hh - wall_t), Vector2(hw * 2.0 + wall_t * 2.0, wall_t)), wall_top_col, true)
 	canvas.draw_rect(Rect2(Vector2(-hw - wall_t, hh), Vector2(hw * 2.0 + wall_t * 2.0, wall_t)), wall_col, true)
 	canvas.draw_rect(Rect2(Vector2(-hw - wall_t, -hh), Vector2(wall_t, hh * 2.0)), wall_col, true)
 	canvas.draw_rect(Rect2(Vector2(hw, -hh), Vector2(wall_t, hh * 2.0)), wall_col, true)
-	# 顶部石墙亮石沿线
-	canvas.draw_line(Vector2(-hw - wall_t, -hh - wall_t + 1.5), Vector2(hw + wall_t, -hh - wall_t + 1.5), Color(0.35, 0.31, 0.39, 1.0), 2.0)
+	# 顶部石墙亮石沿线 + 内沿微高光
+	canvas.draw_line(Vector2(-hw - wall_t, -hh - wall_t + 1.5), Vector2(hw + wall_t, -hh - wall_t + 1.5), Color(0.40, 0.36, 0.45, 1.0), 2.0)
+	canvas.draw_line(Vector2(-hw, hh + 2.0), Vector2(hw, hh + 2.0), Color(0.30, 0.27, 0.35, 0.75), 1.5)
 	# 等距 48px 石砖接缝
 	var x_seam := -hw
 	while x_seam < hw:
@@ -241,6 +272,25 @@ static func draw_arena(
 		canvas.draw_line(Vector2(-hw - wall_t, y_seam), Vector2(-hw, y_seam), seam_col, 1.5)
 		canvas.draw_line(Vector2(hw, y_seam), Vector2(hw + wall_t, y_seam), seam_col, 1.5)
 		y_seam += 48.0
+	# 四角古铜转角护板
+	var bracket_len := 26.0
+	for corner in [
+		[Vector2(-hw, -hh), Vector2(1.0, 0.0), Vector2(0.0, 1.0)],
+		[Vector2(hw, -hh), Vector2(-1.0, 0.0), Vector2(0.0, 1.0)],
+		[Vector2(-hw, hh), Vector2(1.0, 0.0), Vector2(0.0, -1.0)],
+		[Vector2(hw, hh), Vector2(-1.0, 0.0), Vector2(0.0, -1.0)],
+	]:
+		var cpos: Vector2 = corner[0]
+		var dx: Vector2 = corner[1]
+		var dy: Vector2 = corner[2]
+		var pts := PackedVector2Array([
+			cpos + dx * bracket_len,
+			cpos,
+			cpos + dy * bracket_len,
+		])
+		canvas.draw_polyline(pts, bronze_trim, 3.0, true)
+		canvas.draw_circle(cpos + (dx + dy) * 7.0, 2.2, bronze_trim)
+
 	canvas.draw_rect(arena_rect, ink_col, false, 3.0)
 
 

@@ -8,6 +8,24 @@ const UNLOCK_WAVE_DURATION: float = 0.45
 const UNLOCK_MOTE_COUNT: int = 7
 const UNLOCK_ENTRY_GRACE: float = 0.55
 
+static var _portal_glow_tex: ImageTexture = null
+
+
+static func _get_portal_glow_tex() -> ImageTexture:
+	if _portal_glow_tex == null:
+		var sz := 64
+		var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+		var half := float(sz - 1) * 0.5
+		for y in range(sz):
+			var dy := (float(y) - half) / half
+			for x in range(sz):
+				var dx := (float(x) - half) / half
+				var r := sqrt(dx * dx + dy * dy)
+				var falloff := pow(clampf(1.0 - r, 0.0, 1.0), 2.0)
+				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, falloff))
+		_portal_glow_tex = ImageTexture.create_from_image(img)
+	return _portal_glow_tex
+
 @export var portal_type: String = "rope"
 @export var portal_radius: float = 44.0
 @export var custom_title: String = ""
@@ -245,40 +263,72 @@ func _on_body_entered(body: Node) -> void:
 
 func _draw() -> void:
 	var accent := get_accent_color()
-	var dim := Color(0.36, 0.33, 0.30, 0.50)
-	var ink_col := Color(0.07, 0.06, 0.09, 1.0)
+	var dim := Color(0.44, 0.40, 0.36, 0.68)
+	var ink_col := Color(0.06, 0.05, 0.08, 1.0)
 	var col := accent if is_unlocked else dim
 
-	# 嵌入地面的石雕符文圆盘底座
-	draw_circle(Vector2.ZERO, portal_radius * 0.96, Color(0.18, 0.16, 0.22, 0.88))
-	draw_arc(Vector2.ZERO, portal_radius * 0.96, 0.0, TAU, 36, ink_col, 2.6)
+	# 嵌入地面的柔和石基投影与符文圆盘底座
+	draw_circle(Vector2(0.0, 4.0), portal_radius * 1.02, Color(0.02, 0.015, 0.035, 0.42))
+	if is_unlocked:
+		var glow_tex := RoomPortal._get_portal_glow_tex()
+		if glow_tex != null:
+			var gr := portal_radius * (1.68 + sin(_anim_time * 3.2) * 0.08)
+			draw_texture_rect(glow_tex, Rect2(Vector2(-gr, -gr), Vector2(gr * 2.0, gr * 2.0)), false, Color(accent.r, accent.g, accent.b, 0.24))
+
+	draw_circle(Vector2.ZERO, portal_radius * 0.98, Color(0.18, 0.165, 0.22, 0.94))
+	draw_arc(Vector2.ZERO, portal_radius * 0.98, 0.0, TAU, 36, ink_col, 3.0)
+	draw_arc(Vector2.ZERO, portal_radius * 0.91, 0.0, TAU, 36, Color(0.46, 0.38, 0.28, 0.45 if not is_unlocked else 0.72), 1.4)
 
 	if is_unlocked:
 		var pulse := 1.0 + sin(_anim_time * 3.6) * 0.04
-		# 温和符文光池与石环边框
-		draw_circle(Vector2.ZERO, portal_radius * 0.76 * pulse, Color(accent.r, accent.g, accent.b, 0.18))
-		draw_arc(Vector2.ZERO, portal_radius * 0.80 * pulse, 0.0, TAU, 36, Color(accent.r, accent.g, accent.b, 0.86), 2.4)
+		# 内嵌符文能量池与高亮金边环
+		draw_circle(Vector2.ZERO, portal_radius * 0.78 * pulse, Color(accent.r, accent.g, accent.b, 0.20))
+		draw_arc(Vector2.ZERO, portal_radius * 0.81 * pulse, 0.0, TAU, 36, Color(accent.r, accent.g, accent.b, 0.90), 2.5)
 
-		# 旋转符文六边形
+		# 顺时针旋转外六边形符文阵
 		var outer_pts := PackedVector2Array()
 		var sides := 6
 		for i in range(sides):
-			var a1 := _anim_time * 0.9 + (TAU / float(sides)) * float(i)
-			outer_pts.append(Vector2.from_angle(a1) * (portal_radius * 0.64))
+			var a1 := _anim_time * 0.85 + (TAU / float(sides)) * float(i)
+			outer_pts.append(Vector2.from_angle(a1) * (portal_radius * 0.66))
 		outer_pts.append(outer_pts[0])
-		draw_polyline(outer_pts, Color(accent.r, accent.g, accent.b, 0.76), 1.8)
+		draw_polyline(outer_pts, Color(accent.r, accent.g, accent.b, 0.80), 1.8, true)
 
-		# 门芯宝石图标
-		draw_circle(Vector2.ZERO, 6.5, accent)
-		draw_arc(Vector2.ZERO, 6.5, 0.0, TAU, 16, ink_col, 1.6)
+		# 逆时针旋转内四角菱阵
+		var inner_pts := PackedVector2Array()
+		for i in range(4):
+			var a2 := -_anim_time * 1.35 + (TAU * 0.25) * float(i)
+			inner_pts.append(Vector2.from_angle(a2) * (portal_radius * 0.40))
+		inner_pts.append(inner_pts[0])
+		draw_polyline(inner_pts, Color(0.96, 0.94, 0.86, 0.65), 1.5, true)
+
+		# 门芯宝石图标（深墨描边 + 亮心）
+		draw_circle(Vector2.ZERO, 7.2, accent)
+		draw_circle(Vector2.ZERO, 3.2, Color(0.98, 0.96, 0.90, 0.92))
+		draw_arc(Vector2.ZERO, 7.2, 0.0, TAU, 16, ink_col, 1.8)
+
+		# 上方轻柔浮动步入指示尖标
+		var bob_y := -portal_radius - 13.0 + sin(_anim_time * 4.2) * 3.5
+		var chev := PackedVector2Array([
+			Vector2(-7.0, bob_y - 4.0),
+			Vector2(0.0, bob_y + 3.5),
+			Vector2(7.0, bob_y - 4.0),
+		])
+		draw_polyline(chev, ink_col, 4.4, true)
+		draw_polyline(chev, accent, 2.2, true)
 	else:
+		# 锁定态：雕刻石印六角与封锁横纹，清晰可读而不抢戏
 		draw_arc(Vector2.ZERO, portal_radius * 0.78, 0.0, TAU, 28, col, 1.8)
 		var lock_pts := PackedVector2Array()
 		for i in range(6):
 			var ang := (TAU / 6.0) * float(i)
-			lock_pts.append(Vector2.from_angle(ang) * (portal_radius * 0.52))
+			lock_pts.append(Vector2.from_angle(ang) * (portal_radius * 0.56))
 		lock_pts.append(lock_pts[0])
-		draw_polyline(lock_pts, col, 1.6)
+		draw_polyline(lock_pts, col, 1.6, true)
+		draw_line(Vector2(-11.0, -11.0), Vector2(11.0, 11.0), Color(0.42, 0.37, 0.34, 0.52), 1.8, true)
+		draw_line(Vector2(11.0, -11.0), Vector2(-11.0, 11.0), Color(0.42, 0.37, 0.34, 0.52), 1.8, true)
+		draw_circle(Vector2.ZERO, 4.5, Color(0.28, 0.25, 0.30, 0.95))
+		draw_arc(Vector2.ZERO, 4.5, 0.0, TAU, 12, ink_col, 1.5)
 
 	if _unlock_wave_elapsed >= 0.0:
 		var t := clampf(_unlock_wave_elapsed / UNLOCK_WAVE_DURATION, 0.0, 1.0)

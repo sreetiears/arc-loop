@@ -1,22 +1,27 @@
 extends RefCounted
 ## 全局 UI 视觉规范：哈迪斯式暗金细描边 + 元气骑士式粗墨线；调色板、样式盒与控件工厂。
 
-const INK := Color(0.035, 0.030, 0.040, 1.0)
-const PANEL := Color(0.075, 0.065, 0.080, 0.86)
-const PANEL_SOLID := Color(0.090, 0.080, 0.095, 0.96)
-const FRAME := Color(0.40, 0.32, 0.22, 1.0)
-const FRAME_DIM := Color(0.24, 0.21, 0.18, 1.0)
-const GOLD := Color(0.84, 0.67, 0.38, 1.0)
-const TEXT := Color(0.89, 0.85, 0.77, 1.0)
-const TEXT_DIM := Color(0.62, 0.58, 0.52, 1.0)
-const TEXT_FAINT := Color(0.46, 0.43, 0.39, 1.0)
-const HP := Color(0.72, 0.21, 0.21, 1.0)
-const HP_BACK := Color(0.16, 0.06, 0.07, 1.0)
-const HP_LAG := Color(0.88, 0.74, 0.56, 0.85)
-const BOSS_HP := Color(0.62, 0.18, 0.24, 1.0)
-const DANGER := Color(0.80, 0.32, 0.30, 1.0)
-const OK := Color(0.54, 0.72, 0.52, 1.0)
-const DIM_BACKDROP := Color(0.02, 0.018, 0.025, 0.80)
+const INK := Color(0.035, 0.030, 0.042, 1.0)
+const PANEL := Color(0.082, 0.072, 0.092, 0.90)
+const PANEL_SOLID := Color(0.098, 0.086, 0.110, 0.97)
+const PANEL_ELEVATED := Color(0.125, 0.110, 0.138, 0.96)
+const FRAME := Color(0.46, 0.37, 0.25, 1.0)
+const FRAME_DIM := Color(0.28, 0.24, 0.22, 1.0)
+const GOLD := Color(0.88, 0.72, 0.42, 1.0)
+const GOLD_BRIGHT := Color(0.98, 0.86, 0.56, 1.0)
+const GOLD_DIM := Color(0.58, 0.47, 0.30, 1.0)
+const ARC_CYAN := Color(0.40, 0.84, 0.98, 1.0)
+const ARC_VIOLET := Color(0.68, 0.50, 0.98, 1.0)
+const TEXT := Color(0.92, 0.89, 0.82, 1.0)
+const TEXT_DIM := Color(0.68, 0.64, 0.58, 1.0)
+const TEXT_FAINT := Color(0.52, 0.49, 0.45, 1.0)
+const HP := Color(0.76, 0.22, 0.23, 1.0)
+const HP_BACK := Color(0.15, 0.055, 0.068, 1.0)
+const HP_LAG := Color(0.92, 0.78, 0.58, 0.88)
+const BOSS_HP := Color(0.68, 0.19, 0.26, 1.0)
+const DANGER := Color(0.86, 0.34, 0.32, 1.0)
+const OK := Color(0.54, 0.78, 0.56, 1.0)
+const DIM_BACKDROP := Color(0.025, 0.022, 0.032, 0.86)
 
 static var _title_font: Font = null
 
@@ -52,46 +57,84 @@ static func panel_style(
 static func band_style(selected: bool, accent: Color = GOLD) -> StyleBox:
 	if not selected:
 		var empty := StyleBoxEmpty.new()
-		empty.content_margin_left = 19.0
+		empty.content_margin_left = 20.0
 		empty.content_margin_right = 16.0
 		empty.content_margin_top = 8.0
 		empty.content_margin_bottom = 8.0
 		return empty
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(accent.r, accent.g, accent.b, 0.10)
+	sb.bg_color = Color(accent.r, accent.g, accent.b, 0.14)
 	sb.border_color = accent
-	sb.border_width_left = 3
+	sb.border_width_left = 4
 	sb.border_width_right = 0
-	sb.border_width_top = 0
-	sb.border_width_bottom = 0
+	sb.border_width_top = 1
+	sb.border_width_bottom = 1
+	sb.set_corner_radius_all(2)
 	sb.content_margin_left = 16.0
 	sb.content_margin_right = 16.0
-	sb.content_margin_top = 8.0
-	sb.content_margin_bottom = 8.0
+	sb.content_margin_top = 7.0
+	sb.content_margin_bottom = 7.0
 	return sb
 
 
 static func card_style(selected: bool, accent: Color) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
 	if selected:
-		sb.bg_color = Color(0.12, 0.10, 0.10, 0.97)
-		sb.border_color = accent.lerp(GOLD, 0.45)
+		sb.bg_color = Color(0.135, 0.115, 0.125, 0.98)
+		sb.border_color = accent.lerp(GOLD_BRIGHT, 0.42)
 		sb.set_border_width_all(2)
 		sb.border_width_left = 6
 		sb.content_margin_left = 16.0
+		sb.shadow_color = Color(accent.r * 0.35, accent.g * 0.35, accent.b * 0.35, 0.32)
+		sb.shadow_size = 8
+		sb.shadow_offset = Vector2(0.0, 3.0)
 	else:
-		sb.bg_color = Color(0.070, 0.062, 0.070, 0.94)
+		sb.bg_color = Color(0.078, 0.068, 0.084, 0.94)
 		sb.border_color = FRAME_DIM
 		sb.set_border_width_all(1)
-		sb.content_margin_left = 21.0
+		sb.border_width_left = 2
+		sb.content_margin_left = 20.0
+		sb.shadow_color = Color(0.0, 0.0, 0.0, 0.35)
+		sb.shadow_size = 4
+		sb.shadow_offset = Vector2(0.0, 2.0)
 	sb.content_margin_right = 16.0
 	sb.content_margin_top = 12.0
 	sb.content_margin_bottom = 12.0
-	sb.set_corner_radius_all(2)
-	sb.shadow_color = Color(0.0, 0.0, 0.0, 0.35)
-	sb.shadow_size = 4
-	sb.shadow_offset = Vector2(0.0, 2.0)
+	sb.set_corner_radius_all(3)
 	return sb
+
+
+static func modal_frame_style(accent: Color = FRAME, margin: float = 24.0) -> StyleBoxFlat:
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.072, 0.064, 0.084, 0.96)
+	sb.border_color = accent
+	sb.set_border_width_all(2)
+	sb.border_width_top = 3
+	sb.set_corner_radius_all(4)
+	sb.set_content_margin_all(margin)
+	sb.shadow_color = Color(0.0, 0.0, 0.0, 0.55)
+	sb.shadow_size = 14
+	sb.shadow_offset = Vector2(0.0, 6.0)
+	return sb
+
+
+static func make_pill_badge(text: String, accent: Color, size: int = 11) -> PanelContainer:
+	var p := PanelContainer.new()
+	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	p.focus_mode = Control.FOCUS_NONE
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(accent.r, accent.g, accent.b, 0.16)
+	sb.border_color = Color(accent.r, accent.g, accent.b, 0.62)
+	sb.set_border_width_all(1)
+	sb.set_corner_radius_all(3)
+	sb.content_margin_left = 7.0
+	sb.content_margin_right = 7.0
+	sb.content_margin_top = 1.0
+	sb.content_margin_bottom = 1.0
+	p.add_theme_stylebox_override("panel", sb)
+	var lbl := make_label(text, size, accent.lerp(TEXT, 0.30))
+	p.add_child(lbl)
+	return p
 
 
 static func bar_frame_style(back: Color = HP_BACK) -> StyleBoxFlat:
@@ -150,8 +193,8 @@ static func make_keycap(key: String, size: int = 11) -> PanelContainer:
 	p.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	p.focus_mode = Control.FOCUS_NONE
 	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(0.15, 0.13, 0.12, 0.95)
-	sb.border_color = FRAME
+	sb.bg_color = Color(0.18, 0.155, 0.145, 0.96)
+	sb.border_color = FRAME.lightened(0.08)
 	sb.border_width_left = 1
 	sb.border_width_right = 1
 	sb.border_width_top = 1
@@ -160,7 +203,10 @@ static func make_keycap(key: String, size: int = 11) -> PanelContainer:
 	sb.content_margin_left = 6.0
 	sb.content_margin_right = 6.0
 	sb.content_margin_top = 1.0
-	sb.content_margin_bottom = 1.0
+	sb.content_margin_bottom = 2.0
+	sb.shadow_color = Color(0.0, 0.0, 0.0, 0.30)
+	sb.shadow_size = 2
+	sb.shadow_offset = Vector2(0.0, 1.0)
 	p.add_theme_stylebox_override("panel", sb)
 	p.add_child(make_label(key, size, TEXT))
 	return p
@@ -208,7 +254,7 @@ static func make_divider(width: float, color: Color = FRAME) -> HBoxContainer:
 	return hbox
 
 
-static func make_vignette() -> TextureRect:
+static func make_vignette(edge_alpha: float = 0.68) -> TextureRect:
 	var tr := TextureRect.new()
 	tr.name = "Vignette"
 	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -218,11 +264,11 @@ static func make_vignette() -> TextureRect:
 	tr.stretch_mode = TextureRect.STRETCH_SCALE
 
 	var grad := Gradient.new()
-	grad.offsets = PackedFloat32Array([0.0, 0.55, 1.0])
+	grad.offsets = PackedFloat32Array([0.0, 0.56, 1.0])
 	grad.colors = PackedColorArray([
 		Color(0.0, 0.0, 0.0, 0.0),
-		Color(0.0, 0.0, 0.0, 0.35),
-		Color(0.0, 0.0, 0.0, 0.80),
+		Color(0.0, 0.0, 0.0, edge_alpha * 0.42),
+		Color(0.0, 0.0, 0.0, edge_alpha),
 	])
 	var tex := GradientTexture2D.new()
 	tex.width = 256
@@ -232,6 +278,34 @@ static func make_vignette() -> TextureRect:
 	tex.fill_to = Vector2(1.15, 0.5)
 	tex.gradient = grad
 	tr.texture = tex
+	return tr
+
+
+static func make_danger_vignette() -> TextureRect:
+	var tr := TextureRect.new()
+	tr.name = "LowHpVignette"
+	tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tr.focus_mode = Control.FOCUS_NONE
+	tr.set_anchors_preset(Control.PRESET_FULL_RECT)
+	tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	tr.stretch_mode = TextureRect.STRETCH_SCALE
+
+	var grad := Gradient.new()
+	grad.offsets = PackedFloat32Array([0.0, 0.58, 1.0])
+	grad.colors = PackedColorArray([
+		Color(0.65, 0.08, 0.10, 0.0),
+		Color(0.65, 0.08, 0.10, 0.08),
+		Color(0.72, 0.10, 0.12, 0.42),
+	])
+	var tex := GradientTexture2D.new()
+	tex.width = 192
+	tex.height = 192
+	tex.fill = GradientTexture2D.FILL_RADIAL
+	tex.fill_from = Vector2(0.5, 0.5)
+	tex.fill_to = Vector2(1.08, 0.5)
+	tex.gradient = grad
+	tr.texture = tex
+	tr.visible = false
 	return tr
 
 
