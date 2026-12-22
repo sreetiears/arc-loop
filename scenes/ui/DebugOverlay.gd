@@ -123,37 +123,57 @@ func _process(_delta: float) -> void:
 
 func _build_ui() -> void:
 	_panel = PanelContainer.new()
-	_panel.position = Vector2(16.0, 16.0)
+	_panel.position = Vector2(16.0, 14.0)
 	_panel.focus_mode = Control.FOCUS_NONE
 	_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_panel.add_theme_stylebox_override("panel", UI.panel_style())
+	var dbg_sb := StyleBoxFlat.new()
+	dbg_sb.bg_color = Color(0.060, 0.052, 0.076, 0.86)
+	dbg_sb.border_color = Color(UI.FRAME.r, UI.FRAME.g, UI.FRAME.b, 0.65)
+	dbg_sb.set_border_width_all(1)
+	dbg_sb.border_width_top = 2
+	dbg_sb.set_corner_radius_all(4)
+	dbg_sb.content_margin_left = 14.0
+	dbg_sb.content_margin_right = 14.0
+	dbg_sb.content_margin_top = 10.0
+	dbg_sb.content_margin_bottom = 10.0
+	dbg_sb.shadow_color = Color(0.0, 0.0, 0.0, 0.38)
+	dbg_sb.shadow_size = 6
+	dbg_sb.shadow_offset = Vector2(0.0, 2.0)
+	_panel.add_theme_stylebox_override("panel", dbg_sb)
 	add_child(_panel)
 
-	_info_label = Label.new()
+	_info_label = UI.make_label("", 13, UI.TEXT, 2)
 	_info_label.focus_mode = Control.FOCUS_NONE
-	_info_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_info_label.add_theme_font_size_override("font_size", 14)
-	_info_label.add_theme_color_override("font_color", UI.TEXT)
 	_panel.add_child(_info_label)
 
 	# 右上角常驻 Stage 2 技能与状态栏
 	_action_bar = PanelContainer.new()
 	_action_bar.anchor_left = 1.0
 	_action_bar.anchor_right = 1.0
-	_action_bar.offset_left = -450.0
-	_action_bar.offset_top = 16.0
+	_action_bar.offset_left = -430.0
+	_action_bar.offset_top = 14.0
 	_action_bar.offset_right = -16.0
-	_action_bar.offset_bottom = 116.0
+	_action_bar.offset_bottom = 112.0
 	_action_bar.focus_mode = Control.FOCUS_NONE
 	_action_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_action_bar.add_theme_stylebox_override("panel", UI.panel_style(UI.PANEL, UI.FRAME_DIM, 1, 10.0))
+	var act_sb := StyleBoxFlat.new()
+	act_sb.bg_color = Color(0.062, 0.054, 0.078, 0.88)
+	act_sb.border_color = Color(UI.GOLD_DIM.r, UI.GOLD_DIM.g, UI.GOLD_DIM.b, 0.72)
+	act_sb.set_border_width_all(1)
+	act_sb.border_width_top = 2
+	act_sb.set_corner_radius_all(4)
+	act_sb.content_margin_left = 14.0
+	act_sb.content_margin_right = 14.0
+	act_sb.content_margin_top = 10.0
+	act_sb.content_margin_bottom = 10.0
+	act_sb.shadow_color = Color(0.0, 0.0, 0.0, 0.38)
+	act_sb.shadow_size = 6
+	act_sb.shadow_offset = Vector2(0.0, 2.0)
+	_action_bar.add_theme_stylebox_override("panel", act_sb)
 	add_child(_action_bar)
 
-	_action_label = Label.new()
+	_action_label = UI.make_label("", 13, UI.TEXT, 2)
 	_action_label.focus_mode = Control.FOCUS_NONE
-	_action_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_action_label.add_theme_font_size_override("font_size", 13)
-	_action_label.add_theme_color_override("font_color", UI.TEXT)
 	_action_bar.add_child(_action_label)
 
 	# 暂停半透明遮罩与可导航暂停菜单（兼容 _pause_banner / _pause_label 属性 + 鼠标悬停点击）
@@ -224,35 +244,42 @@ func _build_ui() -> void:
 	_refresh_pause_selection()
 
 	var hint_strip := PanelContainer.new()
+	hint_strip.anchor_left = 0.5
+	hint_strip.anchor_right = 0.5
 	hint_strip.anchor_top = 1.0
 	hint_strip.anchor_bottom = 1.0
-	hint_strip.anchor_right = 1.0
-	hint_strip.offset_left = 14.0
-	hint_strip.offset_top = -42.0
-	hint_strip.offset_right = -14.0
-	hint_strip.offset_bottom = -10.0
+	hint_strip.offset_left = 0.0
+	hint_strip.offset_top = -46.0
+	hint_strip.offset_right = 0.0
+	hint_strip.offset_bottom = -12.0
+	hint_strip.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	hint_strip.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var strip_sb := StyleBoxFlat.new()
-	strip_sb.bg_color = Color(0.055, 0.048, 0.068, 0.72)
-	strip_sb.border_color = UI.FRAME_DIM
+	strip_sb.bg_color = Color(0.058, 0.050, 0.074, 0.82)
+	strip_sb.border_color = Color(UI.FRAME.r, UI.FRAME.g, UI.FRAME.b, 0.55)
 	strip_sb.set_border_width_all(1)
-	strip_sb.set_corner_radius_all(3)
-	strip_sb.content_margin_left = 12.0
-	strip_sb.content_margin_right = 12.0
-	strip_sb.content_margin_top = 4.0
-	strip_sb.content_margin_bottom = 4.0
+	strip_sb.border_width_top = 2
+	strip_sb.set_corner_radius_all(4)
+	strip_sb.content_margin_left = 16.0
+	strip_sb.content_margin_right = 16.0
+	strip_sb.content_margin_top = 6.0
+	strip_sb.content_margin_bottom = 6.0
 	hint_strip.add_theme_stylebox_override("panel", strip_sb)
 	add_child(hint_strip)
 
-	_hint_label = UI.make_label(
-		"[WASD/方向键] 移动  |  [Space/J] 雷绳(T切换常驻)  |  [Shift/K] 冲刺  |  [Q/U] 插桩  |  [Tab/1-4/I] 换元素  |  [E/L] 风场(短按吸附/长按调角)  |  [Esc] 暂停菜单  |  [R] 重开  |  [F1/F2/F3] 调试",
-		12,
-		UI.TEXT_DIM,
-		3
-	)
-	_hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_hint_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	hint_strip.add_child(_hint_label)
+	var hint_row := UI.make_hint_row([
+		["WASD", "移动"],
+		["Space/J", "雷绳(T常驻)"],
+		["Shift/K", "冲刺"],
+		["Q/U", "插桩"],
+		["1-4/Tab", "元素"],
+		["E/L", "风场"],
+		["Esc", "暂停"],
+		["F3", "调试"],
+	], 11)
+	hint_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	hint_strip.add_child(hint_row)
+	_hint_label = null
 
 
 func _on_rope_updated(node_count: int, max_nodes: int, turning_deg: float, min_gap: float) -> void:

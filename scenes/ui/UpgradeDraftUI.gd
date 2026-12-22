@@ -36,8 +36,8 @@ class UpgradeEmblem extends Control:
 		var col := accent.lerp(Color.WHITE, 0.25) if selected else accent.lerp(UI.TEXT, 0.12)
 
 		# 槽底与内衬
-		draw_rect(r, accent.darkened(0.76 if not selected else 0.66), true)
-		draw_rect(r.grow(-3.0), Color(accent.r, accent.g, accent.b, 0.18 if selected else 0.08), true)
+		draw_rect(r, accent.darkened(0.68 if not selected else 0.58), true)
+		draw_rect(r.grow(-3.0), Color(accent.r, accent.g, accent.b, 0.22 if selected else 0.14), true)
 
 		# 四角微型古铜角饰
 		var corner_c := UI.GOLD_BRIGHT if selected else accent.darkened(0.18)
@@ -274,7 +274,7 @@ func open_draft(portal_category: String = "rope") -> void:
 		for i in range(mini(current_cards.size(), _card_panels.size())):
 			var p := _card_panels[i]
 			p.modulate.a = 0.0
-			var target_a := 1.0 if i == selected_index else 0.78
+			var target_a := 1.0 if i == selected_index else 0.90
 			_fade_tween.parallel().tween_property(p, "modulate:a", target_a, 0.18).set_delay(0.05 * float(i)).set_ease(Tween.EASE_OUT)
 
 
@@ -583,7 +583,7 @@ func _refresh_card_highlights(animate: bool = false) -> void:
 			"font_color",
 			upg.accent_color.lerp(Color.WHITE, 0.40) if is_sel else UI.TEXT
 		)
-		panel.modulate = Color.WHITE if is_sel else Color(1.0, 1.0, 1.0, 0.78)
+		panel.modulate = Color.WHITE if is_sel else Color(1.0, 1.0, 1.0, 0.90)
 		panel.pivot_offset = panel.size * 0.5
 		if i < _card_tweens.size() and _card_tweens[i] != null and _card_tweens[i].is_valid():
 			_card_tweens[i].kill()

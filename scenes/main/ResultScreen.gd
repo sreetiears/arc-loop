@@ -244,7 +244,7 @@ func _compute_run_grade() -> String:
 func _build_ui() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	_setup_grid_backdrop()
-	add_child(UI.make_vignette(0.64))
+	add_child(UI.make_vignette(0.48))
 
 	_atmosphere = ResultAtmosphere.new()
 	_atmosphere.is_victory = GameManager.run_victory
@@ -448,11 +448,23 @@ func _refresh_selection() -> void:
 	var sel_accent := UI.GOLD if GameManager.run_victory else UI.DANGER.lerp(UI.GOLD, 0.55)
 	for i in range(_option_panels.size()):
 		var is_sel := (i == selected_idx)
-		_option_panels[i].add_theme_stylebox_override("panel", UI.band_style(is_sel, sel_accent))
+		if is_sel:
+			_option_panels[i].add_theme_stylebox_override("panel", UI.band_style(true, sel_accent))
+		else:
+			var idle_sb := StyleBoxFlat.new()
+			idle_sb.bg_color = Color(0.085, 0.075, 0.104, 0.76)
+			idle_sb.border_color = Color(UI.FRAME_DIM.r, UI.FRAME_DIM.g, UI.FRAME_DIM.b, 0.75)
+			idle_sb.set_border_width_all(1)
+			idle_sb.set_corner_radius_all(3)
+			idle_sb.content_margin_left = 18.0
+			idle_sb.content_margin_right = 18.0
+			idle_sb.content_margin_top = 8.0
+			idle_sb.content_margin_bottom = 8.0
+			_option_panels[i].add_theme_stylebox_override("panel", idle_sb)
 		var base_txt := str(_options[i]["label"])
 		_option_labels[i].text = ("▸  " + base_txt + "  ◂") if is_sel else base_txt
 		_option_labels[i].add_theme_font_size_override("font_size", 20 if is_sel else 18)
 		_option_labels[i].add_theme_color_override(
 			"font_color",
-			UI.GOLD_BRIGHT if is_sel else UI.TEXT_DIM
+			UI.GOLD_BRIGHT if is_sel else UI.TEXT
 		)
