@@ -633,7 +633,7 @@ func _test_ij8_end_to_end_combat_triggers_and_room_finish() -> void:
 	(log["cin_labels"] as Array).clear()
 	gm.call("_clear_impact_and_cinematic", true)
 	var b_hc := boss.get_node("HealthComponent")
-	b_hc.call("apply_electro_damage", 1600.0, 0, false, false)
+	b_hc.call("apply_electro_damage", float(b_hc.get("max_health")) * 0.70, 0, false, false)
 	_assert(int(log["rx_count"]) == 0, "IJ-8: Boss Phase 2 转换绝不发射 reaction_triggered")
 	_assert((log["cin_labels"] as Array).has("相位过载 · II"), "IJ-8: Boss Phase 2 触发 BOSS_MILESTONE 特写")
 	await _cleanup_host(host)
