@@ -1,6 +1,6 @@
 class_name UpgradeDraftUI
 extends CanvasLayer
-## 肉鸽三选一强化界面：哈迪斯祝福式竖排卡片，100% 全键盘操作（W/S/A/D/方向键/1-3 切换高亮，Space/Enter 确认）。
+## 肉鸽三选一强化界面：哈迪斯祝福式竖排卡片、定制几何词条徽章、当前构筑预览，100% 全键盘操作 + 鼠标悬停/点击。
 
 const UI := preload("res://scenes/ui/UITheme.gd")
 
@@ -8,21 +8,173 @@ signal upgrade_selected(upgrade: UpgradeData)
 
 @export var auto_advance_on_confirm: bool = true
 
+
+class UpgradeEmblem extends Control:
+	var upgrade_id: String = ""
+	var sub_branch: String = "rope"
+	var icon_tag: String = ""
+	var accent: Color = UI.GOLD
+	var selected: bool = false
+
+	func _init() -> void:
+		custom_minimum_size = Vector2(68.0, 68.0)
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		focus_mode = Control.FOCUS_NONE
+
+	func configure(p_id: String, p_branch: String, p_tag: String, p_accent: Color, p_sel: bool) -> void:
+		upgrade_id = p_id
+		sub_branch = p_branch
+		icon_tag = p_tag
+		accent = p_accent
+		selected = p_sel
+		queue_redraw()
+
+	func _draw() -> void:
+		var r := Rect2(Vector2.ZERO, size)
+		var c := r.get_center() + Vector2(0.0, -5.0)
+		var ink := UI.INK
+		var col := accent.lerp(Color.WHITE, 0.25) if selected else accent.lerp(UI.TEXT, 0.12)
+
+		# 槽底与内衬
+		draw_rect(r, accent.darkened(0.76 if not selected else 0.66), true)
+		draw_rect(r.grow(-3.0), Color(accent.r, accent.g, accent.b, 0.18 if selected else 0.08), true)
+
+		# 四角微型古铜角饰
+		var corner_c := UI.GOLD_BRIGHT if selected else accent.darkened(0.18)
+		for pt in [
+			[Vector2(4.0, 4.0), Vector2(10.0, 4.0), Vector2(4.0, 10.0)],
+			[Vector2(size.x - 4.0, 4.0), Vector2(size.x - 10.0, 4.0), Vector2(size.x - 4.0, 10.0)],
+			[Vector2(4.0, size.y - 4.0), Vector2(10.0, size.y - 4.0), Vector2(4.0, size.y - 10.0)],
+			[Vector2(size.x - 4.0, size.y - 4.0), Vector2(size.x - 10.0, size.y - 4.0), Vector2(size.x - 4.0, size.y - 10.0)],
+		]:
+			draw_line(pt[0], pt[1], corner_c, 1.4)
+			draw_line(pt[0], pt[2], corner_c, 1.4)
+
+		# 按词条 ID 绘制专属矢量徽记
+		match upgrade_id:
+			"rope_superconduct_extend":
+				var wave := PackedVector2Array([
+					c + Vector2(-18.0, 5.0), c + Vector2(-9.0, -7.0), c + Vector2(0.0, 5.0),
+					c + Vector2(9.0, -7.0), c + Vector2(18.0, 5.0),
+				])
+				draw_polyline(wave, ink, 5.0, true)
+				draw_polyline(wave, col, 2.5, true)
+				for pt_w in [wave[0], wave[2], wave[4]]:
+					draw_circle(pt_w, 3.2, ink)
+					draw_circle(pt_w, 2.0, Color.WHITE)
+			"rope_high_voltage":
+				var dia := PackedVector2Array([
+					c + Vector2(0.0, -16.0), c + Vector2(15.0, 0.0), c + Vector2(0.0, 16.0), c + Vector2(-15.0, 0.0), c + Vector2(0.0, -16.0)
+				])
+				draw_polyline(dia, Color(col.r, col.g, col.b, 0.55), 1.6, true)
+				var bolt := PackedVector2Array([
+					c + Vector2(3.0, -12.0), c + Vector2(-6.0, 1.0), c + Vector2(1.0, 1.0),
+					c + Vector2(-3.0, 12.0), c + Vector2(6.0, -1.0), c + Vector2(-1.0, -1.0),
+				])
+				draw_colored_polygon(bolt, col)
+				draw_polyline(PackedVector2Array([bolt[0], bolt[1], bolt[2], bolt[3], bolt[4], bolt[5], bolt[0]]), ink, 1.5, true)
+			"rope_ember_grid":
+				var hex := PackedVector2Array()
+				for i in range(6):
+					hex.append(c + Vector2.from_angle(float(i) * TAU / 6.0) * 14.5)
+				hex.append(hex[0])
+				draw_polyline(hex, ink, 4.4, true)
+				draw_polyline(hex, col, 2.0, true)
+				draw_line(hex[0], hex[3], Color(col.r, col.g, col.b, 0.65), 1.4, true)
+				draw_line(hex[1], hex[4], Color(col.r, col.g, col.b, 0.65), 1.4, true)
+				draw_line(hex[2], hex[5], Color(col.r, col.g, col.b, 0.65), 1.4, true)
+				draw_circle(c, 3.6, Color.WHITE)
+			"rope_rapid_recharge":
+				draw_arc(c, 13.0, -PI * 0.75, PI * 0.85, 22, ink, 4.4, true)
+				draw_arc(c, 13.0, -PI * 0.75, PI * 0.85, 22, col, 2.2, true)
+				for ox in [-3.0, 4.0]:
+					var chev := PackedVector2Array([
+						c + Vector2(ox - 4.0, -6.0), c + Vector2(ox + 3.0, 0.0), c + Vector2(ox - 4.0, 6.0)
+					])
+					draw_polyline(chev, ink, 4.2, true)
+					draw_polyline(chev, col.lerp(Color.WHITE, 0.3), 2.2, true)
+			"wind_twin_vortex":
+				for vx in [-7.5, 7.5]:
+					var vc := c + Vector2(vx, 0.0)
+					draw_arc(vc, 8.5, 0.0, PI * 1.45, 16, ink, 3.8, true)
+					draw_arc(vc, 8.5, 0.0, PI * 1.45, 16, col, 2.0, true)
+					draw_circle(vc, 2.4, Color.WHITE)
+			"wind_thunder_conduit":
+				var lance := PackedVector2Array([c + Vector2(-16.0, 6.0), c + Vector2(-2.0, -4.0), c + Vector2(3.0, 2.0), c + Vector2(16.0, -8.0)])
+				draw_polyline(lance, ink, 5.0, true)
+				draw_polyline(lance, col, 2.5, true)
+				draw_arc(c, 13.5, -0.5, 1.8, 12, Color(col.r, col.g, col.b, 0.7), 1.6, true)
+				draw_arc(c, 13.5, 2.6, 4.9, 12, Color(col.r, col.g, col.b, 0.7), 1.6, true)
+			"wind_viridescent_shred":
+				var sh := PackedVector2Array([
+					c + Vector2(0.0, -14.0), c + Vector2(12.0, -6.0), c + Vector2(10.0, 7.0),
+					c + Vector2(0.0, 14.0), c + Vector2(-10.0, 7.0), c + Vector2(-12.0, -6.0),
+				])
+				draw_colored_polygon(sh, Color(col.r, col.g, col.b, 0.28))
+				draw_polyline(PackedVector2Array([sh[0], sh[1], sh[2], sh[3], sh[4], sh[5], sh[0]]), col, 1.8, true)
+				draw_line(c + Vector2(-12.0, 10.0), c + Vector2(12.0, -10.0), ink, 4.5, true)
+				draw_line(c + Vector2(-12.0, 10.0), c + Vector2(12.0, -10.0), Color.WHITE, 2.0, true)
+			"elem_chain_pyro":
+				var star := PackedVector2Array()
+				for i in range(10):
+					var rad := 15.0 if i % 2 == 0 else 7.2
+					star.append(c + Vector2.from_angle(float(i) * TAU / 10.0 - PI * 0.5) * rad)
+				draw_colored_polygon(star, col)
+				var sloop := star.duplicate()
+				sloop.append(star[0])
+				draw_polyline(sloop, ink, 1.8, true)
+				draw_circle(c, 4.0, Color(1.0, 0.92, 0.65, 1.0))
+			"elem_lunar_resonance":
+				draw_arc(c, 13.0, 0.55, TAU - 0.55, 24, ink, 5.2, true)
+				draw_arc(c, 13.0, 0.55, TAU - 0.55, 24, col, 2.8, true)
+				var sp := PackedVector2Array([
+					c + Vector2(6.0, -9.0), c + Vector2(8.0, -2.0), c + Vector2(15.0, 0.0),
+					c + Vector2(8.0, 2.0), c + Vector2(6.0, 9.0), c + Vector2(4.0, 2.0),
+					c + Vector2(-3.0, 0.0), c + Vector2(4.0, -2.0),
+				])
+				draw_colored_polygon(sp, Color(0.95, 0.98, 1.0, 1.0))
+			"elem_lush_frenzy":
+				for i in range(3):
+					var ang := -PI * 0.5 + float(i) * (TAU / 3.0)
+					var p := c + Vector2.from_angle(ang) * 9.5
+					draw_circle(p, 5.6, ink)
+					draw_circle(p, 4.2, col)
+					draw_circle(p, 1.6, Color(0.92, 1.0, 0.85, 0.9))
+				draw_circle(c, 3.2, UI.GOLD_BRIGHT)
+			_:
+				draw_arc(c, 12.0, 0.0, TAU, 20, col, 2.2, true)
+				draw_circle(c, 4.5, col)
+
+		# 底部微型英文缩写标识
+		if not icon_tag.is_empty():
+			var f := get_theme_default_font()
+			if f != null:
+				draw_string_outline(f, Vector2(0.0, size.y - 5.0), icon_tag, HORIZONTAL_ALIGNMENT_CENTER, size.x, 9, 3, ink)
+				draw_string(f, Vector2(0.0, size.y - 5.0), icon_tag, HORIZONTAL_ALIGNMENT_CENTER, size.x, 9, col.lerp(UI.TEXT, 0.35))
+
+		# 外框（深墨 + 主题细边）
+		draw_rect(r, ink, false, 3.0)
+		draw_rect(r.grow(-1.5), accent.lerp(UI.GOLD_BRIGHT, 0.45) if selected else accent.darkened(0.22), false, 1.6)
+
+
 var current_cards: Array[UpgradeData] = []
 var selected_index: int = 0
 var current_portal_category: String = "rope"
 
 var _backdrop: ColorRect
 var _root_vbox: VBoxContainer
+var _portal_badge_label: Label
+var _portal_badge_panel: PanelContainer
 var _title_label: Label
 var _subtitle_label: Label
 var _card_panels: Array[PanelContainer] = []
-var _card_icon_panels: Array[PanelContainer] = []
-var _card_icon_labels: Array[Label] = []
+var _card_emblems: Array[UpgradeEmblem] = []
 var _card_tag_labels: Array[Label] = []
 var _card_title_labels: Array[Label] = []
 var _card_desc_labels: Array[Label] = []
 var _card_meta_labels: Array[Label] = []
+var _build_strip_box: HBoxContainer
+var _build_chips_flow: HFlowContainer
 var _fade_tween: Tween = null
 var _card_tweens: Array[Tween] = [null, null, null]
 var _confirm_tween: Tween = null
@@ -108,6 +260,7 @@ func open_draft(portal_category: String = "rope") -> void:
 		tree.paused = true
 
 	_populate_cards()
+	_populate_current_build()
 	_refresh_card_highlights(false)
 	visible = true
 
@@ -117,13 +270,19 @@ func open_draft(portal_category: String = "rope") -> void:
 		_root_vbox.modulate.a = 0.0
 		_fade_tween = create_tween()
 		_fade_tween.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
-		_fade_tween.tween_property(_root_vbox, "modulate:a", 1.0, 0.18).set_ease(Tween.EASE_OUT)
+		_fade_tween.tween_property(_root_vbox, "modulate:a", 1.0, 0.16).set_ease(Tween.EASE_OUT)
+		for i in range(mini(current_cards.size(), _card_panels.size())):
+			var p := _card_panels[i]
+			p.modulate.a = 0.0
+			var target_a := 1.0 if i == selected_index else 0.78
+			_fade_tween.parallel().tween_property(p, "modulate:a", target_a, 0.18).set_delay(0.05 * float(i)).set_ease(Tween.EASE_OUT)
 
 
 func select_card(idx: int) -> void:
 	if current_cards.is_empty():
 		return
-	selected_index = clampi(idx, 0, current_cards.size() - 1)
+	var next_idx := clampi(idx, 0, current_cards.size() - 1)
+	selected_index = next_idx
 	_play_ui_sfx("ui_move")
 	_refresh_card_highlights(true)
 
@@ -211,11 +370,11 @@ func _build_candidate_cards(portal_category: String) -> Array[UpgradeData]:
 func _build_ui() -> void:
 	_backdrop = ColorRect.new()
 	_backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
-	_backdrop.color = UI.DIM_BACKDROP
+	_backdrop.color = Color(0.022, 0.018, 0.030, 0.90)
 	_backdrop.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_backdrop)
 
-	add_child(UI.make_vignette())
+	add_child(UI.make_vignette(0.75))
 
 	_root_vbox = VBoxContainer.new()
 	_root_vbox.set_anchors_preset(Control.PRESET_CENTER)
@@ -227,18 +386,23 @@ func _build_ui() -> void:
 	_root_vbox.grow_vertical = Control.GROW_DIRECTION_BOTH
 	_root_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
 	_root_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_root_vbox.add_theme_constant_override("separation", 12)
+	_root_vbox.add_theme_constant_override("separation", 10)
 	add_child(_root_vbox)
 
-	_title_label = UI.make_label("", 30, UI.GOLD, 6, true)
+	_portal_badge_panel = UI.make_pill_badge("雷绳分支祭坛", UI.GOLD, 11)
+	_portal_badge_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_portal_badge_label = _portal_badge_panel.get_child(0) as Label
+	_root_vbox.add_child(_portal_badge_panel)
+
+	_title_label = UI.make_label("", 32, UI.GOLD_BRIGHT, 6, true)
 	_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_root_vbox.add_child(_title_label)
 
-	_subtitle_label = UI.make_label("", 14, UI.TEXT_DIM)
+	_subtitle_label = UI.make_label("", 13, UI.TEXT_DIM, 2)
 	_subtitle_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_root_vbox.add_child(_subtitle_label)
 
-	_root_vbox.add_child(UI.make_divider(420.0))
+	_root_vbox.add_child(UI.make_divider(460.0, UI.GOLD_DIM))
 
 	var cards_vbox := VBoxContainer.new()
 	cards_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -247,9 +411,17 @@ func _build_ui() -> void:
 
 	for i in range(3):
 		var panel := PanelContainer.new()
-		panel.custom_minimum_size = Vector2(720.0, 96.0)
+		panel.custom_minimum_size = Vector2(740.0, 98.0)
 		panel.focus_mode = Control.FOCUS_NONE
-		panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		panel.mouse_filter = Control.MOUSE_FILTER_STOP
+		panel.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		var card_idx := i
+		panel.mouse_entered.connect(func() -> void:
+			_on_card_hovered(card_idx)
+		)
+		panel.gui_input.connect(func(ev: InputEvent) -> void:
+			_on_card_gui_input(ev, card_idx)
+		)
 		cards_vbox.add_child(panel)
 		_card_panels.append(panel)
 
@@ -258,18 +430,10 @@ func _build_ui() -> void:
 		card_hbox.add_theme_constant_override("separation", 16)
 		panel.add_child(card_hbox)
 
-		var icon_panel := PanelContainer.new()
-		icon_panel.custom_minimum_size = Vector2(64.0, 64.0)
-		icon_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-		icon_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		card_hbox.add_child(icon_panel)
-		_card_icon_panels.append(icon_panel)
-
-		var icon_lbl := UI.make_label("", 20, UI.TEXT, 3, true)
-		icon_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		icon_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		icon_panel.add_child(icon_lbl)
-		_card_icon_labels.append(icon_lbl)
+		var emblem := UpgradeEmblem.new()
+		emblem.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		card_hbox.add_child(emblem)
+		_card_emblems.append(emblem)
 
 		var text_vbox := VBoxContainer.new()
 		text_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -287,23 +451,24 @@ func _build_ui() -> void:
 		top_row.add_child(title_lbl)
 		_card_title_labels.append(title_lbl)
 
+		var tag_lbl := UI.make_label("", 11, UI.TEXT_FAINT)
+		tag_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		top_row.add_child(tag_lbl)
+		_card_tag_labels.append(tag_lbl)
+
 		var top_spacer := Control.new()
 		top_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		top_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		top_row.add_child(top_spacer)
 
-		var meta_lbl := UI.make_label("", 12, UI.OK)
+		var meta_lbl := UI.make_label("", 12, UI.OK, 2)
 		meta_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		top_row.add_child(meta_lbl)
 		_card_meta_labels.append(meta_lbl)
 
-		var tag_lbl := UI.make_label("", 12, UI.TEXT_FAINT)
-		text_vbox.add_child(tag_lbl)
-		_card_tag_labels.append(tag_lbl)
-
 		var desc_lbl := UI.make_label("", 13, UI.TEXT_DIM)
 		desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		desc_lbl.custom_minimum_size = Vector2(520.0, 0.0)
+		desc_lbl.custom_minimum_size = Vector2(530.0, 0.0)
 		text_vbox.add_child(desc_lbl)
 		_card_desc_labels.append(desc_lbl)
 
@@ -311,9 +476,41 @@ func _build_ui() -> void:
 		keycap.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 		card_hbox.add_child(keycap)
 
+	_build_strip_box = HBoxContainer.new()
+	_build_strip_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	_build_strip_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_build_strip_box.add_theme_constant_override("separation", 8)
+	_build_strip_box.visible = false
+	_root_vbox.add_child(_build_strip_box)
+
+	_build_strip_box.add_child(UI.make_label("当前构筑", 11, UI.TEXT_FAINT, 2))
+	_build_chips_flow = HFlowContainer.new()
+	_build_chips_flow.alignment = FlowContainer.ALIGNMENT_CENTER
+	_build_chips_flow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_build_chips_flow.add_theme_constant_override("h_separation", 6)
+	_build_chips_flow.add_theme_constant_override("v_separation", 4)
+	_build_strip_box.add_child(_build_chips_flow)
+
 	var hint_row := UI.make_hint_row([["W/S", "选择"], ["1-3", "快选"], ["Space", "确认"]])
 	hint_row.alignment = BoxContainer.ALIGNMENT_CENTER
 	_root_vbox.add_child(hint_row)
+
+
+func _on_card_hovered(idx: int) -> void:
+	if not visible or idx < 0 or idx >= current_cards.size() or idx == selected_index:
+		return
+	select_card(idx)
+
+
+func _on_card_gui_input(event: InputEvent, idx: int) -> void:
+	if not visible or idx < 0 or idx >= current_cards.size():
+		return
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+			selected_index = idx
+			_refresh_card_highlights(false)
+			confirm_selection()
 
 
 func _play_ui_sfx(sfx_id: String) -> void:
@@ -326,10 +523,17 @@ func _play_ui_sfx(sfx_id: String) -> void:
 
 
 func _populate_cards() -> void:
-	if current_portal_category == "rope":
-		_title_label.text = "雷绳共鸣"
-	else:
-		_title_label.text = "元素与风场"
+	var is_rope := (current_portal_category == "rope")
+	var portal_accent := UI.GOLD if is_rope else Color(0.40, 0.84, 0.66, 1.0)
+	if _portal_badge_label != null:
+		_portal_badge_label.text = "⚡ 雷绳分支祭坛" if is_rope else "✦ 元素与风场祭坛"
+		_portal_badge_label.add_theme_color_override("font_color", portal_accent.lerp(UI.TEXT, 0.25))
+	if _portal_badge_panel != null:
+		var bsb := _portal_badge_panel.get_theme_stylebox("panel") as StyleBoxFlat
+		if bsb != null:
+			bsb.bg_color = Color(portal_accent.r, portal_accent.g, portal_accent.b, 0.16)
+			bsb.border_color = Color(portal_accent.r, portal_accent.g, portal_accent.b, 0.65)
+	_title_label.text = "雷绳共鸣" if is_rope else "元素与风场"
 	_subtitle_label.text = "选择一项强化 · 前往第 %d 室" % (GameManager.current_room_index + 1)
 
 	for i in range(3):
@@ -337,25 +541,33 @@ func _populate_cards() -> void:
 			_card_panels[i].visible = true
 			var upg := current_cards[i]
 			var stacks := GameManager.get_upgrade_stacks(upg.id)
-			var branch_name := "雷绳分支" if upg.sub_branch == "rope" else ("风场分支" if upg.sub_branch == "wind" else "元素分支")
+			var branch_name := "· 雷绳分支" if upg.sub_branch == "rope" else ("· 风场分支" if upg.sub_branch == "wind" else "· 元素分支")
 
-			var icon_sb := StyleBoxFlat.new()
-			icon_sb.bg_color = upg.accent_color.darkened(0.72)
-			icon_sb.border_color = upg.accent_color.darkened(0.20)
-			icon_sb.set_border_width_all(2)
-			icon_sb.set_corner_radius_all(2)
-			_card_icon_panels[i].add_theme_stylebox_override("panel", icon_sb)
-
-			_card_icon_labels[i].text = upg.icon_tag
-			_card_icon_labels[i].add_theme_color_override("font_color", upg.accent_color.lerp(UI.TEXT, 0.20))
-
+			_card_emblems[i].configure(upg.id, upg.sub_branch, upg.icon_tag, upg.accent_color, i == selected_index)
 			_card_tag_labels[i].text = branch_name
+			_card_tag_labels[i].add_theme_color_override("font_color", upg.accent_color.lerp(UI.TEXT_DIM, 0.50))
 			_card_title_labels[i].text = upg.title
 			_card_desc_labels[i].text = upg.description
-			_card_meta_labels[i].text = "Lv %d → %d" % [stacks, stacks + 1] if stacks > 0 else "新"
-			_card_meta_labels[i].add_theme_color_override("font_color", UI.GOLD if stacks > 0 else UI.OK)
+			_card_meta_labels[i].text = "Lv %d → %d" % [stacks, stacks + 1] if stacks > 0 else "✦ 新词条"
+			_card_meta_labels[i].add_theme_color_override("font_color", UI.GOLD_BRIGHT if stacks > 0 else UI.OK)
 		else:
 			_card_panels[i].visible = false
+
+
+func _populate_current_build() -> void:
+	if _build_strip_box == null or _build_chips_flow == null:
+		return
+	for ch in _build_chips_flow.get_children():
+		ch.queue_free()
+	var seen: Dictionary = {}
+	var has_any := false
+	for upg in GameManager.acquired_upgrade_list:
+		if upg == null or seen.has(upg.id):
+			continue
+		seen[upg.id] = true
+		has_any = true
+		_build_chips_flow.add_child(UI.make_upgrade_chip(upg, GameManager.get_upgrade_stacks(upg.id), true))
+	_build_strip_box.visible = has_any
 
 
 func _refresh_card_highlights(animate: bool = false) -> void:
@@ -366,18 +578,19 @@ func _refresh_card_highlights(animate: bool = false) -> void:
 		var upg := current_cards[i]
 		var is_sel := (i == selected_index)
 		panel.add_theme_stylebox_override("panel", UI.card_style(is_sel, upg.accent_color))
+		_card_emblems[i].configure(upg.id, upg.sub_branch, upg.icon_tag, upg.accent_color, is_sel)
 		_card_title_labels[i].add_theme_color_override(
 			"font_color",
-			upg.accent_color.lerp(UI.TEXT, 0.35) if is_sel else UI.TEXT
+			upg.accent_color.lerp(Color.WHITE, 0.40) if is_sel else UI.TEXT
 		)
-		panel.modulate = Color.WHITE if is_sel else Color(1.0, 1.0, 1.0, 0.72)
+		panel.modulate = Color.WHITE if is_sel else Color(1.0, 1.0, 1.0, 0.78)
 		panel.pivot_offset = panel.size * 0.5
 		if i < _card_tweens.size() and _card_tweens[i] != null and _card_tweens[i].is_valid():
 			_card_tweens[i].kill()
-		var target_scale := Vector2(1.03, 1.03) if is_sel else Vector2.ONE
+		var target_scale := Vector2(1.028, 1.028) if is_sel else Vector2.ONE
 		if animate:
 			if is_sel:
-				panel.scale = Vector2(1.055, 1.055)
+				panel.scale = Vector2(1.05, 1.05)
 			var tw := create_tween()
 			tw.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
 			tw.tween_property(panel, "scale", target_scale, 0.12).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
