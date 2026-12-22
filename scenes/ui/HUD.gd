@@ -7,6 +7,7 @@ const HudViewBuilderScript := preload("res://scenes/ui/hud/HudViewBuilder.gd")
 const HudPresentersScript := preload("res://scenes/ui/hud/HudPresenters.gd")
 const DungeonArenaBuilderScript := preload("res://scenes/main/dungeon/DungeonArenaBuilder.gd")
 
+var _low_hp_vignette: TextureRect
 var _status_panel: PanelContainer
 var _hp_frame: Panel
 var _hp_lag_bar: ProgressBar
@@ -14,12 +15,15 @@ var _hp_bar: ProgressBar
 var _hp_label: Label
 var _room_label: Label
 var _wave_label: Label
+var _room_pips_box: HBoxContainer
+var _room_pip_rects: Array[ColorRect] = []
 var _enemy_label: Label
 var _bridge_label: Label
 var _upgrade_row: HFlowContainer
 
 var _hint_banner: PanelContainer
 var _hint_label: Label
+var _hint_text: String = ""
 
 var _phase_banner: PanelContainer
 var _phase_title_label: Label
@@ -29,6 +33,7 @@ var _phase_tween: Tween = null
 var _boss_panel: VBoxContainer
 var _boss_name_label: Label
 var _boss_frame: Panel
+var _boss_hp_lag_bar: ProgressBar
 var _boss_hp_bar: ProgressBar
 var _boss_shield_label: Label
 
@@ -51,14 +56,21 @@ var _debug_panel: PanelContainer
 var _debug_label: Label
 
 var _pause_overlay: Control
+var _pause_card: PanelContainer
+var _pause_run_summary: Label
+var _pause_upgrade_flow: HFlowContainer
 var _pause_buttons: Array[PanelContainer] = []
 var _pause_button_labels: Array[Label] = []
 var _pause_selected_idx: int = 0
+var _pause_tween: Tween = null
 
 # 实时状态缓存
 var _player_hp: float = 100.0
 var _player_max_hp: float = 100.0
 var _hp_lag_value: float = 100.0
+var _hp_flash_timer: float = 0.0
+var _hp_flash_is_heal: bool = false
+var _low_hp_pulse_time: float = 0.0
 var _room_index: int = 1
 var _room_name: String = "Room 1"
 var _is_boss_room: bool = false
@@ -105,8 +117,11 @@ var _last_bridge_count: int = -1
 
 var _boss_max_hp: float = 2400.0
 var _boss_current_hp: float = 2400.0
+var _boss_hp_lag_value: float = 2400.0
 var _boss_shield_elem: int = ElementalComponent.Element.NONE
 var _boss_fill_elem: int = -999
+var _last_pip_room: int = -999
+var _last_pip_mode: int = -999
 
 var _presenters := HudPresentersScript.new()
 
@@ -150,15 +165,32 @@ func _exit_tree() -> void:
 	if _streak_tween != null and _streak_tween.is_valid():
 		_streak_tween.kill()
 		_streak_tween = null
+	if _pause_tween != null and _pause_tween.is_valid():
+		_pause_tween.kill()
+		_pause_tween = null
 
 
 func _process(delta: float) -> void:
+	var unscaled_dt := clampf(delta / maxf(Engine.time_scale, 0.02), 0.0, 0.05)
 	if _rope_overheat_timer > 0.0 and not GameManager.is_paused:
 		_rope_overheat_timer = maxf(0.0, _rope_overheat_timer - delta)
 	if _player_hp >= _hp_lag_value:
 		_hp_lag_value = _player_hp
 	else:
-		_hp_lag_value = lerpf(_hp_lag_value, _player_hp, 1.0 - exp(-4.0 * delta))
+		_hp_lag_value = lerpf(_hp_lag_value, _player_hp, 1.0 - exp(-4.2 * unscaled_dt))
+
+	if _boss_panel != null and _boss_panel.visible:
+		if _boss_current_hp >= _boss_hp_lag_value:
+			_boss_hp_lag_value = _boss_current_hp
+		else:
+			_boss_hp_lag_value = lerpf(_boss_hp_lag_value, _boss_current_hp, 1.0 - exp(-3.8 * unscaled_dt))
+		_refresh_boss_bar()
+
+	if _hp_flash_timer > 0.0:
+		_hp_flash_timer = maxf(0.0, _hp_flash_timer - unscaled_dt)
+		_update_hp_frame_border()
+
+	_update_low_hp_vignette(unscaled_dt)
 	_refresh_all()
 
 
@@ -215,10 +247,11 @@ func set_wave_info(wave_idx: int, total_waves: int) -> void:
 
 
 func set_tutorial_hint(text: String) -> void:
+	_hint_text = text
 	if _hint_banner == null or _hint_label == null:
 		return
 	_hint_label.text = text
-	_hint_banner.visible = not text.is_empty()
+	_sync_top_banner_visibility()
 	_layout_phase_banner()
 
 
@@ -230,8 +263,8 @@ func show_phase_banner(title: String, subtitle: String = "", accent: Color = UI.
 	if _phase_tween != null and _phase_tween.is_valid():
 		_phase_tween.kill()
 
-	_phase_title_label.text = title
-	_phase_title_label.add_theme_color_override("font_color", accent)
+	_phase_title_label.text = "◆  %s  ◆" % title
+	_phase_title_label.add_theme_color_override("font_color", accent.lerp(UI.GOLD_BRIGHT, 0.25))
 	_phase_sub_label.text = subtitle
 	_phase_sub_label.visible = not subtitle.is_empty()
 
@@ -241,10 +274,14 @@ func show_phase_banner(title: String, subtitle: String = "", accent: Color = UI.
 
 	_layout_phase_banner()
 	_phase_banner.visible = true
+	_sync_top_banner_visibility()
 	_phase_banner.modulate = Color(1.0, 1.0, 1.0, 0.0)
+	_phase_banner.pivot_offset = _phase_banner.size * 0.5
+	_phase_banner.scale = Vector2(0.96, 0.96)
 	var hold := maxf(0.4, duration - 0.50)
 	_phase_tween = create_tween()
 	_phase_tween.tween_property(_phase_banner, "modulate:a", 1.0, 0.16).set_ease(Tween.EASE_OUT)
+	_phase_tween.parallel().tween_property(_phase_banner, "scale", Vector2.ONE, 0.16).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
 	_phase_tween.tween_interval(hold)
 	_phase_tween.tween_property(_phase_banner, "modulate:a", 0.0, 0.34).set_ease(Tween.EASE_IN)
 	_phase_tween.tween_callback(_hide_phase_banner)
@@ -253,18 +290,34 @@ func show_phase_banner(title: String, subtitle: String = "", accent: Color = UI.
 func _hide_phase_banner() -> void:
 	if _phase_banner != null and is_instance_valid(_phase_banner):
 		_phase_banner.visible = false
+	_sync_top_banner_visibility()
+
+
+func _sync_top_banner_visibility() -> void:
+	var in_active_play := (
+		GameManager == null
+		or (GameManager.current_state == GameManager.GameState.PLAYING and not GameManager.is_paused)
+	)
+	if not in_active_play:
+		if _phase_banner != null and _phase_banner.visible:
+			if _phase_tween != null and _phase_tween.is_valid():
+				_phase_tween.kill()
+			_phase_banner.visible = false
+		if _hint_banner != null:
+			_hint_banner.visible = false
+		return
+
+	var phase_showing := (_phase_banner != null and _phase_banner.visible)
+	if _hint_banner != null:
+		_hint_banner.visible = (not _hint_text.is_empty()) and not phase_showing
 
 
 func _layout_phase_banner() -> void:
 	if _phase_banner == null:
 		return
-	var top_y := 92.0
-	if _hint_banner != null and _hint_banner.visible:
-		var hint_top := 92.0 if (_boss_panel != null and _boss_panel.visible) else 18.0
-		var hint_h := maxf(46.0, _hint_banner.size.y)
-		top_y = hint_top + hint_h + 14.0
-	elif _boss_panel != null and _boss_panel.visible:
-		top_y = _boss_panel.offset_bottom + 14.0
+	var top_y := 18.0
+	if _boss_panel != null and _boss_panel.visible:
+		top_y = _boss_panel.offset_bottom + 12.0
 	if not is_equal_approx(_phase_banner.offset_top, top_y):
 		_phase_banner.offset_top = top_y
 	if not is_equal_approx(_phase_banner.offset_bottom, top_y):
@@ -311,8 +364,46 @@ func _build_ui() -> void:
 
 
 func _on_player_health_changed(current: float, maximum: float) -> void:
+	var prev := _player_hp
 	_player_hp = current
 	_player_max_hp = maxf(1.0, maximum)
+	if current < prev - 0.5:
+		_hp_flash_timer = 0.24
+		_hp_flash_is_heal = false
+		_update_hp_frame_border()
+	elif current > prev + 0.5:
+		_hp_flash_timer = 0.28
+		_hp_flash_is_heal = true
+		_update_hp_frame_border()
+
+
+func _update_hp_frame_border() -> void:
+	if _hp_frame == null:
+		return
+	var sb := UI.bar_frame_style(UI.HP_BACK)
+	if _hp_flash_timer > 0.01:
+		var t := clampf(_hp_flash_timer / 0.24, 0.0, 1.0)
+		var flash_col := UI.OK if _hp_flash_is_heal else UI.DANGER.lerp(Color.WHITE, 0.35)
+		sb.border_color = UI.INK.lerp(flash_col, t)
+	_hp_frame.add_theme_stylebox_override("panel", sb)
+
+
+func _update_low_hp_vignette(unscaled_dt: float) -> void:
+	if _low_hp_vignette == null:
+		return
+	var in_play := (
+		GameManager == null
+		or (GameManager.current_state == GameManager.GameState.PLAYING and not GameManager.is_paused)
+	)
+	var ratio := _player_hp / maxf(1.0, _player_max_hp)
+	var show_low := in_play and _player_hp > 0.0 and ratio <= 0.30 and (GameManager == null or not GameManager.god_mode)
+	if _low_hp_vignette.visible != show_low:
+		_low_hp_vignette.visible = show_low
+	if show_low:
+		_low_hp_pulse_time += unscaled_dt
+		var urgency := clampf((0.30 - ratio) / 0.30, 0.0, 1.0)
+		var pulse := 0.55 + 0.45 * sin(_low_hp_pulse_time * (3.8 + urgency * 3.0))
+		_low_hp_vignette.modulate.a = (0.38 + urgency * 0.46) * pulse
 
 
 func _on_room_loaded(room_index: int, room_name: String, is_boss: bool, is_endless: bool) -> void:
@@ -364,8 +455,9 @@ func _on_upgrade_chosen(_upgrade: Resource) -> void:
 func _on_boss_spawned(_boss: Node, display_name: String, max_hp: float) -> void:
 	_boss_max_hp = maxf(1.0, max_hp)
 	_boss_current_hp = _boss_max_hp
+	_boss_hp_lag_value = _boss_max_hp
 	_boss_shield_elem = ElementalComponent.Element.NONE
-	_boss_name_label.text = "—  %s  —" % display_name
+	_boss_name_label.text = "❖  %s  ❖" % display_name
 	_boss_panel.visible = true
 	_refresh_boss_bar()
 
@@ -430,12 +522,14 @@ func _on_pause_toggled(paused: bool) -> void:
 	if not paused and _pause_overlay != null:
 		_pause_overlay.visible = false
 	_update_pause_visibility(paused)
+	_sync_top_banner_visibility()
 
 
 func _on_game_state_changed(new_state: int) -> void:
 	if new_state == GameManager.GameState.DRAFTING and _pause_overlay != null:
 		_pause_overlay.visible = false
 	_update_pause_visibility(new_state == GameManager.GameState.PAUSED)
+	_sync_top_banner_visibility()
 
 
 func _on_god_mode_changed(_enabled: bool) -> void:
@@ -472,10 +566,66 @@ func _update_pause_visibility(paused: bool) -> void:
 	if _pause_overlay == null:
 		return
 	var show_pause := paused and GameManager.current_state == GameManager.GameState.PAUSED
+	var was_visible := _pause_overlay.visible
 	_pause_overlay.visible = show_pause
 	if show_pause:
 		_pause_selected_idx = 0
+		_refresh_pause_run_summary()
 		_refresh_pause_selection()
+		if not was_visible and _pause_card != null:
+			if _pause_tween != null and _pause_tween.is_valid():
+				_pause_tween.kill()
+			_pause_card.pivot_offset = _pause_card.size * 0.5
+			_pause_card.scale = Vector2(0.95, 0.95)
+			_pause_card.modulate.a = 0.0
+			_pause_tween = create_tween()
+			_pause_tween.set_pause_mode(Tween.TWEEN_PAUSE_PROCESS)
+			_pause_tween.tween_property(_pause_card, "scale", Vector2.ONE, 0.14).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_QUAD)
+			_pause_tween.parallel().tween_property(_pause_card, "modulate:a", 1.0, 0.14).set_ease(Tween.EASE_OUT)
+
+
+func _refresh_pause_run_summary() -> void:
+	if _pause_run_summary != null:
+		var mode_txt := "教学试炼" if GameManager.is_tutorial_mode else ("无尽 Room %d" % GameManager.current_room_index if GameManager.is_endless_mode else "Room %d / 5" % GameManager.current_room_index)
+		_pause_run_summary.text = "%s  ·  时长 %s  ·  击杀 %d  ·  反应 %d" % [
+			mode_txt,
+			UI.fmt_time(GameManager.run_elapsed_sec),
+			GameManager.run_kills,
+			GameManager.run_reactions,
+		]
+	if _pause_upgrade_flow != null:
+		for ch in _pause_upgrade_flow.get_children():
+			ch.queue_free()
+		var seen: Dictionary = {}
+		var has_any := false
+		for upg in GameManager.acquired_upgrade_list:
+			if upg == null or seen.has(upg.id):
+				continue
+			seen[upg.id] = true
+			has_any = true
+			_pause_upgrade_flow.add_child(UI.make_upgrade_chip(upg, GameManager.get_upgrade_stacks(upg.id), true))
+		_pause_upgrade_flow.visible = has_any
+
+
+func _on_pause_btn_hovered(idx: int) -> void:
+	if _pause_overlay == null or not _pause_overlay.visible:
+		return
+	if idx < 0 or idx >= _pause_buttons.size() or idx == _pause_selected_idx:
+		return
+	_pause_selected_idx = idx
+	_play_ui_sfx("ui_move")
+	_refresh_pause_selection()
+
+
+func _on_pause_btn_gui_input(event: InputEvent, idx: int) -> void:
+	if _pause_overlay == null or not _pause_overlay.visible:
+		return
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+			_pause_selected_idx = idx
+			_refresh_pause_selection()
+			_execute_pause_option(idx)
 
 
 func _refresh_pause_selection() -> void:
@@ -485,7 +635,7 @@ func _refresh_pause_selection() -> void:
 		_pause_button_labels[i].add_theme_font_size_override("font_size", 20 if is_sel else 18)
 		_pause_button_labels[i].add_theme_color_override(
 			"font_color",
-			UI.GOLD if is_sel else UI.TEXT_DIM
+			UI.GOLD_BRIGHT if is_sel else UI.TEXT_DIM
 		)
 
 
@@ -596,10 +746,28 @@ func _refresh_all() -> void:
 		if show_bridge:
 			_bridge_label.text = "激活通道: %d" % bridge_count
 
+	if _room_pips_box != null:
+		var is_tut_pips := (GameManager != null and GameManager.is_tutorial_mode)
+		var pip_mode := 1 if (not is_tut_pips and not _is_endless and _room_index >= 1 and _room_index <= 5) else 0
+		if pip_mode != _last_pip_mode or _room_index != _last_pip_room:
+			_last_pip_mode = pip_mode
+			_last_pip_room = _room_index
+			_room_pips_box.visible = (pip_mode == 1)
+			if pip_mode == 1:
+				for i in range(_room_pip_rects.size()):
+					var r_num := i + 1
+					if r_num < _room_index:
+						_room_pip_rects[i].color = UI.OK
+					elif r_num == _room_index:
+						_room_pip_rects[i].color = UI.DANGER if r_num == 5 else UI.GOLD_BRIGHT
+					else:
+						_room_pip_rects[i].color = Color(0.36, 0.20, 0.22, 0.85) if r_num == 5 else UI.FRAME_DIM
+
 	if _hint_banner != null and _boss_panel != null:
-		var target_hint_top := 92.0 if _boss_panel.visible else 18.0
+		var target_hint_top := (_boss_panel.offset_bottom + 10.0) if _boss_panel.visible else 14.0
 		if not is_equal_approx(_hint_banner.offset_top, target_hint_top):
 			_hint_banner.offset_top = target_hint_top
+			_hint_banner.offset_bottom = target_hint_top
 	if _phase_banner != null and _phase_banner.visible:
 		_layout_phase_banner()
 

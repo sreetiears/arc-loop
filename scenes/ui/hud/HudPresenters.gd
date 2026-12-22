@@ -7,6 +7,7 @@ var _cached_am: Node = null
 
 var _last_boss_bar_max: float = -1.0
 var _last_boss_bar_val: float = -1.0
+var _last_boss_lag_val: float = -1.0
 var _last_boss_label_elem: int = -999
 var _last_boss_hp_int: int = -1
 var _last_boss_max_hp_int: int = -1
@@ -62,11 +63,21 @@ func refresh_upgrade_badges(hud: CanvasLayer) -> void:
 
 func refresh_boss_bar(hud: CanvasLayer) -> void:
 	var boss_hp_bar: ProgressBar = hud._boss_hp_bar
+	var boss_hp_lag_bar: ProgressBar = hud._boss_hp_lag_bar
 	var boss_frame: Panel = hud._boss_frame
 	var boss_shield_label: Label = hud._boss_shield_label
 	var boss_max_hp := float(hud._boss_max_hp)
 	var boss_current_hp := float(hud._boss_current_hp)
+	var boss_lag_hp := float(hud._boss_hp_lag_value)
 	var boss_shield_elem := int(hud._boss_shield_elem)
+
+	if boss_hp_lag_bar != null:
+		if not is_equal_approx(_last_boss_bar_max, boss_max_hp):
+			boss_hp_lag_bar.max_value = boss_max_hp
+		var lag_clamped := clampf(boss_lag_hp, 0.0, boss_max_hp)
+		if not is_equal_approx(_last_boss_lag_val, lag_clamped):
+			_last_boss_lag_val = lag_clamped
+			boss_hp_lag_bar.value = lag_clamped
 
 	if boss_hp_bar != null:
 		if not is_equal_approx(_last_boss_bar_max, boss_max_hp):
@@ -131,10 +142,10 @@ func refresh_audio_and_streak(hud: CanvasLayer) -> void:
 		hud._last_audio_muted = muted_int
 		if bool(hud._is_audio_muted):
 			audio_status_label.text = "[M] 静音"
-			audio_status_label.add_theme_color_override("font_color", UI.DANGER.darkened(0.15))
+			audio_status_label.add_theme_color_override("font_color", UI.DANGER)
 		else:
 			audio_status_label.text = "[M] 音效: 开"
-			audio_status_label.add_theme_color_override("font_color", UI.TEXT_FAINT)
+			audio_status_label.add_theme_color_override("font_color", UI.TEXT_DIM)
 
 	var streak := 0
 	if am != null and am.has_method("get_kill_streak"):
@@ -238,7 +249,7 @@ func refresh_skill_bar(hud: CanvasLayer, player: Node) -> void:
 	if hud._slot_dash != null:
 		if not is_equal_approx(dash_ratio, _last_dash_ratio):
 			_last_dash_ratio = dash_ratio
-			hud._slot_dash.call("set_state", dash_ratio, "", "", 0, 0, 0, UI.TEXT)
+			hud._slot_dash.call("set_state", dash_ratio, "", "", 0, 0, 0, UI.ARC_CYAN)
 
 	var elem_col := ElementalComponent.get_element_color(active_elem)
 	if hud._slot_pylon != null:
