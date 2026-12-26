@@ -152,11 +152,13 @@ func _ready() -> void:
 	EventBus.game_state_changed.connect(_on_game_state_changed)
 	EventBus.audio_mute_changed.connect(_on_audio_mute_changed)
 	EventBus.keybinds_changed.connect(_refresh_keybind_labels)
+	EventBus.hud_compact_changed.connect(_on_hud_compact_changed)
 
 	_sync_initial_audio_state()
 	_sync_initial_player_hp()
 	if GameManager != null:
 		_hold_mode = GameManager.rope_hold_mode
+		_skill_panel_collapsed = GameManager.hud_compact_mode
 	_refresh_keybind_labels()
 	_refresh_upgrade_badges()
 	_refresh_all()
@@ -240,10 +242,6 @@ func _input(event: InputEvent) -> void:
 				if vp != null:
 					vp.set_input_as_handled()
 				_execute_pause_option(_pause_selected_idx)
-			elif key_ev.keycode == KEY_O:
-				if vp != null:
-					vp.set_input_as_handled()
-				open_keybind_settings()
 
 
 func set_wave_info(wave_idx: int, total_waves: int) -> void:
@@ -340,8 +338,16 @@ func is_debug_panel_visible() -> bool:
 
 func toggle_skill_panel() -> void:
 	_skill_panel_collapsed = not _skill_panel_collapsed
+	if GameManager != null:
+		GameManager.set_hud_compact_mode(_skill_panel_collapsed)
 	_apply_skill_panel_fold_state()
 	_play_ui_sfx("ui_move")
+
+
+func _on_hud_compact_changed(compact: bool) -> void:
+	if _skill_panel_collapsed != compact:
+		_skill_panel_collapsed = compact
+		_apply_skill_panel_fold_state()
 
 
 func is_skill_panel_collapsed() -> bool:

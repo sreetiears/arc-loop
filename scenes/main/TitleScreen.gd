@@ -174,8 +174,6 @@ var _room_pip_labels: Array[Label] = []
 var _room_hint_label: Label
 var _record_badge_label: Label
 var _legend_rows_box: VBoxContainer = null
-var _settings_btn: PanelContainer = null
-var _settings_btn_lbl: Label = null
 var _settings_modal: Control = null
 var _reveal_nodes: Array[CanvasItem] = []
 var _reveal_tween: Tween = null
@@ -218,11 +216,6 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 	var vp := get_viewport()
-	if key_ev.keycode == KEY_O:
-		if vp != null:
-			vp.set_input_as_handled()
-		open_keybind_settings()
-		return
 	if key_ev.is_action_pressed("move_up") or key_ev.is_action_pressed("ui_up") or key_ev.keycode == KEY_W or key_ev.keycode == KEY_UP:
 		if vp != null:
 			vp.set_input_as_handled()
@@ -274,6 +267,8 @@ func confirm_current() -> void:
 			GameManager.enter_sandbox()
 		3:
 			GameManager.enter_tutorial()
+		4:
+			open_keybind_settings()
 
 
 func _play_ui_sfx(sfx_id: String) -> void:
@@ -338,12 +333,12 @@ func _build_ui() -> void:
 	left_vbox.anchor_top = 0.5
 	left_vbox.anchor_bottom = 0.5
 	left_vbox.offset_left = 64.0
-	left_vbox.offset_top = -286.0
+	left_vbox.offset_top = -304.0
 	left_vbox.offset_right = 510.0
-	left_vbox.offset_bottom = 286.0
+	left_vbox.offset_bottom = 304.0
 	left_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
 	left_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	left_vbox.add_theme_constant_override("separation", 9)
+	left_vbox.add_theme_constant_override("separation", 8)
 	add_child(left_vbox)
 
 	var tag_badge := UI.make_pill_badge("ARCANE DUNGEON ROGUELITE  ·  V1.0 FINAL", UI.GOLD_DIM, 11)
@@ -373,9 +368,9 @@ func _build_ui() -> void:
 
 	_menu_panels.clear()
 	_menu_labels.clear()
-	for i in range(4):
+	for i in range(5):
 		var panel := PanelContainer.new()
-		panel.custom_minimum_size = Vector2(416.0, 46.0)
+		panel.custom_minimum_size = Vector2(416.0, 44.0)
 		panel.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 		panel.mouse_filter = Control.MOUSE_FILTER_STOP
 		panel.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
@@ -437,11 +432,11 @@ func _build_ui() -> void:
 	_record_badge_label.visible = false
 	left_vbox.add_child(_record_badge_label)
 
-	var nav_hint := UI.make_hint_row([["W/S", "选择"], ["A/D", "起始房间"], ["Space", "确认"], ["O", "按键设置"], ["M", "静音"]])
+	var nav_hint := UI.make_hint_row([["W/S", "选择"], ["A/D", "起始房间"], ["Space", "确认"], ["M", "静音"]])
 	left_vbox.add_child(nav_hint)
 	_reveal_nodes.append(nav_hint)
 
-	# 右侧：精排键帽对照面板（加宽杜绝折行，分战斗/系统两组 + 一键进入按键自定义）
+	# 右侧：精排键帽对照面板（纯净实时操作速览，设置入口统一整合至主菜单「设置」）
 	var legend_panel := PanelContainer.new()
 	legend_panel.anchor_left = 1.0
 	legend_panel.anchor_right = 1.0
@@ -449,16 +444,16 @@ func _build_ui() -> void:
 	legend_panel.anchor_bottom = 0.5
 	legend_panel.offset_left = -436.0
 	legend_panel.offset_right = -42.0
-	legend_panel.offset_top = -244.0
-	legend_panel.offset_bottom = 244.0
-	legend_panel.mouse_filter = Control.MOUSE_FILTER_PASS
-	legend_panel.add_theme_stylebox_override("panel", UI.modal_frame_style(UI.FRAME, 18.0))
+	legend_panel.offset_top = -188.0
+	legend_panel.offset_bottom = 188.0
+	legend_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	legend_panel.add_theme_stylebox_override("panel", UI.modal_frame_style(UI.FRAME, 20.0))
 	add_child(legend_panel)
 	_reveal_nodes.append(legend_panel)
 
 	var legend_vbox := VBoxContainer.new()
-	legend_vbox.mouse_filter = Control.MOUSE_FILTER_PASS
-	legend_vbox.add_theme_constant_override("separation", 8)
+	legend_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	legend_vbox.add_theme_constant_override("separation", 9)
 	legend_panel.add_child(legend_vbox)
 
 	var legend_hdr := HBoxContainer.new()
@@ -467,11 +462,6 @@ func _build_ui() -> void:
 	legend_vbox.add_child(legend_hdr)
 
 	legend_hdr.add_child(UI.make_label("操作指南", 17, UI.GOLD, 3, true))
-	var hdr_sp := Control.new()
-	hdr_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hdr_sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	legend_hdr.add_child(hdr_sp)
-	legend_hdr.add_child(UI.make_pill_badge("支持自定义改键", UI.ARC_CYAN, 10))
 
 	var div_right := UI.make_divider(350.0, UI.FRAME)
 	div_right.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
@@ -479,54 +469,12 @@ func _build_ui() -> void:
 
 	_legend_rows_box = VBoxContainer.new()
 	_legend_rows_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_legend_rows_box.add_theme_constant_override("separation", 8)
+	_legend_rows_box.add_theme_constant_override("separation", 9)
 	legend_vbox.add_child(_legend_rows_box)
 	_rebuild_legend_rows()
 
-	var btn_div := UI.make_divider(350.0, UI.FRAME_DIM)
-	btn_div.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	legend_vbox.add_child(btn_div)
-
-	_settings_btn = PanelContainer.new()
-	_settings_btn.name = "KeybindSettingsButton"
-	_settings_btn.custom_minimum_size = Vector2(354.0, 38.0)
-	_settings_btn.mouse_filter = Control.MOUSE_FILTER_STOP
-	_settings_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	_style_settings_button(false)
-	_settings_btn.mouse_entered.connect(func() -> void:
-		_style_settings_button(true)
-		_play_ui_sfx("ui_move")
-	)
-	_settings_btn.mouse_exited.connect(func() -> void:
-		_style_settings_button(false)
-	)
-	_settings_btn.gui_input.connect(func(ev: InputEvent) -> void:
-		if ev is InputEventMouseButton and ev.pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
-			open_keybind_settings()
-	)
-	_settings_btn_lbl = UI.make_label("⚙  自定义按键与震屏设置   [O]", 14, UI.GOLD_BRIGHT, 3, true)
-	_settings_btn_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_settings_btn_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_settings_btn.add_child(_settings_btn_lbl)
-	legend_vbox.add_child(_settings_btn)
-
 	_settings_modal = KeybindModalScript.new()
 	add_child(_settings_modal)
-
-
-func _style_settings_button(hovered: bool) -> void:
-	if _settings_btn == null:
-		return
-	var sb := StyleBoxFlat.new()
-	sb.bg_color = Color(UI.GOLD.r, UI.GOLD.g, UI.GOLD.b, 0.22 if hovered else 0.11)
-	sb.border_color = UI.GOLD_BRIGHT if hovered else UI.GOLD_DIM
-	sb.set_border_width_all(2 if hovered else 1)
-	sb.set_corner_radius_all(3)
-	sb.content_margin_left = 10.0
-	sb.content_margin_right = 10.0
-	sb.content_margin_top = 4.0
-	sb.content_margin_bottom = 4.0
-	_settings_btn.add_theme_stylebox_override("panel", sb)
 
 
 func _rebuild_legend_rows() -> void:
@@ -564,7 +512,7 @@ func _rebuild_legend_rows() -> void:
 
 	var sys_controls := [
 		[[mute_key], "全局静音开关"],
-		[["Esc"], "暂停菜单与构筑/按键设置"],
+		[["Esc"], "暂停菜单与设置"],
 		[["F1", "F2", "F3"], "跳关 / 无敌 / 数据调试面板"],
 	]
 	_append_control_rows(_legend_rows_box, sys_controls)
@@ -643,6 +591,7 @@ func _refresh_menu() -> void:
 		"无尽模式   %s" % endless_tag,
 		"自由训练场",
 		tutorial_text,
+		"设  置",
 	]
 
 	for i in range(_menu_panels.size()):
@@ -687,6 +636,8 @@ func _refresh_menu() -> void:
 				_room_hint_label.text = "自由训练: 零压力召唤元素桩、木桩与Boss，演练元素反应连携"
 			3:
 				_room_hint_label.text = "新手教学: 移动画圈 -> 闭合落雷 -> 造桩连线 -> 飓风扩散 -> 实战"
+			4:
+				_room_hint_label.text = "系统设置: 调整震屏强度、音量、雷绳模式与自定义操作按键"
 			_:
 				_room_hint_label.text = "起始关卡: %s" % room_title
 

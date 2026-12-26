@@ -554,7 +554,7 @@ static func build_ui(hud: CanvasLayer) -> void:
 
 	pause_vbox.add_child(UI.make_divider(340.0, UI.FRAME))
 
-	var options := ["继续战斗", "重新开始本局", "返回主菜单", "按键与设置"]
+	var options := ["继续战斗", "重新开始本局", "返回主菜单", "设  置"]
 	for i in range(options.size()):
 		var btn_panel := PanelContainer.new()
 		btn_panel.custom_minimum_size = Vector2(360.0, 44.0)
@@ -583,7 +583,7 @@ static func build_ui(hud: CanvasLayer) -> void:
 	pause_hints.alignment = BoxContainer.ALIGNMENT_CENTER
 	pause_vbox.add_child(pause_hints)
 
-	var debug_hint := UI.make_label("调试  F1 跳关 · F2 无敌 · F3 数据面板 · O 按键设置", 11, UI.TEXT_FAINT)
+	var debug_hint := UI.make_label("调试  F1 跳关 · F2 无敌 · F3 数据面板", 11, UI.TEXT_FAINT)
 	debug_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	pause_vbox.add_child(debug_hint)
 

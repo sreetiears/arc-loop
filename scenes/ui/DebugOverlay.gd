@@ -113,10 +113,6 @@ func _input(event: InputEvent) -> void:
 				if vp != null:
 					vp.set_input_as_handled()
 				_execute_pause_option(_pause_selected_idx)
-			elif key_ev.keycode == KEY_O:
-				if vp != null:
-					vp.set_input_as_handled()
-				open_keybind_settings()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -223,7 +219,7 @@ func _build_ui() -> void:
 
 	_pause_buttons.clear()
 	_pause_button_labels.clear()
-	var opt_texts := ["继续训练", "重置训练场", "返回主菜单", "按键与设置"]
+	var opt_texts := ["继续训练", "重置训练场", "返回主菜单", "设  置"]
 	for i in range(opt_texts.size()):
 		var btn_panel := PanelContainer.new()
 		btn_panel.focus_mode = Control.FOCUS_NONE
