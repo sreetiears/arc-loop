@@ -2186,8 +2186,17 @@ func _test_16_vfx_overhaul_richness_and_distinctiveness() -> void:
 		var p_inst := player_packed.instantiate() as Node2D
 		host.add_child(p_inst)
 		await process_frame
-		var rope := p_inst.get_node_or_null("ArcRopeSystem")
+		var rope := p_inst.get_node_or_null("ArcRopeSystem") as Node2D
 		_assert(rope != null and rope.get("_ink_line") != null and rope.get("_outer_line") != null and rope.get("_core_line") != null, "VFX-16: ArcRopeSystem 具备深墨/电紫护套/白金核心三层 Line2D")
+		_assert(p_inst.z_index == 10 and rope != null and rope.z_index == 9, "VFX-16: 主角 z_index(10) 严格压过雷绳(9)与地面持续特效(4)")
 		p_inst.queue_free()
+
+	var enemy_packed := ResourceLoader.load("res://scenes/enemies/SwarmerEnemy.tscn") as PackedScene
+	if enemy_packed != null:
+		var e_inst := enemy_packed.instantiate() as Node2D
+		host.add_child(e_inst)
+		await process_frame
+		_assert(e_inst.z_index == 6, "VFX-16: 敌人 z_index(6) 严格压过水洼/火域/双桩通道(4)")
+		e_inst.queue_free()
 
 	await _cleanup_host(host)
