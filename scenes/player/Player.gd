@@ -3,14 +3,26 @@ extends CharacterBody2D
 ## 主角控制：高响应 8 向移动 + Shift 相位冲刺（带无敌帧，冲刺中不断线）+ 受伤无敌帧与生命管理。
 
 @export var move_speed: float = 280.0
+@export var move_accel_time: float = 0.035
+@export var move_decel_time: float = 0.035
+@export var turn_smooth_speed: float = 22.0
 @export var dash_speed: float = 740.0
 @export var dash_duration: float = 0.16
+@export var dash_tail_duration: float = 0.05
 @export var dash_cooldown: float = 0.65
 @export var dash_buffer_duration: float = 0.12
 @export var max_health: float = 100.0
 @export var hit_invuln_duration: float = 0.65
 
 const HIT_FLASH_SHADER_PATH: String = "res://shaders/hit_flash.gdshader"
+const AIM_MOVE_SPEED_RATIO: float = 0.22
+const GRAZE_RADIUS: float = 24.0
+const OVERLOAD_HASTE_DURATION: float = 1.5
+const OVERLOAD_HASTE_MULT: float = 1.18
+const CAPE_NODE_COUNT: int = 4
+const CAPE_SEG_LENGTH: float = 8.0
+const CAPE_SEG_WIDTHS: Array[float] = [11.6, 9.2, 6.4, 3.8]
+const OVERHEAT_PUFF_SLOTS: int = 3
 
 
 class BodyVisualNode extends Node2D:
@@ -22,10 +34,12 @@ class BodyVisualNode extends Node2D:
 
 var current_health: float = 100.0
 var _dash_timer: float = 0.0
+var _dash_tail_timer: float = 0.0
 var _dash_cd_timer: float = 0.0
 var _dash_buffer_timer: float = 0.0
 var _dash_dir: Vector2 = Vector2.RIGHT
 var _facing_dir: Vector2 = Vector2.RIGHT
+var _move_vel: Vector2 = Vector2.ZERO
 var _aim_locked: bool = false
 var _hit_invuln_timer: float = 0.0
 var _hit_flash_timer: float = 0.0
@@ -33,19 +47,34 @@ var _hit_flash_max: float = 0.18
 var _knockback_vel: Vector2 = Vector2.ZERO
 var _is_dead: bool = false
 var is_invulnerable: bool = false
+var _dash_overload_triggered: bool = false
+var _overload_haste_timer: float = 0.0
 var _body_visual: Node2D = null
 var _hit_flash_mat: ShaderMaterial = null
 var _visual_scale: Vector2 = Vector2.ONE
 var _visual_stretch_rot: float = 0.0
 var _move_breath_phase: float = 0.0
+var _cape_nodes: Array[Vector2] = []
+var _cape_flutter_phase: float = 0.0
+var _cape_local_scratch: PackedVector2Array = PackedVector2Array()
+var _spine_ring_active: bool = false
+var _spine_ring_angle: float = 0.0
+var _spine_ring_fill: float = 0.0
+var _overheat_puffs: Array[Dictionary] = []
+var _cached_rope: Node = null
 
 
 func _ready() -> void:
 	add_to_group("player")
 	_ensure_body_visual()
+	_init_visual_buffers()
 	_visual_scale = Vector2.ONE
 	_visual_stretch_rot = 0.0
 	_move_breath_phase = 0.0
+	_move_vel = Vector2.ZERO
+	_dash_tail_timer = 0.0
+	_dash_overload_triggered = false
+	_overload_haste_timer = 0.0
 	if _body_visual != null and is_instance_valid(_body_visual):
 		_body_visual.scale = Vector2.ONE
 		_body_visual.rotation = 0.0
@@ -59,6 +88,29 @@ func _ready() -> void:
 		current_health = clampf(GameManager.run_player_hp, 1.0, max_health)
 	_sync_run_hp_if_dungeon()
 	EventBus.player_health_changed.emit(current_health, max_health)
+
+
+func _init_visual_buffers() -> void:
+	_cape_local_scratch.resize(CAPE_NODE_COUNT)
+	_reset_cape_nodes()
+	_overheat_puffs.clear()
+	for i in range(OVERHEAT_PUFF_SLOTS):
+		_overheat_puffs.append({
+			"offset": Vector2.ZERO,
+			"age": 0.0,
+			"life": 0.55,
+			"radius": 4.2,
+			"drift_x": 0.0,
+			"active": false,
+		})
+
+
+func _reset_cape_nodes() -> void:
+	_cape_nodes.clear()
+	var back_dir := -_facing_dir.normalized() if _facing_dir.length_squared() > 0.001 else Vector2.LEFT
+	var anchor := global_position + back_dir * 6.0
+	for i in range(CAPE_NODE_COUNT):
+		_cape_nodes.append(anchor + back_dir * (float(i) * CAPE_SEG_LENGTH))
 
 
 func _ensure_body_visual() -> void:
@@ -105,7 +157,9 @@ func get_dash_cooldown_ratio() -> float:
 func set_aim_lock(locked: bool) -> void:
 	_aim_locked = locked
 	if locked:
-		velocity = Vector2.ZERO
+		var max_aim_spd := move_speed * AIM_MOVE_SPEED_RATIO
+		_move_vel = _move_vel.limit_length(max_aim_spd)
+		velocity = velocity.limit_length(max_aim_spd)
 
 
 func refund_dash_cooldown(seconds: float) -> void:
@@ -183,7 +237,7 @@ func _sync_run_hp_if_dungeon() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if _is_dead or _aim_locked:
+	if _is_dead:
 		return
 	if GameManager != null and (GameManager.is_paused or GameManager.current_state != GameManager.GameState.PLAYING):
 		return
@@ -200,6 +254,8 @@ func _physics_process(delta: float) -> void:
 		_hit_invuln_timer = maxf(0.0, _hit_invuln_timer - delta)
 	if _hit_flash_timer > 0.0:
 		_hit_flash_timer = maxf(0.0, _hit_flash_timer - delta)
+	if _overload_haste_timer > 0.0:
+		_overload_haste_timer = maxf(0.0, _overload_haste_timer - delta)
 	_update_hit_flash_shader()
 	if _knockback_vel.length_squared() > 1.0:
 		_knockback_vel = _knockback_vel.move_toward(Vector2.ZERO, 960.0 * delta)
@@ -208,6 +264,9 @@ func _physics_process(delta: float) -> void:
 
 	if _is_dead:
 		_dash_buffer_timer = 0.0
+		_dash_tail_timer = 0.0
+		_move_vel = Vector2.ZERO
+		_spine_ring_active = false
 		_visual_scale = Vector2.ONE
 		_visual_stretch_rot = 0.0
 		if _body_visual != null and is_instance_valid(_body_visual):
@@ -215,6 +274,7 @@ func _physics_process(delta: float) -> void:
 			_body_visual.rotation = 0.0
 		velocity = Vector2.ZERO
 		move_and_slide()
+		_update_cape_and_spine_fx(delta)
 		queue_redraw()
 		return
 
@@ -222,20 +282,6 @@ func _physics_process(delta: float) -> void:
 	if _visual_scale.distance_squared_to(Vector2.ONE) < 0.0002:
 		_visual_scale = Vector2.ONE
 		_visual_stretch_rot = 0.0
-
-	if _aim_locked:
-		_dash_buffer_timer = 0.0
-		if _dash_timer > 0.0:
-			_dash_timer = 0.0
-			is_invulnerable = false
-		if _body_visual != null and is_instance_valid(_body_visual):
-			_body_visual.scale = _visual_scale
-			_body_visual.rotation = _visual_stretch_rot
-			_body_visual.queue_redraw()
-		velocity = _knockback_vel
-		move_and_slide()
-		queue_redraw()
-		return
 
 	var can_dash_now := (
 		GameManager == null
@@ -245,29 +291,88 @@ func _physics_process(delta: float) -> void:
 		_dash_buffer_timer = 0.0
 
 	var input_dir := Input.get_vector("move_left", "move_right", "move_up", "move_down")
-	if input_dir.length_squared() > 0.01:
-		_facing_dir = input_dir.normalized()
-
 	if Input.is_action_just_pressed("dash") and can_dash_now:
 		_dash_buffer_timer = dash_buffer_duration
 
 	if _dash_buffer_timer > 0.0 and can_dash_now and _dash_cd_timer <= 0.0 and _dash_timer <= 0.0:
+		if _aim_locked:
+			var wind := get_node_or_null("WindSkillSystem")
+			if wind != null and wind.has_method("cancel_aim_for_dash"):
+				wind.call("cancel_aim_for_dash")
+			else:
+				set_aim_lock(false)
+				if GameManager != null:
+					GameManager.set_slow_motion(false)
 		_dash_buffer_timer = 0.0
-		_dash_dir = _facing_dir
-		_dash_timer = dash_duration
-		_dash_cd_timer = dash_cooldown
-		is_invulnerable = true
-		_visual_scale = Vector2(1.30, 0.75)
-		_visual_stretch_rot = _dash_dir.angle()
-		EventBus.player_dashed.emit(global_position, _dash_dir)
+		var dash_target_dir := input_dir.normalized() if input_dir.length_squared() > 0.01 else _facing_dir
+		_facing_dir = dash_target_dir
+		_start_dash(dash_target_dir)
 
+	if _aim_locked:
+		if _dash_timer > 0.0:
+			_dash_timer = 0.0
+			is_invulnerable = false
+		_dash_tail_timer = 0.0
+		var max_aim_spd := move_speed * AIM_MOVE_SPEED_RATIO
+		if input_dir.length_squared() > 0.01:
+			var accel_step := (move_speed / maxf(0.001, move_accel_time)) * delta
+			_move_vel = _move_vel.move_toward(input_dir.normalized() * max_aim_spd, accel_step)
+		else:
+			var decel_step := (move_speed / maxf(0.001, move_decel_time)) * delta
+			_move_vel = _move_vel.move_toward(Vector2.ZERO, decel_step)
+		velocity = _move_vel + _knockback_vel
+		move_and_slide()
+		_update_cape_and_spine_fx(delta)
+		if _body_visual != null and is_instance_valid(_body_visual):
+			_body_visual.scale = _visual_scale
+			_body_visual.rotation = _visual_stretch_rot
+			_body_visual.queue_redraw()
+		queue_redraw()
+		return
+
+	var eff_move_speed := move_speed * (OVERLOAD_HASTE_MULT if _overload_haste_timer > 0.0 else 1.0)
 	if _dash_timer > 0.0:
+		if is_invulnerable and not _dash_overload_triggered:
+			_check_phase_overload_graze()
 		_dash_timer -= delta
 		velocity = _dash_dir * dash_speed
 		if _dash_timer <= 0.0:
 			is_invulnerable = false
+			_dash_tail_timer = dash_tail_duration
+			_move_vel = _dash_dir * eff_move_speed
+	elif _dash_tail_timer > 0.0:
+		_dash_tail_timer = maxf(0.0, _dash_tail_timer - delta)
+		var tail_t := _dash_tail_timer / maxf(0.001, dash_tail_duration)
+		var glide_spd := lerpf(eff_move_speed, dash_speed * 0.85, tail_t)
+		var tail_dir := _dash_dir
+		if input_dir.length_squared() > 0.01:
+			var norm_in := input_dir.normalized()
+			_facing_dir = norm_in
+			tail_dir = _dash_dir.lerp(norm_in, 0.35 * (1.0 - tail_t)).normalized()
+		_move_vel = tail_dir * eff_move_speed
+		velocity = tail_dir * glide_spd + _knockback_vel
 	else:
-		velocity = input_dir * move_speed + _knockback_vel
+		if input_dir.length_squared() > 0.01:
+			var d_target := input_dir.normalized()
+			_facing_dir = d_target
+			var accel_step := (eff_move_speed / maxf(0.001, move_accel_time)) * delta
+			if _move_vel.length_squared() > 1.0:
+				var cur_spd := _move_vel.length()
+				var cur_dir := _move_vel / cur_spd
+				var angle_diff := wrapf(d_target.angle() - cur_dir.angle(), -PI, PI)
+				var max_turn := turn_smooth_speed * delta
+				var new_dir := d_target if absf(angle_diff) <= max_turn else Vector2.from_angle(cur_dir.angle() + signf(angle_diff) * max_turn)
+				var next_spd := move_toward(cur_spd, eff_move_speed, accel_step)
+				_move_vel = new_dir * next_spd
+			else:
+				_move_vel = d_target * minf(eff_move_speed, accel_step)
+		else:
+			var decel_step := (eff_move_speed / maxf(0.001, move_decel_time)) * delta
+			_move_vel = _move_vel.move_toward(Vector2.ZERO, decel_step)
+		velocity = _move_vel + _knockback_vel
+
+	move_and_slide()
+	_update_cape_and_spine_fx(delta)
 
 	var final_scale := _visual_scale
 	if _dash_timer <= 0.0 and input_dir.length_squared() > 0.01:
@@ -279,8 +384,164 @@ func _physics_process(delta: float) -> void:
 		_body_visual.rotation = 0.0 if _visual_scale.distance_squared_to(Vector2.ONE) < 0.0002 else _visual_stretch_rot
 		_body_visual.queue_redraw()
 
-	move_and_slide()
 	queue_redraw()
+
+
+func _start_dash(dir: Vector2) -> void:
+	_dash_dir = dir.normalized() if dir.length_squared() > 0.001 else Vector2.RIGHT
+	_dash_timer = dash_duration
+	_dash_tail_timer = 0.0
+	_dash_cd_timer = dash_cooldown
+	_dash_overload_triggered = false
+	is_invulnerable = true
+	_visual_scale = Vector2(1.30, 0.75)
+	_visual_stretch_rot = _dash_dir.angle()
+	EventBus.player_dashed.emit(global_position, _dash_dir)
+
+
+func _check_phase_overload_graze() -> void:
+	var tree := get_tree()
+	if tree != null:
+		for node in tree.get_nodes_in_group("enemy_projectiles"):
+			if node == null or not is_instance_valid(node) or node.is_queued_for_deletion():
+				continue
+			if not bool(node.get("_active")) or bool(node.get("_done")):
+				continue
+			var proj := node as Node2D
+			if proj == null:
+				continue
+			var proj_r := maxf(0.0, float(node.get("hit_radius")))
+			var thresh := GRAZE_RADIUS + proj_r
+			if global_position.distance_squared_to(proj.global_position) <= thresh * thresh:
+				_trigger_phase_overload()
+				return
+
+	if EnemySpatialGrid != null:
+		var query_r := GRAZE_RADIUS + EnemySpatialGrid.get_max_hit_radius()
+		var query_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer()
+		var count: int = EnemySpatialGrid.query_radius_into(global_position, query_r, query_buf)
+		var grazed := false
+		for i in range(count):
+			var enemy := query_buf[i]
+			if enemy == null or not is_instance_valid(enemy) or enemy.is_queued_for_deletion():
+				continue
+			var is_charging_charger := (enemy is ChargerEnemy and bool(enemy.get("is_charging")))
+			var is_intercepting_cutter := (enemy is CutterEnemy and bool(enemy.get("is_intercepting")))
+			if not is_charging_charger and not is_intercepting_cutter:
+				continue
+			var e_r := maxf(0.0, float(enemy.get("hit_radius")))
+			var thresh := GRAZE_RADIUS + e_r
+			if global_position.distance_squared_to(enemy.global_position) <= thresh * thresh:
+				grazed = true
+				break
+		EnemySpatialGrid.release_query_buffer(query_buf)
+		if grazed:
+			_trigger_phase_overload()
+
+
+func _trigger_phase_overload() -> void:
+	if _dash_overload_triggered:
+		return
+	_dash_overload_triggered = true
+	refund_dash_cooldown(dash_cooldown * 0.40)
+	_overload_haste_timer = OVERLOAD_HASTE_DURATION
+	if GameManager != null:
+		EventBus.impact_hitstop_requested.emit(
+			global_position,
+			GameManager.ImpactTier.LIGHT,
+			Color(0.55, 0.94, 1.0, 1.0),
+			72.0,
+			_dash_dir
+		)
+	if VFXManager != null and VFXManager.has_method("spawn_burst_ring"):
+		VFXManager.spawn_burst_ring(global_position, 16.0, 56.0, Color(0.55, 0.95, 1.0, 0.92), 0.24, 1.0, 8, false)
+	EventBus.phase_overload_triggered.emit(global_position, _dash_dir)
+
+
+func _update_cape_and_spine_fx(delta: float) -> void:
+	if _cape_nodes.size() != CAPE_NODE_COUNT:
+		_reset_cape_nodes()
+	var back_dir := -_facing_dir.normalized() if _facing_dir.length_squared() > 0.001 else Vector2.LEFT
+	var anchor := global_position + back_dir * 6.0
+	if _cape_nodes[0].distance_squared_to(anchor) > 2500.0:
+		_reset_cape_nodes()
+	else:
+		_cape_nodes[0] = anchor
+		_cape_flutter_phase = wrapf(_cape_flutter_phase + delta * (11.0 if velocity.length_squared() > 400.0 else 4.2), 0.0, TAU)
+		for i in range(1, CAPE_NODE_COUNT):
+			var prev := _cape_nodes[i - 1]
+			var cur := _cape_nodes[i]
+			var seg_dir := cur - prev
+			if seg_dir.length_squared() < 0.001:
+				seg_dir = back_dir
+			else:
+				seg_dir = seg_dir.normalized()
+			var perp := Vector2(-seg_dir.y, seg_dir.x)
+			var flutter := perp * (sin(_cape_flutter_phase - float(i) * 1.1) * (1.2 + float(i) * 0.45) * delta * 12.0)
+			var target := prev + seg_dir * CAPE_SEG_LENGTH + flutter
+			cur = cur.lerp(target, 1.0 - exp(-22.0 * delta))
+			var diff := cur - prev
+			if diff.length_squared() > 0.0001:
+				cur = prev + diff.normalized() * CAPE_SEG_LENGTH
+			_cape_nodes[i] = cur
+
+	if _cached_rope == null or not is_instance_valid(_cached_rope):
+		_cached_rope = get_node_or_null("ArcRopeSystem")
+	var rope := _cached_rope
+	var emitting := (rope != null and bool(rope.get("is_emitting")))
+	var overheated := (rope != null and rope.has_method("is_overheated") and bool(rope.call("is_overheated")))
+
+	if emitting:
+		_spine_ring_active = true
+		var fill := 0.0
+		var trail: Variant = rope.get("trail_points")
+		if trail is Array and (trail as Array).size() >= 2:
+			var arr := trail as Array
+			var total_len := 0.0
+			for j in range(arr.size() - 1):
+				total_len += (arr[j] as Vector2).distance_to(arr[j + 1] as Vector2)
+			var max_len := float(rope.call("get_effective_max_rope_length")) if rope.has_method("get_effective_max_rope_length") else 1200.0
+			fill = clampf(total_len / maxf(1.0, max_len), 0.0, 1.0)
+		else:
+			var nodes_var: Variant = rope.get("arc_nodes")
+			if nodes_var is Array:
+				var max_n := float(rope.call("get_effective_max_nodes")) if rope.has_method("get_effective_max_nodes") else 30.0
+				fill = clampf(float((nodes_var as Array).size()) / maxf(1.0, max_n), 0.0, 1.0)
+		_spine_ring_fill = fill
+		_spine_ring_angle = wrapf(_spine_ring_angle + delta * (3.8 + 3.4 * fill), 0.0, TAU)
+	else:
+		_spine_ring_active = false
+		_spine_ring_fill = 0.0
+
+	if _overheat_puffs.size() != OVERHEAT_PUFF_SLOTS:
+		_init_visual_buffers()
+	for i in range(OVERHEAT_PUFF_SLOTS):
+		var puff: Dictionary = _overheat_puffs[i]
+		var active := bool(puff["active"])
+		if overheated and not active:
+			puff["active"] = true
+			puff["age"] = -float(i) * 0.16
+			puff["life"] = 0.54
+			puff["radius"] = 3.8 + float(i % 2) * 0.8
+			puff["drift_x"] = (float(i) - 1.0) * 10.0
+			puff["offset"] = back_dir * 4.0 + Vector2((float(i) - 1.0) * 3.0, -5.0)
+		elif bool(puff["active"]):
+			var age := float(puff["age"]) + delta
+			var life := float(puff["life"])
+			if age >= life:
+				if overheated:
+					puff["age"] = 0.0
+					puff["life"] = 0.54
+					puff["radius"] = randf_range(3.6, 5.2)
+					puff["drift_x"] = randf_range(-14.0, 14.0)
+					puff["offset"] = back_dir * 4.0 + Vector2(randf_range(-4.5, 4.5), -5.0)
+				else:
+					puff["active"] = false
+			else:
+				puff["age"] = age
+				if age >= 0.0:
+					var off: Vector2 = puff["offset"]
+					puff["offset"] = off + Vector2(float(puff["drift_x"]) * delta, -28.0 * delta)
 
 
 func _draw_body(canvas: Node2D = self) -> void:
@@ -290,7 +551,7 @@ func _draw_body(canvas: Node2D = self) -> void:
 	canvas.draw_circle(Vector2.ZERO, 13.0, Color(0.03, 0.02, 0.04, 0.36))
 	canvas.draw_set_transform(Vector2.ZERO)
 
-	# 2. 俯视角地牢小骑士 / 奥术旅者（深墨描边 + 圆润斗篷 + 古铜肩饰 + 面罩双眼 + 方向三角）
+	# 2. 俯视角地牢小骑士 / 奥术旅者（深墨描边 + 动态短披风 + 圆润斗篷 + 古铜肩饰 + 面罩双眼 + 方向三角）
 	var local_facing := _facing_dir.rotated(comp_rot)
 	var angle := local_facing.angle()
 	var a := 0.65 if (_hit_invuln_timer > 0.0 and int(_hit_invuln_timer * 18.0) % 2 == 0) else 1.0
@@ -300,6 +561,24 @@ func _draw_body(canvas: Node2D = self) -> void:
 	var cloak_col := Color(0.70, 0.86, 0.96, a) if (is_effectively_invulnerable() and _hit_invuln_timer <= 0.0) else Color(0.30, 0.56, 0.80, a)
 	var hood_hi := Color(0.45, 0.70, 0.90, a)
 	var gold_col := Color(0.88, 0.72, 0.36, a)
+
+	# 1.5 动态 4 点深墨描边短披风（位于落地阴影之后、斗篷圆身之前）
+	if is_inside_tree() and canvas.is_inside_tree() and _cape_nodes.size() == CAPE_NODE_COUNT:
+		if _cape_local_scratch.size() != CAPE_NODE_COUNT:
+			_cape_local_scratch.resize(CAPE_NODE_COUNT)
+		for i in range(CAPE_NODE_COUNT):
+			_cape_local_scratch[i] = canvas.to_local(_cape_nodes[i])
+		var cape_col := Color(0.24, 0.44, 0.68, a)
+		# Pass 1: 统一深墨外轮廓包壳
+		for i in range(CAPE_NODE_COUNT - 1):
+			var w_ink := CAPE_SEG_WIDTHS[i] + 4.4
+			canvas.draw_line(_cape_local_scratch[i], _cape_local_scratch[i + 1], ink_col, w_ink, true)
+			canvas.draw_circle(_cape_local_scratch[i + 1], (CAPE_SEG_WIDTHS[i + 1] + 4.4) * 0.5, ink_col)
+		# Pass 2: 哑光斗篷内芯填充
+		for i in range(CAPE_NODE_COUNT - 1):
+			var w_fill := CAPE_SEG_WIDTHS[i]
+			canvas.draw_line(_cape_local_scratch[i], _cape_local_scratch[i + 1], cape_col, w_fill, true)
+			canvas.draw_circle(_cape_local_scratch[i + 1], CAPE_SEG_WIDTHS[i + 1] * 0.5, cape_col)
 
 	# 斗篷主体圆身与深墨描边
 	canvas.draw_circle(Vector2.ZERO, 13.0, cloak_col)
@@ -335,6 +614,42 @@ func _draw_body(canvas: Node2D = self) -> void:
 
 
 func _draw() -> void:
+	# 拖线时背脊旋转奥术导电环（随线长占比由亮青渐变为琥珀金 + 深墨外框）
+	if _spine_ring_active:
+		var spine_pos := -_facing_dir * 4.5
+		var ring_col := Color(0.45, 0.92, 1.0, 0.92).lerp(Color(0.98, 0.72, 0.24, 0.96), _spine_ring_fill)
+		var ring_ink := Color(0.07, 0.06, 0.09, 0.94)
+		draw_arc(spine_pos, 8.0, 0.0, TAU, 20, ring_ink, 2.8)
+		draw_arc(spine_pos, 8.0, _spine_ring_angle, _spine_ring_angle + PI * 0.65, 10, ring_col, 1.8)
+		draw_arc(spine_pos, 8.0, _spine_ring_angle + PI, _spine_ring_angle + PI * 1.65, 10, ring_col, 1.8)
+		var n0 := spine_pos + Vector2.from_angle(_spine_ring_angle) * 8.0
+		var n1 := spine_pos + Vector2.from_angle(_spine_ring_angle + PI) * 8.0
+		draw_circle(n0, 2.2, ring_ink)
+		draw_circle(n0, 1.3, ring_col)
+		draw_circle(n1, 2.2, ring_ink)
+		draw_circle(n1, 1.3, ring_col)
+
+	# 断线过热 3 槽位哑光灰黑短路小烟泡（深墨外框）
+	for puff in _overheat_puffs:
+		if not bool(puff["active"]):
+			continue
+		var age := float(puff["age"])
+		if age < 0.0:
+			continue
+		var t := clampf(age / maxf(0.01, float(puff["life"])), 0.0, 1.0)
+		var alpha := sin(t * PI) * 0.88
+		if alpha <= 0.02:
+			continue
+		var r := lerpf(float(puff["radius"]) * 0.72, float(puff["radius"]) * 1.35, t)
+		var pos: Vector2 = puff["offset"]
+		draw_circle(pos, r + 1.4, Color(0.07, 0.06, 0.09, alpha))
+		draw_circle(pos, r, Color(0.24, 0.22, 0.27, alpha))
+
+	# 相位过载疾速提示环
+	if _overload_haste_timer > 0.0:
+		var haste_a := clampf(_overload_haste_timer, 0.0, 1.0) * 0.52
+		draw_arc(Vector2.ZERO, 18.0, 0.0, TAU, 24, Color(0.55, 0.94, 1.0, haste_a), 1.6)
+
 	# 受伤无敌保护环
 	if _hit_invuln_timer > 0.0:
 		draw_arc(Vector2.ZERO, 20.0, 0.0, TAU, 24, Color(0.90, 0.38, 0.38, 0.58), 1.6)

@@ -6,6 +6,7 @@ const PYLON_SCENE_PATH: String = "res://scenes/world/ElementalPylon.tscn"
 
 @export var cast_cooldown: float = 3.0
 @export var max_player_pylons: int = 3
+@export var cast_buffer_duration: float = 0.14
 
 var unlocked_elements: Array[int] = [
 	ElementalComponent.Element.PYRO,
@@ -16,6 +17,7 @@ var unlocked_elements: Array[int] = [
 var current_index: int = 0
 var cooldown_timer: float = 0.0
 var placed_pylons: Array[ElementalPylon] = []
+var _cast_buffer_timer: float = 0.0
 var _depleted_sfx_cd: float = 0.0
 
 
@@ -28,6 +30,15 @@ func _physics_process(delta: float) -> void:
 		cooldown_timer = maxf(0.0, cooldown_timer - delta)
 	if _depleted_sfx_cd > 0.0:
 		_depleted_sfx_cd = maxf(0.0, _depleted_sfx_cd - delta)
+	if _cast_buffer_timer > 0.0:
+		_cast_buffer_timer = maxf(0.0, _cast_buffer_timer - delta)
+		if cooldown_timer <= 0.0 and try_cast_pylon() != null:
+			_cast_buffer_timer = 0.0
+	if not placed_pylons.is_empty():
+		var prev_size := placed_pylons.size()
+		_prune_placed_pylons()
+		if placed_pylons.size() != prev_size:
+			_refresh_replace_markers()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -56,9 +67,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.is_echo():
 			return
 		if cooldown_timer > 0.0:
-			_try_play_depleted_sfx()
+			_cast_buffer_timer = cast_buffer_duration
+			if cooldown_timer > cast_buffer_duration:
+				_try_play_depleted_sfx()
 		else:
-			try_cast_pylon()
+			if try_cast_pylon() != null:
+				_cast_buffer_timer = 0.0
 		get_viewport().set_input_as_handled()
 
 
@@ -126,6 +140,7 @@ func try_cast_pylon() -> ElementalPylon:
 	pylon.global_position = place_pos
 	pylon.setup(elem, false)
 	placed_pylons.append(pylon)
+	_refresh_replace_markers()
 
 	cooldown_timer = cast_cooldown
 	if not unlocked_elements.is_empty():
@@ -158,6 +173,14 @@ func _prune_placed_pylons() -> void:
 		if is_instance_valid(p) and not p.is_queued_for_deletion():
 			kept.append(p)
 	placed_pylons = kept
+
+
+func _refresh_replace_markers() -> void:
+	var at_cap := placed_pylons.size() >= max_player_pylons
+	for idx in range(placed_pylons.size()):
+		var pylon := placed_pylons[idx]
+		if is_instance_valid(pylon) and "is_marked_for_replace" in pylon:
+			pylon.set("is_marked_for_replace", at_cap and idx == 0)
 
 
 func _resolve_spawn_host() -> Node:

@@ -9,7 +9,8 @@ const WIND_FIELD_SCENE: PackedScene = preload("res://scenes/world/WindField.tscn
 @export var snap_angle_deg: float = 30.0
 @export var hold_threshold: float = 0.18
 @export var aim_time_scale: float = 0.35
-@export var aim_rotate_speed: float = 3.6
+@export var aim_rotate_speed: float = 10.0
+@export var wind_buffer_duration: float = 0.14
 
 var cooldown_timer: float = 0.0
 var max_charges: int = 1
@@ -22,6 +23,8 @@ var _press_elapsed: float = 0.0
 var _aim_dir: Vector2 = Vector2.RIGHT
 var _handled_press_frame: int = -1
 var _was_wind_pressed: bool = false
+var _wait_wind_release: bool = false
+var _wind_buffer_timer: float = 0.0
 var _depleted_sfx_cd: float = 0.0
 
 
@@ -41,11 +44,32 @@ func _exit_tree() -> void:
 func _on_pause_toggled(paused: bool) -> void:
 	if paused:
 		_cancel_aim_and_restore()
+		_wind_buffer_timer = 0.0
+	else:
+		var held := Input.is_action_pressed("wind_skill")
+		_wait_wind_release = held
+		_was_wind_pressed = held
 
 
 func _on_game_state_changed(new_state: int) -> void:
 	if new_state != GameManager.GameState.PLAYING:
 		_cancel_aim_and_restore()
+		_wind_buffer_timer = 0.0
+		_wait_wind_release = false
+	else:
+		var held := Input.is_action_pressed("wind_skill")
+		_wait_wind_release = held
+		_was_wind_pressed = held
+
+
+func cancel_aim_for_dash() -> bool:
+	if not _is_pressing and not _is_aiming:
+		return false
+	_cancel_aim_and_restore()
+	var still_held := Input.is_action_pressed("wind_skill")
+	_was_wind_pressed = still_held
+	_wait_wind_release = still_held
+	return true
 
 
 func get_max_charges() -> int:
@@ -72,11 +96,28 @@ func _sync_charges() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if (_is_pressing or _is_aiming) and event.is_action_pressed("dash") and not event.is_echo():
+		var player := get_parent()
+		var can_dash_now := (
+			GameManager == null
+			or (GameManager.current_state == GameManager.GameState.PLAYING and not GameManager.is_paused)
+		)
+		if player != null and is_instance_valid(player) and not bool(player.get("_is_dead")) and can_dash_now:
+			var cd := float(player.get("_dash_cd_timer"))
+			var dash_t := float(player.get("_dash_timer"))
+			var buf_dur := float(player.get("dash_buffer_duration"))
+			if cd <= buf_dur and dash_t <= 0.0:
+				cancel_aim_for_dash()
+				return
+
 	if event.is_action_pressed("wind_skill"):
 		if event.is_echo():
 			return
 		var was_pressed := _was_wind_pressed
 		_was_wind_pressed = true
+		if _wait_wind_release:
+			get_viewport().set_input_as_handled()
+			return
 		if _handled_press_frame >= 0 and (int(Engine.get_process_frames()) - _handled_press_frame) <= 1:
 			_handled_press_frame = -1
 			return
@@ -87,7 +128,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		if GameManager.is_paused or GameManager.current_state != GameManager.GameState.PLAYING:
 			return
 		if charges <= 0:
-			if not was_pressed:
+			_wind_buffer_timer = wind_buffer_duration
+			if not was_pressed and cooldown_timer > wind_buffer_duration:
 				_try_play_depleted_sfx()
 			get_viewport().set_input_as_handled()
 			return
@@ -98,6 +140,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 	elif event.is_action_released("wind_skill"):
 		_was_wind_pressed = false
+		_wait_wind_release = false
 		if _is_pressing:
 			_release_and_launch()
 			get_viewport().set_input_as_handled()
@@ -105,7 +148,18 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _poll_wind_input() -> void:
 	var pressed_now := Input.is_action_pressed("wind_skill")
-	if pressed_now and not _was_wind_pressed:
+	if not pressed_now:
+		_was_wind_pressed = false
+		_wait_wind_release = false
+		if _is_pressing:
+			_release_and_launch()
+		return
+
+	if _wait_wind_release:
+		_was_wind_pressed = true
+		return
+
+	if not _was_wind_pressed:
 		_was_wind_pressed = true
 		if not _is_pressing and not GameManager.is_paused and GameManager.current_state == GameManager.GameState.PLAYING:
 			if charges > 0:
@@ -115,12 +169,10 @@ func _poll_wind_input() -> void:
 				_aim_dir = _get_player_facing_dir()
 				_handled_press_frame = int(Engine.get_process_frames())
 			else:
-				_try_play_depleted_sfx()
+				_wind_buffer_timer = wind_buffer_duration
+				if cooldown_timer > wind_buffer_duration:
+					_try_play_depleted_sfx()
 				_handled_press_frame = int(Engine.get_process_frames())
-	elif not pressed_now:
-		_was_wind_pressed = false
-		if _is_pressing:
-			_release_and_launch()
 
 
 func _physics_process(_delta: float) -> void:
@@ -139,6 +191,8 @@ func _process(delta: float) -> void:
 	var unscaled_delta := delta / maxf(0.05, Engine.time_scale)
 	if _depleted_sfx_cd > 0.0:
 		_depleted_sfx_cd = maxf(0.0, _depleted_sfx_cd - unscaled_delta)
+	if _wind_buffer_timer > 0.0:
+		_wind_buffer_timer = maxf(0.0, _wind_buffer_timer - unscaled_delta)
 
 	_sync_charges()
 	_poll_wind_input()
@@ -153,6 +207,23 @@ func _process(delta: float) -> void:
 				cooldown_timer = cooldown
 	else:
 		cooldown_timer = 0.0
+
+	if (
+		_wind_buffer_timer > 0.0
+		and charges > 0
+		and not _is_pressing
+		and not _wait_wind_release
+		and GameManager.current_state == GameManager.GameState.PLAYING
+	):
+		_wind_buffer_timer = 0.0
+		if Input.is_action_pressed("wind_skill"):
+			_is_pressing = true
+			_is_aiming = false
+			_press_elapsed = 0.0
+			_aim_dir = _get_player_facing_dir()
+			_was_wind_pressed = true
+		else:
+			launch_wind_field(compute_smart_snap_dir(_get_player_facing_dir()))
 
 	if _is_pressing:
 		_press_elapsed += unscaled_delta
