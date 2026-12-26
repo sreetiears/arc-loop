@@ -35,16 +35,17 @@ void fragment() {
 	hot_tint = mix(hot_tint, conduit_color.rgb, boost * 0.38);
 
 	if (is_core > 0.5) {
-		float center_filament = 1.0 - smoothstep(0.04, 0.46, dist_center);
-		float color_mix = clamp(combined_pulse * (0.48 + 0.36 * tension + 0.25 * boost) + center_filament * 0.32, 0.0, 0.94);
+		float center_filament = 1.0 - smoothstep(0.05, 0.44, dist_center);
+		// 常态克制为通透电紫细丝，仅在电浆波峰与接近闭合 (tension) 时亮起白金高能芯
+		float color_mix = clamp(combined_pulse * (0.28 + 0.44 * tension + 0.22 * boost) + center_filament * (0.14 + 0.20 * tension), 0.0, 0.86);
 		vec3 core_rgb = mix(base.rgb, hot_tint, color_mix);
-		float jitter_flicker = 1.0 + jitter * 0.45;
-		float core_alpha = clamp(base.a * (0.90 + 0.10 * combined_pulse) * jitter_flicker, 0.0, 1.0);
+		float jitter_flicker = 1.0 + jitter * 0.35;
+		float core_alpha = clamp(base.a * (0.72 + 0.22 * combined_pulse + 0.14 * tension) * jitter_flicker, 0.0, 0.94);
 		COLOR = vec4(clamp(core_rgb, 0.0, 1.0), core_alpha);
 	} else {
-		float sheath_falloff = 1.0 - smoothstep(0.08, 0.50, dist_center);
-		vec3 outer_rgb = mix(base.rgb, hot_tint, combined_pulse * (0.45 + 0.38 * tension + 0.30 * boost));
-		float outer_alpha = clamp(base.a * sheath_falloff * (0.82 + 0.38 * combined_pulse + 0.22 * tension + 0.16 * boost), 0.0, 0.35);
+		float sheath_falloff = 1.0 - smoothstep(0.10, 0.50, dist_center);
+		vec3 outer_rgb = mix(base.rgb, hot_tint, combined_pulse * (0.30 + 0.42 * tension + 0.26 * boost));
+		float outer_alpha = clamp(base.a * sheath_falloff * (0.64 + 0.34 * combined_pulse + 0.24 * tension + 0.16 * boost), 0.0, 0.28);
 		COLOR = vec4(clamp(outer_rgb, 0.0, 1.0), outer_alpha);
 	}
 }

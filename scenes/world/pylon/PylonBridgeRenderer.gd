@@ -37,8 +37,10 @@ static func draw_bridge(
 	var elem_a := pa.element
 	var elem_b := pb.element
 
-	var fade := clampf(remaining_time / 0.8, 0.25, 1.0)
-	var ink := Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, 0.90 * fade)
+	# 持续性双桩通道克制降权（基准透明度 0.58，仅极温融爆蓄力末期自动提亮预警）
+	var raw_fade := clampf(remaining_time / 0.8, 0.25, 1.0)
+	var fade := raw_fade * (lerpf(0.58, 0.92, clampf(melt_charge_timer / 1.2, 0.0, 1.0)) if recipe_id == "thermal_melt_burst" else 0.58)
+	var ink := Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, 0.65 * fade)
 
 	match recipe_id:
 		"hyperbloom_line":
