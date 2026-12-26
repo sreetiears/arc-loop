@@ -212,6 +212,8 @@ func _draw() -> void:
 				if p0.distance_squared_to(p1) > 0.04:
 					draw_line(p0, p1, core_col, core_w, true)
 
-	draw_circle(Vector2.ZERO, hit_radius + 1.8, INK_COLOR)
+	# 高可读性前景敌方弹幕：加厚深墨护边 + 高饱和弹体 + 亮白警戒内环，在任何元素爆发中都一眼锁定
+	draw_circle(Vector2.ZERO, hit_radius + 2.6, INK_COLOR)
 	draw_circle(Vector2.ZERO, hit_radius, proj_color)
-	draw_circle(Vector2(-hit_radius * 0.22, -hit_radius * 0.22), hit_radius * 0.42, HIGHLIGHT_COLOR)
+	draw_arc(Vector2.ZERO, hit_radius * 0.78, 0.0, TAU, 18, Color(1.0, 0.90, 0.96, 0.82), 1.3)
+	draw_circle(Vector2(-hit_radius * 0.16, -hit_radius * 0.16), hit_radius * 0.46, Color(1.0, 0.98, 0.96, 0.96))

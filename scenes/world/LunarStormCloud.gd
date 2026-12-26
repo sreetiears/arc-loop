@@ -25,8 +25,9 @@ var _max_expected_strikes: int = 4
 var _cloud_rect: ColorRect
 var _cloud_material: ShaderMaterial
 var _crescent_halo: Polygon2D
+var _cloud_flash_timer: float = 0.0
 
-# { "outer": Line2D, "inner": Line2D, "ttl": float, "max_ttl": float }
+# { "ink": Line2D, "outer": Line2D, "inner": Line2D, "ttl": float, "max_ttl": float }
 var _active_bolts: Array[Dictionary] = []
 # { "world_pos": Vector2, "ttl": float, "max_ttl": float, "is_crit": bool, "glow_sprite": Sprite2D, "glow_ttl": float, "glow_max_ttl": float }
 var _active_impacts: Array[Dictionary] = []
@@ -48,6 +49,7 @@ func setup(target: Node2D, anchor_pos: Vector2, duration: float = 6.0, bolt_inte
 	_strikes_fired = 0
 	_expired = false
 	_fade_elapsed = 0.0
+	_cloud_flash_timer = 0.0
 	_is_setup = true
 
 	if _target != null and is_instance_valid(_target):
@@ -78,6 +80,9 @@ func _exit_tree() -> void:
 
 func _cleanup_active_vfx() -> void:
 	for entry in _active_bolts:
+		var ink := entry.get("ink", null) as Line2D
+		if ink != null and is_instance_valid(ink) and not ink.is_queued_for_deletion():
+			ink.queue_free()
 		var outer := entry.get("outer", null) as Line2D
 		if outer != null and is_instance_valid(outer) and not outer.is_queued_for_deletion():
 			outer.queue_free()
@@ -151,9 +156,10 @@ func _ensure_visuals() -> void:
 		_cloud_material.set_shader_parameter("noise_tex_b", tex_b)
 		_cloud_material.set_shader_parameter("scroll_a", Vector2(0.08, 0.03))
 		_cloud_material.set_shader_parameter("scroll_b", Vector2(-0.05, 0.06))
-		_cloud_material.set_shader_parameter("color_deep", Color(0.11, 0.12, 0.18, 0.72))
-		_cloud_material.set_shader_parameter("color_silver", Color(0.68, 0.78, 0.92, 0.78))
+		_cloud_material.set_shader_parameter("color_deep", Color(0.11, 0.09, 0.22, 0.78))
+		_cloud_material.set_shader_parameter("color_silver", Color(0.68, 0.80, 0.98, 0.82))
 		_cloud_material.set_shader_parameter("alpha_scale", 1.0)
+		_cloud_material.set_shader_parameter("strike_flash", 0.0)
 		_cloud_rect.material = _cloud_material
 
 	if _crescent_halo == null:
@@ -186,11 +192,15 @@ func _process(delta: float) -> void:
 	var desired_pos := _anchor_pos + HOVER_OFFSET
 	global_position = global_position.lerp(desired_pos, minf(1.0, delta * 8.0))
 
-	# 弯月光环旋转与呼吸
+	# 弯月光环旋转与云层落雷闪光衰减
 	if _crescent_halo != null:
-		_crescent_halo.rotation += delta * 0.75
-		var pulse := 1.0 + 0.10 * sin(_elapsed * 3.2)
+		_crescent_halo.rotation += delta * (1.5 if _cloud_flash_timer > 0.0 else 0.75)
+		var pulse := 1.0 + 0.10 * sin(_elapsed * 3.2) + clampf(_cloud_flash_timer / 0.24, 0.0, 1.0) * 0.22
 		_crescent_halo.scale = Vector2(pulse, pulse)
+	if _cloud_flash_timer > 0.0:
+		_cloud_flash_timer = maxf(0.0, _cloud_flash_timer - delta)
+		if _cloud_material != null:
+			_cloud_material.set_shader_parameter("strike_flash", clampf(_cloud_flash_timer / 0.24, 0.0, 1.0))
 
 	if not _expired:
 		_bolt_timer += delta
@@ -216,15 +226,20 @@ func _process(delta: float) -> void:
 		var ttl := float(entry["ttl"]) - delta
 		entry["ttl"] = ttl
 		var alpha := clampf(ttl / float(entry["max_ttl"]), 0.0, 1.0)
+		var ink := entry.get("ink", null) as Line2D
 		var outer := entry["outer"] as Line2D
 		var inner := entry["inner"] as Line2D
 		if ttl <= 0.0:
+			if ink != null and is_instance_valid(ink):
+				ink.queue_free()
 			if outer != null and is_instance_valid(outer):
 				outer.queue_free()
 			if inner != null and is_instance_valid(inner):
 				inner.queue_free()
 			_active_bolts.remove_at(i)
 		else:
+			if ink != null and is_instance_valid(ink):
+				ink.modulate.a = alpha
 			if outer != null and is_instance_valid(outer):
 				outer.modulate.a = alpha
 			if inner != null and is_instance_valid(inner):
@@ -312,7 +327,10 @@ func _execute_lunar_bolt() -> void:
 			if ec != null:
 				ec.apply_element_fast(ElementalComponent.Element.ELECTRO, ElementalComponent.GAUGE_WEAK, "lunar_bolt", true, self)
 
-	_spawn_bolt_lines(impact_pos)
+	_cloud_flash_timer = 0.24 if is_crit else 0.16
+	if _cloud_material != null:
+		_cloud_material.set_shader_parameter("strike_flash", 1.0)
+	_spawn_bolt_lines(impact_pos, is_crit)
 	var glow_spr: Sprite2D = null
 	if is_crit and VFXManager != null and VFXManager.has_method("create_soft_glow_sprite"):
 		glow_spr = VFXManager.create_soft_glow_sprite(Color(0.75, 0.90, 1.0, 1.0), 76.0, 0.26)
@@ -320,6 +338,30 @@ func _execute_lunar_bolt() -> void:
 			glow_spr.show_behind_parent = true
 			add_child(glow_spr)
 			glow_spr.position = to_local(impact_pos)
+	if is_crit and VFXManager != null and is_inside_tree():
+		VFXManager.spawn_shader_burst(
+			impact_pos,
+			6,
+			104.0,
+			Color(0.62, 0.80, 1.0, 1.0),
+			Color(0.96, 0.99, 1.0, 1.0),
+			0.38,
+			17,
+			0.86
+		)
+		for s_i in range(4):
+			var sa := float(s_i) * (PI * 0.5) + randf_range(-0.2, 0.2)
+			VFXManager.spawn_shard(
+				impact_pos + Vector2.from_angle(sa) * 10.0,
+				Vector2.from_angle(sa) * randf_range(135.0, 210.0),
+				randf_range(4.8, 6.8),
+				Color(0.84, 0.92, 1.0, 0.96),
+				0.32,
+				7,
+				4.8,
+				randf_range(-9.0, 9.0),
+				17
+			)
 	_active_impacts.append({
 		"world_pos": impact_pos,
 		"ttl": 0.32,
@@ -345,14 +387,24 @@ func _execute_lunar_bolt() -> void:
 		EventBus.camera_shake_requested.emit(2.5, 0.12)
 
 
-func _spawn_bolt_lines(impact_world_pos: Vector2) -> void:
+func _spawn_bolt_lines(impact_world_pos: Vector2, is_crit: bool = false) -> void:
 	var start_local := Vector2(randf_range(-10.0, 10.0), 6.0)
 	var end_local := to_local(impact_world_pos)
-	var pts := _generate_midpoint_bolt(start_local, end_local, 5, 22.0)
+	var pts := _generate_midpoint_bolt(start_local, end_local, 5, 24.0 if is_crit else 20.0)
+
+	var ink := Line2D.new()
+	ink.width = 8.4 if is_crit else 6.4
+	ink.default_color = Color(0.08, 0.06, 0.16, 0.86)
+	ink.begin_cap_mode = Line2D.LINE_CAP_ROUND
+	ink.end_cap_mode = Line2D.LINE_CAP_ROUND
+	ink.joint_mode = Line2D.LINE_JOINT_ROUND
+	ink.points = pts
+	ink.z_index = 1
+	add_child(ink)
 
 	var outer := Line2D.new()
-	outer.width = 4.5
-	outer.default_color = Color(0.46, 0.68, 0.92, 0.34)
+	outer.width = 5.6 if is_crit else 4.2
+	outer.default_color = Color(0.56, 0.78, 1.0, 0.72)
 	outer.begin_cap_mode = Line2D.LINE_CAP_ROUND
 	outer.end_cap_mode = Line2D.LINE_CAP_ROUND
 	outer.joint_mode = Line2D.LINE_JOINT_ROUND
@@ -361,8 +413,8 @@ func _spawn_bolt_lines(impact_world_pos: Vector2) -> void:
 	add_child(outer)
 
 	var inner := Line2D.new()
-	inner.width = 2.2
-	inner.default_color = Color(0.95, 0.97, 1.0, 0.98)
+	inner.width = 2.8 if is_crit else 2.0
+	inner.default_color = Color(0.96, 0.98, 1.0, 0.99)
 	inner.begin_cap_mode = Line2D.LINE_CAP_ROUND
 	inner.end_cap_mode = Line2D.LINE_CAP_ROUND
 	inner.joint_mode = Line2D.LINE_JOINT_ROUND
@@ -371,10 +423,11 @@ func _spawn_bolt_lines(impact_world_pos: Vector2) -> void:
 	add_child(inner)
 
 	_active_bolts.append({
+		"ink": ink,
 		"outer": outer,
 		"inner": inner,
-		"ttl": 0.24,
-		"max_ttl": 0.24,
+		"ttl": 0.28 if is_crit else 0.22,
+		"max_ttl": 0.28 if is_crit else 0.22,
 	})
 
 
@@ -387,17 +440,21 @@ func _draw() -> void:
 		var alpha := clampf(ttl / max_ttl, 0.0, 1.0)
 		var is_crit := bool(impact["is_crit"])
 
-		# 1. 银白色细环涟漪 (10px -> 42px over 0.32s)
-		var ring_radius := lerpf(10.0, 42.0, progress)
-		var ring_col := Color(0.82, 0.88, 0.96, alpha * 0.58)
-		draw_arc(local_pos, ring_radius, 0.0, TAU, 32, ring_col, 1.6, true)
+		# 1. 银白色深墨描边双层月相涟漪 (10px -> 54px over 0.32s)
+		var ring_radius := lerpf(10.0, 56.0 if is_crit else 42.0, progress)
+		var ring_ink := Color(0.08, 0.06, 0.14, alpha * 0.74)
+		var ring_col := Color(0.84, 0.92, 1.0, alpha * 0.84)
+		draw_arc(local_pos, ring_radius, 0.0, TAU, 32, ring_ink, 3.6, true)
+		draw_arc(local_pos, ring_radius, 0.0, TAU, 32, ring_col, 1.8, true)
 
-		# 2. 仅暴击时绘制克制的 4向十字星芒粒子
+		# 2. 暴击时绘制高辨识度双环月相法阵 + 4向银白十字星芒粒子
 		if is_crit:
-			var glint_dist := lerpf(4.0, 26.0, progress)
-			var spike_len := lerpf(11.0, 5.0, progress)
-			var spike_half_w := lerpf(2.8, 1.0, progress)
-			var glint_col := Color(0.92, 0.95, 1.0, alpha * 0.72)
+			var inner_r := ring_radius * 0.68
+			draw_arc(local_pos, inner_r, progress * 2.5, progress * 2.5 + PI * 1.25, 20, ring_col, 1.6, true)
+			var glint_dist := lerpf(5.0, 32.0, progress)
+			var spike_len := lerpf(14.0, 6.0, progress)
+			var spike_half_w := lerpf(3.4, 1.2, progress)
+			var glint_col := Color(0.95, 0.98, 1.0, alpha * 0.92)
 			if _diamond_scratch.size() != 4:
 				_diamond_scratch.resize(4)
 			for d: Vector2 in _GLINT_DIRS:
