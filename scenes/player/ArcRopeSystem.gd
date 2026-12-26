@@ -421,14 +421,28 @@ func _check_and_trigger_closure() -> bool:
 				_reset_trail_after_closure(tip_curr)
 				return true
 
-	# 2. 准闭合检测：寻找最小回环历史点（跳过最近 4 个点）
+	# 2. 准闭合检测：逆向累加弧长，仅在弧长 >= 0.8 * min_loop_arc_length 的候选历史点中寻找最小回环点（跳过最近 4 个点）
+	var min_candidate_arc := min_loop_arc_length * 0.8
 	var best_idx := -1
 	var min_gap := INF
-	for i in range(n - 4):
+	var raw_best_idx := -1
+	var raw_min_gap := INF
+	var running_arc_len := 0.0
+	for i in range(n - 2, -1, -1):
+		running_arc_len += trail_points[i].distance_to(trail_points[i + 1])
+		if i > n - 5:
+			continue
 		var gap := tip_curr.distance_to(trail_points[i])
-		if gap < min_gap:
+		if gap < raw_min_gap:
+			raw_min_gap = gap
+			raw_best_idx = i
+		if running_arc_len >= min_candidate_arc and gap < min_gap:
 			min_gap = gap
 			best_idx = i
+
+	if best_idx < 0:
+		best_idx = raw_best_idx
+		min_gap = raw_min_gap
 
 	if best_idx < 0:
 		return false
