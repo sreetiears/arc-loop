@@ -786,10 +786,10 @@ func _draw() -> void:
 	if not _is_dead:
 		_draw_loaded_element_aura()
 
-	# 拖线时后领/雷绳接出点旋转奥术导电环（随线长占比由亮青渐变为琥珀金 + 深墨外框，不压盖头盔）
+	# 拖线时后领/雷绳接出点旋转奥术导电环（随线长占比由电光紫渐变为白金琥珀 + 深墨外框，不压盖头盔）
 	if _spine_ring_active:
 		var spine_pos := -_facing_dir * 11.5
-		var ring_col := Color(0.45, 0.92, 1.0, 0.92).lerp(Color(0.98, 0.72, 0.24, 0.96), _spine_ring_fill)
+		var ring_col := Color(0.72, 0.40, 1.0, 0.94).lerp(Color(1.0, 0.86, 0.36, 0.98), _spine_ring_fill)
 		var ring_ink := Color(0.07, 0.06, 0.09, 0.94)
 		var ring_r := 6.2
 		draw_arc(spine_pos, ring_r, 0.0, TAU, 20, ring_ink, 2.8)

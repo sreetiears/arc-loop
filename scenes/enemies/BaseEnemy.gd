@@ -4,15 +4,16 @@ extends CharacterBody2D
 
 const HIT_FLASH_SHADER: Shader = preload("res://shaders/hit_flash.gdshader")
 const SHADOW_COLOR: Color = Color(0.03, 0.02, 0.04, 0.36)
-const QUICKEN_DOT_COLOR: Color = Color(0.35, 0.92, 0.48, 0.95)
-const ICE_FILL_COLOR: Color = Color(0.56, 0.90, 1.0, 0.28)
-const ICE_HIGHLIGHT_A: Color = Color(0.90, 0.98, 1.0, 0.72)
-const ICE_HIGHLIGHT_B: Color = Color(0.86, 0.96, 1.0, 0.56)
-const ICE_OUTLINE_DARK: Color = Color(0.07, 0.06, 0.09, 0.85)
-const ICE_OUTLINE_LIGHT: Color = Color(0.65, 0.94, 1.0, 0.92)
-const FLAME_OUTER_COLOR: Color = Color(0.98, 0.38, 0.14, 0.94)
-const FLAME_CORE_COLOR: Color = Color(1.0, 0.86, 0.30, 0.96)
-const FLAME_INK_COLOR: Color = Color(0.07, 0.06, 0.09, 0.95)
+const QUICKEN_DOT_COLOR: Color = Color(0.42, 0.96, 0.36, 0.98)
+const ICE_FILL_COLOR: Color = Color(0.76, 0.95, 1.0, 0.34)
+const ICE_HIGHLIGHT_A: Color = Color(0.98, 1.0, 1.0, 0.88)
+const ICE_HIGHLIGHT_B: Color = Color(0.88, 0.98, 1.0, 0.68)
+const ICE_OUTLINE_DARK: Color = Color(0.07, 0.06, 0.09, 0.90)
+const ICE_OUTLINE_LIGHT: Color = Color(0.84, 0.97, 1.0, 0.96)
+const FLAME_OUTER_COLOR: Color = Color(1.0, 0.32, 0.14, 0.96)
+const FLAME_CORE_COLOR: Color = Color(1.0, 0.90, 0.40, 0.98)
+const FLAME_INK_COLOR: Color = Color(0.07, 0.06, 0.09, 0.96)
+const BADGE_BG_COLOR: Color = Color(0.07, 0.06, 0.09, 0.92)
 const HP_BG_COLOR: Color = Color(0.08, 0.07, 0.10, 0.92)
 const HP_BORDER_COLOR: Color = Color(0.03, 0.02, 0.04, 1.0)
 
@@ -75,6 +76,7 @@ var _last_body_facing: float = NAN
 var _overlay_dirty: bool = false
 
 var _dot_colors_scratch: PackedColorArray = PackedColorArray()
+var _badge_elems_scratch: PackedInt32Array = PackedInt32Array()
 var _ice_pts_scratch: PackedVector2Array = PackedVector2Array()
 var _ice_loop_scratch: PackedVector2Array = PackedVector2Array()
 var _flame_pts_scratch: PackedVector2Array = PackedVector2Array()
@@ -85,6 +87,7 @@ var _arc_pts_scratch: PackedVector2Array = PackedVector2Array()
 
 func _init() -> void:
 	_dot_colors_scratch.resize(ElementalComponent.ELEMENT_COUNT + 1)
+	_badge_elems_scratch.resize(ElementalComponent.ELEMENT_COUNT + 2)
 	_ice_pts_scratch.resize(7)
 	_ice_loop_scratch.resize(8)
 	_flame_pts_scratch.resize(3)
@@ -774,41 +777,51 @@ func _draw_elemental_auras() -> void:
 		return
 
 	if superconducted and not frozen:
-		# 超导破甲态：外圈 4 段冰紫裂甲环，清晰标示 -25% 雷抗易伤目标
-		var sc_r := hit_radius + 7.5
-		var sc_col := Color(0.68, 0.84, 1.0, 0.72)
-		var sc_accent := Color(0.76, 0.58, 1.0, 0.65)
+		# 超导破甲态：外圈 4 段冰紫裂甲锯齿环，清晰标示 -25% 雷抗易伤目标
+		var sc_r := hit_radius + 8.0
+		var sc_col := Color(0.76, 0.94, 1.0, 0.86)
+		var sc_accent := Color(0.72, 0.38, 1.0, 0.84)
 		for seg_i in range(4):
-			var a0 := float(seg_i) * (PI * 0.5) + 0.18
-			var a1 := a0 + (PI * 0.5) - 0.36
-			draw_arc(Vector2.ZERO, sc_r, a0, a1, 8, sc_col if (seg_i % 2 == 0) else sc_accent, 1.8)
+			var a0 := float(seg_i) * (PI * 0.5) + 0.16
+			var a1 := a0 + (PI * 0.5) - 0.32
+			draw_arc(Vector2.ZERO, sc_r, a0, a1, 8, BADGE_BG_COLOR, 3.2)
+			draw_arc(Vector2.ZERO, sc_r, a0, a1, 8, sc_col if (seg_i % 2 == 0) else sc_accent, 1.9)
 
 	var primary_elem := 0
-	var dot_count := 0
+	var badge_count := 0
 	if aura_mask != 0:
 		for elem in range(1, ElementalComponent.ELEMENT_COUNT):
 			if (aura_mask & (1 << elem)) != 0 and elemental_comp.get_aura_gauge(elem) > ElementalComponent.AURA_EPSILON:
 				if primary_elem == 0:
 					primary_elem = elem
-				else:
-					_dot_colors_scratch[dot_count] = ElementalComponent.get_element_color(elem)
-					dot_count += 1
+				if badge_count < _badge_elems_scratch.size():
+					_badge_elems_scratch[badge_count] = elem
+					badge_count += 1
 
-	if primary_elem != 0:
-		var primary_col := ElementalComponent.get_element_color(primary_elem)
-		primary_col.a = 0.55
-		draw_arc(Vector2.ZERO, hit_radius + 5.0, 0.0, TAU, 24, primary_col, 1.4)
+	if quickened and badge_count < _badge_elems_scratch.size():
+		_badge_elems_scratch[badge_count] = 99
+		badge_count += 1
 
-	if quickened:
-		_dot_colors_scratch[dot_count] = QUICKEN_DOT_COLOR
-		dot_count += 1
+	# 0. 脚底半透明元素底盘环（地面强辨识，一眼识别群怪附着状态）
+	if primary_elem != 0 or quickened:
+		var disc_col := ElementalComponent.get_element_color(primary_elem) if primary_elem != 0 else QUICKEN_DOT_COLOR
+		var disc_core := ElementalComponent.get_element_core_color(primary_elem) if primary_elem != 0 else Color(0.92, 1.0, 0.48, 1.0)
+		var disc_r := hit_radius + 6.0
+		draw_set_transform(Vector2(0.0, hit_radius * 0.46), 0.0, Vector2(1.0, 0.52))
+		draw_circle(Vector2.ZERO, disc_r, Color(disc_col.r, disc_col.g, disc_col.b, 0.18))
+		draw_arc(Vector2.ZERO, disc_r, 0.0, TAU, 24, Color(0.07, 0.06, 0.09, 0.72), 3.0)
+		draw_arc(Vector2.ZERO, disc_r, 0.0, TAU, 24, Color(disc_col.r, disc_col.g, disc_col.b, 0.82), 1.8)
+		draw_arc(Vector2.ZERO, disc_r * 0.84, 0.0, TAU, 20, Color(disc_core.r, disc_core.g, disc_core.b, 0.36), 1.0)
+		draw_set_transform(Vector2.ZERO)
 
-	if dot_count > 0:
-		var spacing := 9.0
-		var start_x := -0.5 * float(dot_count - 1) * spacing
-		var dot_y := hit_radius + 7.5
-		for i in range(dot_count):
-			draw_circle(Vector2(start_x + float(i) * spacing, dot_y), 3.2, _dot_colors_scratch[i])
+	# 0.5 头顶血条上方紧凑矢量元素小徽标（火苗/水滴/雪晶/叶芽/雷符/激化，群怪中 0.1s 盲辨）
+	if badge_count > 0:
+		var spacing := 13.5
+		var start_x := -0.5 * float(badge_count - 1) * spacing
+		var badge_y := (-hit_radius - 23.0) if not is_boss else (-hit_radius - 18.0)
+		for i in range(badge_count):
+			var center := Vector2(start_x + float(i) * spacing, badge_y)
+			_draw_element_badge(center, _badge_elems_scratch[i])
 
 	# 1. 冻结多面体冰晶罩（半透明冰蓝多边形 + 内部高光斜线 + 深墨/冰青外轮廓）
 	if frozen:
@@ -893,8 +906,74 @@ func _draw_elemental_auras() -> void:
 			_arc_pts_scratch[2] = Vector2.from_angle(lerpf(a0, a3, 0.67)) * (r_base - 3.5 * cos(seed_ang * 3.3))
 			_arc_pts_scratch[3] = Vector2.from_angle(a3) * r_base
 			draw_polyline(_arc_pts_scratch, Color(0.07, 0.06, 0.09, phase_a * 0.85), 3.0, true)
-			draw_polyline(_arc_pts_scratch, Color(0.74, 0.48, 1.0, phase_a), 1.8, true)
-			draw_polyline(_arc_pts_scratch, Color(0.96, 0.94, 1.0, phase_a * 0.95), 0.9, true)
+			draw_polyline(_arc_pts_scratch, Color(0.72, 0.36, 1.0, phase_a), 1.9, true)
+			draw_polyline(_arc_pts_scratch, Color(1.0, 0.96, 0.78, phase_a * 0.95), 0.95, true)
+
+
+func _draw_element_badge(center: Vector2, elem_code: int) -> void:
+	var is_quicken := (elem_code == 99)
+	var col := QUICKEN_DOT_COLOR if is_quicken else ElementalComponent.get_element_color(elem_code)
+	var core := Color(0.96, 1.0, 0.58, 1.0) if is_quicken else ElementalComponent.get_element_core_color(elem_code)
+	draw_circle(center, 6.2, BADGE_BG_COLOR)
+	draw_arc(center, 6.2, 0.0, TAU, 16, Color(col.r, col.g, col.b, 0.82), 1.1)
+
+	if is_quicken:
+		# 原激化：翠绿+金双翼叶脉闪电
+		draw_line(center + Vector2(0.0, 3.8), center + Vector2(0.0, -3.8), col, 1.8)
+		draw_line(center + Vector2(0.0, 0.2), center + Vector2(-3.2, -2.6), col, 1.5)
+		draw_line(center + Vector2(0.0, 0.2), center + Vector2(3.2, -2.6), core, 1.5)
+		return
+
+	match elem_code:
+		ElementalComponent.Element.PYRO:
+			var flame := PackedVector2Array([
+				center + Vector2(0.0, -4.4),
+				center + Vector2(3.4, 0.6),
+				center + Vector2(1.8, 3.8),
+				center + Vector2(-1.8, 3.8),
+				center + Vector2(-3.4, 0.6),
+			])
+			draw_colored_polygon(flame, col)
+			draw_circle(center + Vector2(0.0, 1.2), 1.6, core)
+		ElementalComponent.Element.HYDRO:
+			var drop := PackedVector2Array([
+				center + Vector2(0.0, -4.2),
+				center + Vector2(3.2, 0.8),
+				center + Vector2(2.0, 3.6),
+				center + Vector2(-2.0, 3.6),
+				center + Vector2(-3.2, 0.8),
+			])
+			draw_colored_polygon(drop, col)
+			draw_circle(center + Vector2(-1.1, 0.6), 1.1, core)
+		ElementalComponent.Element.CRYO:
+			for k in range(3):
+				var ang := float(k) * (PI / 3.0) + PI * 0.5
+				var d := Vector2.from_angle(ang) * 4.2
+				draw_line(center - d, center + d, col, 1.6)
+			draw_circle(center, 1.5, core)
+		ElementalComponent.Element.DENDRO:
+			var leaf := PackedVector2Array([
+				center + Vector2(0.0, -4.2),
+				center + Vector2(3.5, -0.4),
+				center + Vector2(0.0, 4.0),
+				center + Vector2(-3.5, -0.4),
+			])
+			draw_colored_polygon(leaf, col)
+			draw_line(center + Vector2(0.0, 3.2), center + Vector2(0.0, -2.8), core, 1.2)
+		ElementalComponent.Element.ELECTRO:
+			var bolt := PackedVector2Array([
+				center + Vector2(1.4, -4.2),
+				center + Vector2(-2.2, -0.2),
+				center + Vector2(0.8, 0.2),
+				center + Vector2(-1.4, 4.2),
+			])
+			draw_polyline(bolt, col, 2.2, true)
+			draw_polyline(bolt, core, 1.0, true)
+		ElementalComponent.Element.ANEMO:
+			draw_arc(center, 3.4, -PI * 0.85, PI * 0.15, 8, col, 1.6)
+			draw_arc(center, 2.2, PI * 0.20, PI * 1.25, 8, core, 1.3)
+		_:
+			draw_circle(center, 2.6, col)
 
 
 func _draw_ground_shadow(canvas: Node2D, radius: float, y_offset: float) -> void:

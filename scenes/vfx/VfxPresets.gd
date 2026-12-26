@@ -347,13 +347,14 @@ static func spawn_player_dash(vfx: Node, world: Node2D, world_pos: Vector2, dir:
 		var spark: Node2D = vfx._acquire_shard(world)
 		if spark != null:
 			var spread := (-dash_dir).rotated(randf_range(-0.85, 0.85))
+			var s_col := Color(0.76, 0.44, 1.0, 0.96) if (i % 2 == 0) else Color(1.0, 0.94, 0.68, 0.96)
 			spark.call(
 				"setup",
 				VfxShardNode.Shape.SPARK,
 				world_pos + dash_dir * randf_range(0.0, 36.0),
 				spread * randf_range(95.0, 175.0),
 				randf_range(3.5, 5.2),
-				Color(0.60, 0.90, 1.0, 0.95),
+				s_col,
 				randf_range(0.18, 0.26),
 				7.0,
 				0.0,

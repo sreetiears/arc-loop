@@ -44,11 +44,20 @@ func _draw() -> void:
 	if a <= 0.005:
 		return
 
-	# 低饱和青蓝斗篷剪影 + 深墨描边（对齐 Player.gd 几何比例）
-	var cloak_col := Color(0.42, 0.66, 0.84, a)
-	var hood_col := Color(0.56, 0.78, 0.92, a * 0.82)
+	# 电紫银相位残影 + 速度切线 + 深墨描边（与冰/水彻底区分）
+	var cloak_col := Color(0.56, 0.34, 0.94, a * 0.88)
+	var hood_col := Color(0.86, 0.76, 1.0, a * 0.92)
 	var ink_col := Color(0.07, 0.06, 0.09, a)
-	var tip_col := Color(0.68, 0.84, 0.94, a * 0.9)
+	var tip_col := Color(1.0, 0.94, 0.68, a * 0.95)
+	var fwd := Vector2.from_angle(facing_angle)
+	var side := Vector2(-fwd.y, fwd.x)
+
+	# 2 条后向相位速度流线
+	for s_sign: float in [-1.0, 1.0]:
+		var p0 := side * (s_sign * 8.5) - fwd * 4.0
+		var p1 := p0 - fwd * lerpf(16.0, 6.0, t)
+		draw_line(p0, p1, ink_col, 2.8, true)
+		draw_line(p0, p1, hood_col, 1.3, true)
 
 	draw_circle(Vector2.ZERO, 13.0, cloak_col)
 	draw_arc(Vector2(0.0, -2.5), 8.5, PI * 1.1, PI * 1.9, 12, hood_col, 2.6)
