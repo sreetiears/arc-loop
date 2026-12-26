@@ -60,6 +60,7 @@ func _ready() -> void:
 	_build_ui()
 	EventBus.keybinds_changed.connect(_on_external_settings_changed)
 	EventBus.screen_shake_scale_changed.connect(_on_external_float_changed)
+	EventBus.cinematic_zoom_changed.connect(_on_external_bool_changed)
 	EventBus.rope_mode_changed.connect(_on_external_bool_changed)
 	EventBus.hud_compact_changed.connect(_on_external_bool_changed)
 	EventBus.audio_mute_changed.connect(_on_external_bool_changed)
@@ -262,8 +263,10 @@ func _handle_horizontal(dir: int) -> void:
 				0:
 					_step_shake_preset(dir)
 				1:
-					_toggle_rope_mode()
+					_toggle_cinematic_zoom()
 				2:
+					_toggle_rope_mode()
+				3:
 					_toggle_hud_compact()
 		TabId.AUDIO:
 			match _selected_row:
@@ -291,8 +294,10 @@ func _activate_current() -> void:
 				0:
 					_step_shake_preset(1)
 				1:
-					_toggle_rope_mode()
+					_toggle_cinematic_zoom()
 				2:
+					_toggle_rope_mode()
+				3:
 					_toggle_hud_compact()
 		TabId.AUDIO:
 			match _selected_row:
@@ -361,6 +366,14 @@ func _step_shake_preset(dir: int) -> void:
 	GameManager.set_screen_shake_scale(float(presets[next_idx]["value"]))
 	_play_ui_sfx("ui_move")
 	_set_status("屏幕震动强度：%s" % str(presets[next_idx]["label"]), UI.ARC_CYAN)
+	_refresh_all()
+
+
+func _toggle_cinematic_zoom() -> void:
+	var next_enabled := not GameManager.cinematic_zoom_enabled
+	GameManager.set_cinematic_zoom_enabled(next_enabled)
+	_play_ui_sfx("ui_move")
+	_set_status("爆发镜头拉近：%s" % ("开启（轻幅推进）" if next_enabled else "关闭（锁定视野）"), UI.ARC_CYAN)
 	_refresh_all()
 
 
@@ -585,20 +598,30 @@ func _build_gameplay_page() -> Control:
 		vbox,
 		1,
 		TabId.GAMEPLAY,
-		"雷绳出线模式",
-		"按住出线适合精细控线，常驻拖线适合轻松走位免长按",
+		"爆发镜头拉近",
+		"控制火桩爆炸与终结爆发时的特写推进（关闭后全程锁定固定视野）",
 		func() -> void:
 			_selected_row = 1
-			_toggle_rope_mode()
+			_toggle_cinematic_zoom()
 	))
 	_gameplay_rows.append(_make_setting_row(
 		vbox,
 		2,
 		TabId.GAMEPLAY,
+		"雷绳出线模式",
+		"按住出线适合精细控线，常驻拖线适合轻松走位免长按",
+		func() -> void:
+			_selected_row = 2
+			_toggle_rope_mode()
+	))
+	_gameplay_rows.append(_make_setting_row(
+		vbox,
+		3,
+		TabId.GAMEPLAY,
 		"战斗 HUD 提示",
 		"控制战斗左下角技能键帽与辅助文本的完整/精简显示（亦可在战内按 H 切换）",
 		func() -> void:
-			_selected_row = 2
+			_selected_row = 3
 			_toggle_hud_compact()
 	))
 	return vbox
@@ -929,11 +952,14 @@ func _refresh_all() -> void:
 		_tab_buttons[i].add_theme_stylebox_override("panel", sb)
 
 	# 2. Tab 0: 常规数值
-	if _gameplay_rows.size() >= 3:
+	if _gameplay_rows.size() >= 4:
 		var preset_idx := _find_nearest_shake_preset_idx(GameManager.screen_shake_scale)
 		(_gameplay_rows[0]["value_label"] as Label).text = "‹  %s  ›" % str(KeybindConfigScript.SHAKE_PRESETS[preset_idx]["label"])
-		(_gameplay_rows[1]["value_label"] as Label).text = "‹  %s  ›" % ("按住出线" if GameManager.rope_hold_mode else "常驻拖线")
-		(_gameplay_rows[2]["value_label"] as Label).text = "‹  %s  ›" % ("精简界面" if GameManager.hud_compact_mode else "完整键帽")
+		var zoom_lbl := _gameplay_rows[1]["value_label"] as Label
+		zoom_lbl.text = "‹  %s  ›" % ("开启" if GameManager.cinematic_zoom_enabled else "关闭")
+		zoom_lbl.add_theme_color_override("font_color", UI.ARC_CYAN if GameManager.cinematic_zoom_enabled else UI.TEXT_DIM)
+		(_gameplay_rows[2]["value_label"] as Label).text = "‹  %s  ›" % ("按住出线" if GameManager.rope_hold_mode else "常驻拖线")
+		(_gameplay_rows[3]["value_label"] as Label).text = "‹  %s  ›" % ("精简界面" if GameManager.hud_compact_mode else "完整键帽")
 
 	# 3. Tab 1: 音频数值
 	if _audio_rows.size() >= 2:

@@ -241,9 +241,9 @@ func execute_thermal_melt_burst(bridge: Node2D, a: Vector2, b: Vector2, pylon_a:
 	)
 	EventBus.cinematic_closeup_requested.emit(
 		mid,
-		1.22,
-		0.26,
-		0.44,
+		1.06,
+		0.46,
+		0.24,
 		1,
 		Color(1.0, 0.54, 0.28, 1.0),
 		"极温融化震爆"

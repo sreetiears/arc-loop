@@ -333,9 +333,9 @@ func _execute_strike() -> void:
 			)
 			EventBus.cinematic_closeup_requested.emit(
 				strike_focus,
-				1.22,
-				0.25,
-				0.45,
+				1.06,
+				0.46,
+				0.24,
 				1,
 				Color(0.86, 0.66, 0.98, 1.0),
 				"PERFECT 雷罚"

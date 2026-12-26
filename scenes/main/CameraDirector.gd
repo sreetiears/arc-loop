@@ -102,19 +102,22 @@ func on_impact_hitstop(world_pos: Vector2, tier: int, direction: Vector2 = Vecto
 		_recoil_offset = _recoil_offset.limit_length(MAX_RECOIL_OFFSET)
 	_recoil_vel = Vector2.ZERO
 
-	_zoom_punch = minf(0.052, maxf(_zoom_punch, punch_add))
-	_zoom_punch_vel = 0.0
+	if _is_cinematic_zoom_enabled():
+		_zoom_punch = minf(0.036, maxf(_zoom_punch, punch_add * 0.72))
+		_zoom_punch_vel = 0.0
 
 	# 确保在卡肉第一帧即有清脆但克制的定向微震
 	request_shake(recoil_dist * 1.15, 0.10 + float(clampi(tier, 0, 3)) * 0.022, dir)
 
 
 func on_cinematic_closeup(world_pos: Vector2, zoom_mult: float, duration: float) -> void:
+	if not _is_cinematic_zoom_enabled():
+		return
 	_closeup_active = true
 	_closeup_elapsed = 0.0
 	_closeup_duration = clampf(duration, 0.18, 1.20)
 	_closeup_target_pos = world_pos
-	_closeup_zoom_mult = clampf(zoom_mult, 1.05, 1.40)
+	_closeup_zoom_mult = clampf(zoom_mult, 1.0, 1.40)
 	_closeup_weight = 0.0
 
 
@@ -172,6 +175,7 @@ func update(delta: float, player_pos: Vector2 = Vector2.ZERO, has_player: bool =
 			closeup_zoom_factor = 1.0
 		else:
 			var p := clampf(_closeup_elapsed / maxf(0.001, _closeup_duration), 0.0, 1.0)
+			var hold_drift := maxf(0.0, _closeup_zoom_mult - 1.0) * 0.08
 			if p < 0.16:
 				var tin := p / 0.16
 				_closeup_weight = 1.0 - pow(1.0 - tin, 3.0)
@@ -179,14 +183,15 @@ func update(delta: float, player_pos: Vector2 = Vector2.ZERO, has_player: bool =
 			elif p < 0.64:
 				var hold_t := (p - 0.16) / 0.48
 				_closeup_weight = 1.0
-				closeup_zoom_factor = _closeup_zoom_mult + 0.025 * hold_t
+				closeup_zoom_factor = _closeup_zoom_mult + hold_drift * hold_t
 			else:
 				var tout := (p - 0.64) / 0.36
 				var smooth := tout * tout * (3.0 - 2.0 * tout)
 				_closeup_weight = 1.0 - smooth
-				closeup_zoom_factor = lerpf(_closeup_zoom_mult + 0.025, 1.0, smooth)
+				closeup_zoom_factor = lerpf(_closeup_zoom_mult + hold_drift, 1.0, smooth)
 
-	var effective_zoom_mult := closeup_zoom_factor * (1.0 + maxf(0.0, _zoom_punch))
+	var zoom_enabled := _is_cinematic_zoom_enabled()
+	var effective_zoom_mult := (closeup_zoom_factor * (1.0 + maxf(0.0, _zoom_punch))) if zoom_enabled else 1.0
 	var eff_zoom := _base_zoom * effective_zoom_mult
 	_camera.zoom = eff_zoom
 
@@ -197,8 +202,9 @@ func update(delta: float, player_pos: Vector2 = Vector2.ZERO, has_player: bool =
 		_follow_pos = Vector2.ZERO
 
 	var desired_pos := _follow_pos
-	if _closeup_active and _closeup_weight > 0.001:
-		var focus := player_pos.lerp(_closeup_target_pos, 0.62) if has_player else _closeup_target_pos
+	if zoom_enabled and _closeup_active and _closeup_weight > 0.001:
+		var pan_blend := clampf((_closeup_zoom_mult - 1.0) / 0.24, 0.16, 0.62)
+		var focus := player_pos.lerp(_closeup_target_pos, pan_blend) if has_player else _closeup_target_pos
 		desired_pos = _follow_pos.lerp(focus, _closeup_weight)
 		desired_pos = _clamp_camera_center(desired_pos, eff_zoom)
 
@@ -206,6 +212,16 @@ func update(delta: float, player_pos: Vector2 = Vector2.ZERO, has_player: bool =
 	var total_offset := (shake_offset + _recoil_offset).limit_length(MAX_TOTAL_OFFSET) * shake_user_scale
 	_camera.position = desired_pos
 	_camera.offset = total_offset
+
+
+func _is_cinematic_zoom_enabled() -> bool:
+	if _camera != null and is_instance_valid(_camera) and _camera.is_inside_tree():
+		var tree := _camera.get_tree()
+		if tree != null and tree.root != null:
+			var gm := tree.root.get_node_or_null("GameManager")
+			if gm != null and "cinematic_zoom_enabled" in gm:
+				return bool(gm.get("cinematic_zoom_enabled"))
+	return true
 
 
 func _get_user_shake_scale() -> float:

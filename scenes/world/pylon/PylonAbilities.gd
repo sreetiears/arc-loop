@@ -172,9 +172,9 @@ func _pyro_ultimate(pylon: Node2D) -> void:
 	)
 	EventBus.cinematic_closeup_requested.emit(
 		pylon.global_position,
-		1.24,
+		1.06,
+		0.45,
 		0.24,
-		0.48,
 		1,
 		Color(1.0, 0.52, 0.18, 1.0),
 		"核爆超载"
@@ -429,9 +429,9 @@ func _cryo_ultimate(pylon: Node2D) -> void:
 	)
 	EventBus.cinematic_closeup_requested.emit(
 		pylon.global_position,
-		1.20,
-		0.28,
-		0.42,
+		1.05,
+		0.48,
+		0.22,
 		1,
 		Color(0.45, 0.92, 1.0, 1.0),
 		"绝对零度"
@@ -567,9 +567,9 @@ func _anemo_ultimate(pylon: Node2D) -> void:
 	)
 	EventBus.cinematic_closeup_requested.emit(
 		pylon.global_position,
-		1.18,
-		0.30,
-		0.40,
+		1.05,
+		0.50,
+		0.22,
 		1,
 		Color(0.38, 0.95, 0.78, 1.0),
 		"染色风暴"

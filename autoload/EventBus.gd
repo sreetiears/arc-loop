@@ -59,6 +59,7 @@ signal shock_overcapped(world_pos: Vector2, enemy_node: Node)
 signal phase_overload_triggered(world_pos: Vector2, dir: Vector2)
 signal keybinds_changed
 signal screen_shake_scale_changed(scale: float)
+signal cinematic_zoom_changed(enabled: bool)
 signal hud_compact_changed(compact: bool)
 signal master_volume_changed(volume: float)
 

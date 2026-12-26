@@ -647,10 +647,12 @@ func _on_cinematic_closeup_started(
 	_post_fx_closeup_elapsed = 0.0
 	_post_fx_closeup_dur = clampf(duration, 0.18, 1.20)
 	_post_fx_closeup_world_pos = world_pos
+	if GameManager != null and not GameManager.cinematic_zoom_enabled and priority < 3:
+		return
 	_post_fx_impact_uv = _world_to_impact_uv(world_pos)
 	_post_fx_accent = accent_color
-	_post_fx_closeup_vig_peak = clampf(0.28 if priority >= 2 else 0.24, 0.0, 0.30)
-	_post_fx_closeup_bar_peak = clampf(0.048 if priority >= 3 else 0.046, 0.0, MAX_LETTERBOX_RATIO)
+	_post_fx_closeup_vig_peak = clampf(0.24 if priority >= 2 else 0.12, 0.0, 0.30)
+	_post_fx_closeup_bar_peak = clampf(0.045 if priority >= 3 else (0.032 if priority == 2 else 0.0), 0.0, MAX_LETTERBOX_RATIO)
 	_post_fx_mat.set_shader_parameter("impact_uv", _post_fx_impact_uv)
 	_post_fx_mat.set_shader_parameter("accent_color", _post_fx_accent)
 	_apply_post_fx_uniforms()

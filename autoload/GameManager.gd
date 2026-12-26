@@ -104,6 +104,7 @@ var run_player_hp: float = -1.0
 var suppress_next_room_heal: bool = false
 var rope_hold_mode: bool = true
 var screen_shake_scale: float = 1.0
+var cinematic_zoom_enabled: bool = true
 var hud_compact_mode: bool = false
 var audio_muted_pref: bool = false
 var master_volume_pref: float = 1.0
@@ -802,7 +803,7 @@ func _on_cinematic_closeup_requested(
 		if clamped_prio == CinematicPriority.BOSS_MILESTONE and _boss_cinematic_cd_timer > 0.0:
 			return
 
-	var clamped_zoom := clampf(zoom_mult, 1.05, 1.40)
+	var clamped_zoom := clampf(zoom_mult, 1.02, 1.40)
 	var clamped_scale := clampf(time_scale, 0.10, 0.85)
 	var clamped_dur := clampf(duration, 0.18, 1.20)
 
@@ -835,6 +836,7 @@ func _load_user_settings(path: String = SETTINGS_PATH, force_in_headless: bool =
 	if cfg.load(path) == OK:
 		rope_hold_mode = bool(cfg.get_value("controls", "rope_hold_mode", true))
 		screen_shake_scale = clampf(float(cfg.get_value("gameplay", "screen_shake_scale", 1.0)), 0.0, 1.5)
+		cinematic_zoom_enabled = bool(cfg.get_value("gameplay", "cinematic_zoom_enabled", true))
 		hud_compact_mode = bool(cfg.get_value("gameplay", "hud_compact_mode", false))
 		audio_muted_pref = bool(cfg.get_value("audio", "muted", false))
 		master_volume_pref = clampf(float(cfg.get_value("audio", "master_volume", 1.0)), 0.0, 1.0)
@@ -854,6 +856,7 @@ func save_user_settings(path: String = SETTINGS_PATH, force_in_headless: bool = 
 	cfg.load(path)
 	cfg.set_value("controls", "rope_hold_mode", rope_hold_mode)
 	cfg.set_value("gameplay", "screen_shake_scale", screen_shake_scale)
+	cfg.set_value("gameplay", "cinematic_zoom_enabled", cinematic_zoom_enabled)
 	cfg.set_value("gameplay", "hud_compact_mode", hud_compact_mode)
 	cfg.set_value("audio", "muted", audio_muted_pref)
 	cfg.set_value("audio", "master_volume", master_volume_pref)
@@ -873,6 +876,14 @@ func set_screen_shake_scale(scale_val: float) -> void:
 	screen_shake_scale = clamped
 	save_user_settings()
 	EventBus.screen_shake_scale_changed.emit(screen_shake_scale)
+
+
+func set_cinematic_zoom_enabled(enabled: bool) -> void:
+	if cinematic_zoom_enabled == enabled:
+		return
+	cinematic_zoom_enabled = enabled
+	save_user_settings()
+	EventBus.cinematic_zoom_changed.emit(cinematic_zoom_enabled)
 
 
 func set_hud_compact_mode(compact: bool) -> void:
@@ -903,6 +914,7 @@ func set_master_volume_pref(vol: float) -> void:
 
 func reset_gameplay_settings_to_defaults() -> void:
 	set_screen_shake_scale(1.0)
+	set_cinematic_zoom_enabled(true)
 	set_rope_hold_mode(true)
 	EventBus.rope_mode_changed.emit(true)
 	set_hud_compact_mode(false)
