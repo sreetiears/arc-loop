@@ -494,11 +494,22 @@ func _draw() -> void:
 		return
 
 	if _is_homing:
+		# 锁定目标脚下旋转紫绿追踪准星环（飞行期间清晰展示锁定对象）
+		if _is_valid_target_enemy(_target):
+			var t_local := to_local(_target.global_position)
+			var lock_col := Color(0.74, 0.94, 1.0, 0.84) if is_frost else Color(0.72, 0.36, 1.0, 0.86)
+			var lock_rot := _homing_elapsed * 5.2
+			for q in range(4):
+				var a0 := lock_rot + float(q) * (PI * 0.5) + 0.18
+				var a1 := a0 + 0.55
+				draw_arc(t_local, 18.0, a0, a1, 5, Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, 0.72), 3.0)
+				draw_arc(t_local, 18.0, a0, a1, 5, lock_col, 1.6)
+
 		var pt_count := _trail_points.size()
 		if pt_count >= 2:
-			var tail_col := Color(0.32, 0.72, 0.98, 0.25) if is_frost else Color(0.68, 0.42, 0.96, 0.28)
-			var head_col := Color(0.64, 0.94, 1.0, 0.95) if is_frost else Color(0.44, 0.98, 0.58, 0.95)
-			var base_w := 5.8 if is_enhanced else 4.2
+			var tail_col := Color(0.18, 0.54, 1.0, 0.30) if is_frost else Color(0.70, 0.34, 1.0, 0.34)
+			var head_col := Color(0.76, 0.95, 1.0, 0.96) if is_frost else Color(0.36, 0.94, 0.34, 0.96)
+			var base_w := 6.0 if is_enhanced else 4.4
 			for i in range(pt_count - 1):
 				var frac := float(i + 1) / float(pt_count - 1)
 				var p0 := to_local(_trail_points[i])
@@ -512,8 +523,18 @@ func _draw() -> void:
 				var p1 := to_local(_trail_points[i + 1])
 				var seg_w := lerpf(1.4, base_w, frac)
 				draw_line(p0, p1, tail_col.lerp(head_col, frac), seg_w, true)
-				var core_seg_col := Color(0.90, 0.98, 1.0, frac * 0.85) if is_frost else Color(0.84, 1.0, 0.88, frac * 0.85)
-				draw_line(p0, p1, core_seg_col, maxf(1.0, seg_w * 0.36), true)
+				var core_seg_col := Color(0.94, 0.99, 1.0, frac * 0.90) if is_frost else Color(0.92, 1.0, 0.68, frac * 0.90)
+				draw_line(p0, p1, core_seg_col, maxf(1.0, seg_w * 0.38), true)
+				# 缠绕螺旋紫/冰副丝
+				var seg_d := p1 - p0
+				var seg_l := seg_d.length()
+				if seg_l > 2.0:
+					var perp_s := Vector2(-seg_d.y, seg_d.x) / seg_l
+					var h_off := sin(_homing_elapsed * 26.0 + float(i) * 1.4) * (4.2 * frac)
+					var hp0 := p0 + perp_s * h_off
+					var hp1 := p1 - perp_s * h_off
+					var helix_col := Color(0.76, 0.96, 1.0, frac * 0.85) if is_frost else Color(0.76, 0.40, 1.0, frac * 0.88)
+					draw_line(hp0, hp1, helix_col, 1.4, true)
 
 		var fwd := _flight_dir.normalized() if _flight_dir.length_squared() > 0.001 else Vector2.UP
 		var side := Vector2(-fwd.y, fwd.x)

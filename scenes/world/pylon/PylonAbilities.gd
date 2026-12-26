@@ -298,6 +298,17 @@ func _detonate_pyro_blast(
 		"max_ttl": vfx_life,
 		"is_ult": is_ult,
 	})
+	if not is_ult and VFXManager != null and pylon.is_inside_tree():
+		VFXManager.spawn_shader_burst(
+			center,
+			0,
+			radius * 1.05,
+			Color(1.0, 0.32, 0.14, 1.0),
+			Color(1.0, 0.92, 0.48, 1.0),
+			0.32,
+			8,
+			0.82
+		)
 
 
 func _hydro_normal(pylon: Node2D) -> void:
