@@ -19,6 +19,7 @@ const CameraDirectorScript := preload("res://scenes/main/CameraDirector.gd")
 const TOTAL_STEPS: int = 6
 const STEP_TRANSITION_DELAY: float = 0.95
 const STEP5_TRANSITION_DELAY: float = 1.35
+const DEFAULT_PULSE_COLOR := Color(0.78, 0.70, 0.54, 1.0)
 const STEP_TITLES: Array[String] = [
 	"雷绳持续电击",
 	"冲刺与画圈落雷",
@@ -235,6 +236,8 @@ func _connect_signals() -> void:
 	EventBus.reaction_triggered.connect(_on_reaction_triggered)
 	EventBus.enemy_damaged.connect(_on_enemy_damaged)
 	EventBus.lunar_bolt_struck.connect(_on_lunar_bolt_struck)
+	EventBus.shock_overcapped.connect(_on_shock_overcapped)
+	EventBus.phase_overload_triggered.connect(_on_phase_overload_triggered)
 	EventBus.camera_shake_requested.connect(_on_camera_shake_requested)
 	EventBus.impact_hitstop_triggered.connect(_on_impact_hitstop_triggered)
 	EventBus.cinematic_closeup_started.connect(_on_cinematic_closeup_started)
@@ -307,6 +310,7 @@ func _setup_grid_backdrop() -> void:
 		_grid_material.set_shader_parameter("pulse_uv", Vector2(0.5, 0.5))
 		_grid_material.set_shader_parameter("pulse_strength", 0.0)
 		_grid_material.set_shader_parameter("tension_level", 0.0)
+		_grid_material.set_shader_parameter("pulse_color", DEFAULT_PULSE_COLOR)
 
 
 # ------------------------------------------------------------------------------
@@ -587,7 +591,10 @@ func _on_loop_triggered(
 		centroid /= float(polygon.size())
 	elif player != null and is_instance_valid(player):
 		centroid = player.global_position
-	_trigger_grid_pulse(centroid, 1.0)
+	if _grade == "PERFECT":
+		_trigger_grid_pulse(centroid, 1.0, -1.0, Color(0.86, 0.66, 0.98, 1.0))
+	else:
+		_trigger_grid_pulse(centroid, 1.0)
 
 	if _current_step != 1 or _step_completed or _tutorial_finished:
 		return
@@ -606,7 +613,8 @@ func _refresh_step2_progress() -> void:
 
 func _on_pylon_charged(pylon: Node, _charges: int, _max_charges: int, is_ultimate: bool) -> void:
 	if is_ultimate and pylon is Node2D and is_instance_valid(pylon):
-		_trigger_grid_pulse((pylon as Node2D).global_position, 1.0)
+		var elem_col := ElementalComponent.get_element_color(int(pylon.get("element"))) if ("element" in pylon) else DEFAULT_PULSE_COLOR
+		_trigger_grid_pulse((pylon as Node2D).global_position, 1.0, -1.0, elem_col)
 
 	if _current_step != 2 or _step_completed or _tutorial_finished:
 		return
@@ -720,6 +728,14 @@ func _on_reaction_triggered(world_pos: Vector2, reaction_id: String, display_nam
 
 func _on_lunar_bolt_struck(world_pos: Vector2, damage: float, is_crit: bool) -> void:
 	_popup_mgr.on_lunar_bolt_struck(self, world_pos, damage, is_crit)
+
+
+func _on_shock_overcapped(world_pos: Vector2, _enemy_node: Node) -> void:
+	_popup_mgr.spawn_text_popup(self, world_pos + Vector2(0.0, -16.0), "感抗击穿!", Color(1.0, 0.84, 0.38, 1.0), true)
+
+
+func _on_phase_overload_triggered(world_pos: Vector2, _dir: Vector2) -> void:
+	_popup_mgr.spawn_text_popup(self, world_pos + Vector2(0.0, -24.0), "相位过载!", Color(0.55, 0.95, 1.0, 1.0), false)
 
 
 func get_camera_director() -> CameraDirectorScript:
@@ -936,8 +952,10 @@ func _update_camera_shake(delta: float) -> void:
 	_camera_director.update(delta, p_pos, has_p)
 
 
-func _trigger_grid_pulse(world_pos: Vector2, strength: float = 1.0) -> void:
+func _trigger_grid_pulse(world_pos: Vector2, strength: float = 1.0, new_tension: float = -1.0, pulse_col: Color = Color(-1, -1, -1, -1)) -> void:
 	_pulse_strength = clampf(strength, 0.0, 1.0)
+	if new_tension >= 0.0:
+		_tension_level = clampf(new_tension, 0.0, 1.0)
 	if _grid_material != null:
 		var hx := maxf(1.0, arena_half_size.x)
 		var hy := maxf(1.0, arena_half_size.y)
@@ -947,6 +965,9 @@ func _trigger_grid_pulse(world_pos: Vector2, strength: float = 1.0) -> void:
 		)
 		_grid_material.set_shader_parameter("pulse_uv", uv)
 		_grid_material.set_shader_parameter("pulse_strength", _pulse_strength)
+		_grid_material.set_shader_parameter("pulse_color", pulse_col if pulse_col.r >= 0.0 else DEFAULT_PULSE_COLOR)
+		if new_tension >= 0.0:
+			_grid_material.set_shader_parameter("tension_level", _tension_level)
 
 
 func _reset_visual_feedback() -> void:
@@ -957,6 +978,7 @@ func _reset_visual_feedback() -> void:
 	if _grid_material != null:
 		_grid_material.set_shader_parameter("pulse_strength", 0.0)
 		_grid_material.set_shader_parameter("tension_level", 0.0)
+		_grid_material.set_shader_parameter("pulse_color", DEFAULT_PULSE_COLOR)
 
 
 func _play_sfx(sfx_id: String, pitch: float = 1.0) -> void:

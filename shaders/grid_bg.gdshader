@@ -58,7 +58,7 @@ void fragment() {
 		float progress = 1.0 - p_str;
 		float ring_r = mix(0.025, max(0.06, pulse_radius), progress);
 		float ring = exp(-abs(dist_p - ring_r) * 32.0) * p_str;
-		col += pulse_color.rgb * ring * 0.09;
+		col += pulse_color.rgb * ring * 0.15;
 	}
 
 	COLOR = vec4(col, bg_color.a);

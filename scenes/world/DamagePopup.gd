@@ -9,6 +9,9 @@ enum _StyleKind {
 	STANDARD_LIGHTNING = 2,
 	LUNAR = 3,
 	REACTION = 4,
+	STANDARD_NORMAL_MAX_SHOCK = 5,
+	STANDARD_ICD_MAX_SHOCK = 6,
+	STANDARD_LIGHTNING_MAX_SHOCK = 7,
 }
 
 const _STD_RECT_POS := Vector2(-48.0, -14.0)
@@ -24,10 +27,42 @@ const _ICD_COLOR := Color(0.55, 0.88, 1.0, 1.0)
 const _ICD_OUTLINE := Color(0.03, 0.06, 0.12, 1.0)
 const _NORMAL_COLOR := Color(0.80, 0.92, 1.0, 0.88)
 const _NORMAL_OUTLINE := Color(0.03, 0.05, 0.09, 0.9)
+const _MAX_SHOCK_LIGHTNING_COLOR := Color(1.0, 0.84, 0.44, 1.0)
+const _MAX_SHOCK_ELECTRO_COLOR := Color(0.96, 0.72, 1.0, 1.0)
+const _MAX_SHOCK_OUTLINE := Color(0.18, 0.06, 0.24, 1.0)
 const _LUNAR_COLOR := Color(0.95, 0.98, 1.0, 1.0)
 const _LUNAR_OUTLINE := Color(0.24, 0.58, 0.95, 1.0)
 const _REACTION_OUTLINE := Color(0.03, 0.04, 0.08, 0.95)
 const _UNSET_COLOR := Color(-1.0, -1.0, -1.0, -1.0)
+const _PARABOLIC_GRAVITY: float = 420.0
+const _PARABOLIC_DAMPING: float = 2.8
+
+const _REACTION_DISPLAY_MAP := {
+	"overload": "超载",
+	"shatter": "碎冰",
+	"melt": "融化",
+	"permafrost_shatter": "永冻碎冰",
+	"thermal_melt_burst": "极温融化震爆",
+}
+
+const _HEAVY_REACTION_TOKENS := {
+	"overload": true,
+	"shatter": true,
+	"melt": true,
+	"permafrost_shatter": true,
+	"thermal_melt_burst": true,
+	"shock_overcap": true,
+	"cutter_counter": true,
+	"cutter_yank": true,
+	"超载": true,
+	"碎冰": true,
+	"融化": true,
+	"永冻碎冰": true,
+	"极温融化震爆": true,
+	"感抗击穿!": true,
+	"破刃反杀!": true,
+	"破刃反拉!": true,
+}
 
 var on_finished: Callable = Callable()
 
@@ -55,8 +90,12 @@ var _fade_start: float = 0.15
 var _accumulated_amount: float = 0.0
 var _is_lightning: bool = false
 var _icd_applied: bool = false
+var _is_max_shock: bool = false
 var _is_lunar: bool = false
 var _is_lunar_crit: bool = false
+var _use_parabolic: bool = false
+var _vel: Vector2 = Vector2.ZERO
+var _gravity: float = 0.0
 
 
 func _ready() -> void:
@@ -105,8 +144,12 @@ func reset_for_pool() -> void:
 	_accumulated_amount = 0.0
 	_is_lightning = false
 	_icd_applied = false
+	_is_max_shock = false
 	_is_lunar = false
 	_is_lunar_crit = false
+	_use_parabolic = false
+	_vel = Vector2.ZERO
+	_gravity = 0.0
 	if _label != null and is_instance_valid(_label):
 		_label.visible = false
 		_label.text = ""
@@ -147,9 +190,14 @@ func _process(delta: float) -> void:
 		_finish_popup()
 		return
 
-	var t := clampf(_elapsed / _duration, 0.0, 1.0)
-	var ease_out_t := 1.0 - (1.0 - t) * (1.0 - t)
-	position = _start_pos.lerp(_end_pos, ease_out_t)
+	if _use_parabolic:
+		position += _vel * delta
+		_vel.y += _gravity * delta
+		_vel.x *= exp(-_PARABOLIC_DAMPING * delta)
+	else:
+		var t := clampf(_elapsed / _duration, 0.0, 1.0)
+		var ease_out_t := 1.0 - (1.0 - t) * (1.0 - t)
+		position = _start_pos.lerp(_end_pos, ease_out_t)
 
 	if _scale_duration > 0.0 and _scale_elapsed < _scale_duration:
 		_scale_elapsed += delta
@@ -181,7 +229,13 @@ func _apply_label_style(
 		_applied_rect_kind = rect_kind
 		_label.position = rect_pos
 		_label.size = rect_size
-	if _applied_style_kind == style_kind and _applied_font_size == font_size and _applied_color == font_color:
+	if (
+		_applied_style_kind == style_kind
+		and _applied_font_size == font_size
+		and _applied_color == font_color
+		and _applied_outline_color == outline_color
+		and _applied_outline_size == outline_size
+	):
 		return
 	_applied_style_kind = style_kind
 	if _applied_font_size != font_size:
@@ -201,37 +255,43 @@ func _apply_label_style(
 func _apply_standard_label_style() -> void:
 	if _is_lightning:
 		_apply_label_style(
-			_StyleKind.STANDARD_LIGHTNING,
+			_StyleKind.STANDARD_LIGHTNING_MAX_SHOCK if _is_max_shock else _StyleKind.STANDARD_LIGHTNING,
 			0,
 			_STD_RECT_POS,
 			_STD_RECT_SIZE,
-			22,
-			_LIGHTNING_COLOR,
-			_LIGHTNING_OUTLINE,
+			25 if _is_max_shock else 22,
+			_MAX_SHOCK_LIGHTNING_COLOR if _is_max_shock else _LIGHTNING_COLOR,
+			_MAX_SHOCK_OUTLINE if _is_max_shock else _LIGHTNING_OUTLINE,
 			4
 		)
 	elif _icd_applied:
 		_apply_label_style(
-			_StyleKind.STANDARD_ICD,
+			_StyleKind.STANDARD_ICD_MAX_SHOCK if _is_max_shock else _StyleKind.STANDARD_ICD,
 			0,
 			_STD_RECT_POS,
 			_STD_RECT_SIZE,
-			16,
-			_ICD_COLOR,
-			_ICD_OUTLINE,
+			18 if _is_max_shock else 16,
+			_MAX_SHOCK_ELECTRO_COLOR if _is_max_shock else _ICD_COLOR,
+			_MAX_SHOCK_OUTLINE if _is_max_shock else _ICD_OUTLINE,
 			3
 		)
 	else:
 		_apply_label_style(
-			_StyleKind.STANDARD_NORMAL,
+			_StyleKind.STANDARD_NORMAL_MAX_SHOCK if _is_max_shock else _StyleKind.STANDARD_NORMAL,
 			0,
 			_STD_RECT_POS,
 			_STD_RECT_SIZE,
-			14,
-			_NORMAL_COLOR,
-			_NORMAL_OUTLINE,
+			16 if _is_max_shock else 14,
+			_MAX_SHOCK_ELECTRO_COLOR if _is_max_shock else _NORMAL_COLOR,
+			_MAX_SHOCK_OUTLINE if _is_max_shock else _NORMAL_OUTLINE,
 			3
 		)
+
+
+func _init_parabolic_launch() -> void:
+	_use_parabolic = true
+	_vel = Vector2(randf_range(-52.0, 52.0), randf_range(-175.0, -140.0))
+	_gravity = _PARABOLIC_GRAVITY
 
 
 func _refresh_damage_text() -> void:
@@ -247,7 +307,7 @@ func _refresh_damage_text() -> void:
 		_label.text = text_str
 
 
-func setup(world_pos: Vector2, amount: float, is_lightning: bool, icd_applied: bool) -> void:
+func setup(world_pos: Vector2, amount: float, is_lightning: bool, icd_applied: bool, is_max_shock: bool = false) -> void:
 	var prev_cb := on_finished
 	reset_for_pool()
 	on_finished = prev_cb
@@ -259,6 +319,7 @@ func setup(world_pos: Vector2, amount: float, is_lightning: bool, icd_applied: b
 	_accumulated_amount = amount
 	_is_lightning = is_lightning
 	_icd_applied = icd_applied
+	_is_max_shock = is_max_shock
 	_is_lunar = false
 	_is_lunar_crit = false
 
@@ -271,6 +332,8 @@ func setup(world_pos: Vector2, amount: float, is_lightning: bool, icd_applied: b
 	_fade_start = _duration * 0.35
 	_start_pos = position
 	_end_pos = _start_pos + Vector2(0.0, -rise_dist)
+	if is_lightning:
+		_init_parabolic_launch()
 	_base_scale = 1.0
 	if is_lightning:
 		_pop_scale = 1.25
@@ -300,6 +363,7 @@ func setup_lunar(world_pos: Vector2, amount: float, is_crit: bool) -> void:
 	_accumulated_amount = amount
 	_is_lightning = false
 	_icd_applied = false
+	_is_max_shock = false
 	_is_lunar = true
 	_is_lunar_crit = is_crit
 
@@ -335,6 +399,8 @@ func setup_lunar(world_pos: Vector2, amount: float, is_crit: bool) -> void:
 	_fade_start = 0.30
 	_start_pos = position
 	_end_pos = _start_pos + Vector2(0.0, -44.0)
+	if is_crit:
+		_init_parabolic_launch()
 	_base_scale = 1.0
 	_pop_scale = 1.30 if is_crit else 1.12
 	_scale_duration = 0.18
@@ -346,7 +412,7 @@ func setup_lunar(world_pos: Vector2, amount: float, is_crit: bool) -> void:
 	set_process(true)
 
 
-func setup_reaction(world_pos: Vector2, text: String, color: Color) -> void:
+func setup_reaction(world_pos: Vector2, text: String, color: Color, is_heavy: bool = false) -> void:
 	var prev_cb := on_finished
 	reset_for_pool()
 	on_finished = prev_cb
@@ -355,8 +421,11 @@ func setup_reaction(world_pos: Vector2, text: String, color: Color) -> void:
 	global_position = world_pos + Vector2(randf_range(-10.0, 10.0), -44.0)
 	z_index = 52
 
+	var display_text: String = str(_REACTION_DISPLAY_MAP.get(text, text))
+	var heavy: bool = is_heavy or _HEAVY_REACTION_TOKENS.has(text) or _HEAVY_REACTION_TOKENS.has(display_text)
+
 	_label.visible = true
-	_label.text = text
+	_label.text = display_text
 	var clamped_color := Color(minf(color.r, 1.0), minf(color.g, 1.0), minf(color.b, 1.0), color.a)
 	_apply_label_style(
 		_StyleKind.REACTION,
@@ -373,6 +442,8 @@ func setup_reaction(world_pos: Vector2, text: String, color: Color) -> void:
 	_fade_start = 0.22
 	_start_pos = position
 	_end_pos = _start_pos + Vector2(0.0, -34.0)
+	if heavy:
+		_init_parabolic_launch()
 	_base_scale = 1.0
 	_pop_scale = 1.20
 	_scale_duration = 0.14
@@ -384,7 +455,7 @@ func setup_reaction(world_pos: Vector2, text: String, color: Color) -> void:
 	set_process(true)
 
 
-func add_coalesced_damage(delta_amount: float, is_lightning: bool = false, icd_applied: bool = false) -> void:
+func add_coalesced_damage(delta_amount: float, is_lightning: bool = false, icd_applied: bool = false, is_max_shock: bool = false) -> void:
 	if not _is_active:
 		return
 	_accumulated_amount += maxf(0.0, delta_amount)
@@ -395,11 +466,16 @@ func add_coalesced_damage(delta_amount: float, is_lightning: bool = false, icd_a
 			_duration = maxf(_duration, 0.68)
 			_fade_start = _duration * 0.35
 			_end_pos = _start_pos + Vector2(0.0, -40.0)
+			if not _use_parabolic:
+				_init_parabolic_launch()
 			style_dirty = true
 		if icd_applied and not _icd_applied:
 			_icd_applied = true
 			if not _is_lightning:
 				style_dirty = true
+		if is_max_shock and not _is_max_shock:
+			_is_max_shock = true
+			style_dirty = true
 		if style_dirty and _label != null and is_instance_valid(_label):
 			_apply_standard_label_style()
 	_refresh_damage_text()

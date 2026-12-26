@@ -3,6 +3,15 @@ extends RefCounted
 
 const MAX_ACTIVE_POPUPS: int = 36
 const POPUP_COALESCE_CELL_SIZE: float = 48.0
+const HEAVY_REACTION_IDS := {
+	"overload": true,
+	"shatter": true,
+	"permafrost_shatter": true,
+	"thermal_melt_burst": true,
+	"melt": true,
+	"shock_overcap": true,
+	"cutter_counter": true,
+}
 
 var _active_popups: Array[DamagePopup] = []
 var _popup_frame_id: int = -1
@@ -110,6 +119,8 @@ func acquire_popup(room: Node2D) -> DamagePopup:
 
 func on_enemy_damaged(room: Node2D, world_pos: Vector2, amount: float, is_lightning: bool, icd_applied: bool) -> void:
 	_reset_popup_frame_cache_if_needed()
+	var is_max_shock: bool = bool(EventBus._next_damage_is_max_shock)
+	EventBus._next_damage_is_max_shock = false
 	var key: int = _make_damage_popup_key(world_pos, false, false)
 	if _frame_dmg_popups.has(key):
 		var existing := _frame_dmg_popups[key] as DamagePopup
@@ -121,12 +132,12 @@ func on_enemy_damaged(room: Node2D, world_pos: Vector2, amount: float, is_lightn
 			and existing.is_inside_tree()
 			and not bool(existing.get_meta("_pool_is_pooled", false))
 		):
-			existing.add_coalesced_damage(amount, is_lightning, icd_applied)
+			existing.add_coalesced_damage(amount, is_lightning, icd_applied, is_max_shock)
 			return
 
 	var popup := acquire_popup(room)
 	if popup != null:
-		popup.setup(world_pos, amount, is_lightning, icd_applied)
+		popup.setup(world_pos, amount, is_lightning, icd_applied, is_max_shock)
 		register_active_popup(room, popup)
 		popup.set_meta("_frame_dmg_key", key)
 		_frame_dmg_popups[key] = popup
@@ -148,7 +159,8 @@ func on_reaction_triggered(room: Node2D, world_pos: Vector2, reaction_id: String
 
 	var popup := acquire_popup(room)
 	if popup != null:
-		popup.setup_reaction(world_pos, display_name, color)
+		var is_heavy := HEAVY_REACTION_IDS.has(reaction_id)
+		popup.setup_reaction(world_pos, display_name, color, is_heavy)
 		register_active_popup(room, popup)
 
 
@@ -176,8 +188,8 @@ func on_lunar_bolt_struck(room: Node2D, world_pos: Vector2, damage: float, is_cr
 		_frame_dmg_popups[key] = popup
 
 
-func spawn_text_popup(room: Node2D, world_pos: Vector2, text: String, color: Color) -> void:
+func spawn_text_popup(room: Node2D, world_pos: Vector2, text: String, color: Color, is_heavy: bool = false) -> void:
 	var popup := acquire_popup(room)
 	if popup != null:
-		popup.setup_reaction(world_pos, text, color)
+		popup.setup_reaction(world_pos, text, color, is_heavy)
 		register_active_popup(room, popup)

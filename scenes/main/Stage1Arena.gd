@@ -15,6 +15,16 @@ const GRID_SHADER: Shader = preload("res://shaders/grid_bg.gdshader")
 const CameraDirectorScript := preload("res://scenes/main/CameraDirector.gd")
 const MAX_ACTIVE_POPUPS: int = 36
 const POPUP_COALESCE_CELL_SIZE: float = 48.0
+const DEFAULT_PULSE_COLOR := Color(0.78, 0.70, 0.54, 1.0)
+const HEAVY_REACTION_IDS := {
+	"overload": true,
+	"shatter": true,
+	"permafrost_shatter": true,
+	"thermal_melt_burst": true,
+	"melt": true,
+	"shock_overcap": true,
+	"cutter_counter": true,
+}
 
 @onready var player: Player = $Player
 @onready var camera: Camera2D = $Camera2D
@@ -24,6 +34,9 @@ var _camera_director := CameraDirectorScript.new()
 var _grid_backdrop: ColorRect = null
 var _grid_material: ShaderMaterial = null
 var _pulse_strength: float = 0.0
+var _tension_level: float = 0.0
+var _boss_p2_pulsed: bool = false
+var _boss_node: Node2D = null
 var _object_pool: ObjectPool = null
 
 var _active_popups: Array[DamagePopup] = []
@@ -35,6 +48,8 @@ var _next_reaction_id_code: int = 1
 
 
 func _ready() -> void:
+	_boss_p2_pulsed = false
+	_boss_node = null
 	player.add_to_group("player")
 	if camera != null:
 		_camera_director.bind(camera, Vector2.ONE, Vector2(ARENA_HALF_W, ARENA_HALF_H), true)
@@ -53,6 +68,10 @@ func _ready() -> void:
 	EventBus.debug_skip_requested.connect(_on_debug_skip_requested)
 	EventBus.loop_triggered.connect(_on_loop_triggered)
 	EventBus.pylon_charged.connect(_on_pylon_charged)
+	EventBus.boss_spawned.connect(_on_boss_spawned)
+	EventBus.boss_health_changed.connect(_on_boss_health_changed)
+	EventBus.shock_overcapped.connect(_on_shock_overcapped)
+	EventBus.phase_overload_triggered.connect(_on_phase_overload_triggered)
 	EventBus.pause_toggled.connect(_on_pause_toggled)
 	EventBus.player_died.connect(_on_player_died)
 	queue_redraw()
@@ -259,6 +278,8 @@ func _acquire_popup() -> DamagePopup:
 
 func _on_enemy_damaged(world_pos: Vector2, amount: float, is_lightning: bool, icd_applied: bool) -> void:
 	_reset_popup_frame_cache_if_needed()
+	var is_max_shock: bool = bool(EventBus._next_damage_is_max_shock)
+	EventBus._next_damage_is_max_shock = false
 	var key: int = _make_damage_popup_key(world_pos, false, false)
 	if _frame_dmg_popups.has(key):
 		var existing := _frame_dmg_popups[key] as DamagePopup
@@ -270,12 +291,12 @@ func _on_enemy_damaged(world_pos: Vector2, amount: float, is_lightning: bool, ic
 			and existing.is_inside_tree()
 			and not bool(existing.get_meta("_pool_is_pooled", false))
 		):
-			existing.add_coalesced_damage(amount, is_lightning, icd_applied)
+			existing.add_coalesced_damage(amount, is_lightning, icd_applied, is_max_shock)
 			return
 
 	var popup := _acquire_popup()
 	if popup != null:
-		popup.setup(world_pos, amount, is_lightning, icd_applied)
+		popup.setup(world_pos, amount, is_lightning, icd_applied, is_max_shock)
 		_register_active_popup(popup)
 		popup.set_meta("_frame_dmg_key", key)
 		_frame_dmg_popups[key] = popup
@@ -297,7 +318,8 @@ func _on_reaction_triggered(world_pos: Vector2, reaction_id: String, display_nam
 
 	var popup := _acquire_popup()
 	if popup != null:
-		popup.setup_reaction(world_pos, display_name, color)
+		var is_heavy := HEAVY_REACTION_IDS.has(reaction_id)
+		popup.setup_reaction(world_pos, display_name, color, is_heavy)
 		_register_active_popup(popup)
 
 
@@ -397,10 +419,12 @@ func _setup_grid_backdrop() -> void:
 	add_child(_grid_backdrop)
 	move_child(_grid_backdrop, 0)
 	_pulse_strength = 0.0
+	_tension_level = 0.0
 	if _grid_material != null:
 		_grid_material.set_shader_parameter("pulse_uv", Vector2(0.5, 0.5))
 		_grid_material.set_shader_parameter("pulse_strength", 0.0)
 		_grid_material.set_shader_parameter("tension_level", 0.0)
+		_grid_material.set_shader_parameter("pulse_color", DEFAULT_PULSE_COLOR)
 
 
 func _world_to_pulse_uv(world_pos: Vector2) -> Vector2:
@@ -410,19 +434,26 @@ func _world_to_pulse_uv(world_pos: Vector2) -> Vector2:
 	)
 
 
-func _trigger_grid_pulse(world_pos: Vector2, strength: float = 1.0) -> void:
+func _trigger_grid_pulse(world_pos: Vector2, strength: float = 1.0, new_tension: float = -1.0, pulse_col: Color = Color(-1, -1, -1, -1)) -> void:
 	_pulse_strength = clampf(strength, 0.0, 1.0)
+	if new_tension >= 0.0:
+		_tension_level = clampf(new_tension, 0.0, 1.0)
 	if _grid_material != null:
 		_grid_material.set_shader_parameter("pulse_uv", _world_to_pulse_uv(world_pos))
 		_grid_material.set_shader_parameter("pulse_strength", _pulse_strength)
+		_grid_material.set_shader_parameter("pulse_color", pulse_col if pulse_col.r >= 0.0 else DEFAULT_PULSE_COLOR)
+		if new_tension >= 0.0:
+			_grid_material.set_shader_parameter("tension_level", _tension_level)
 
 
 func _reset_visual_feedback() -> void:
 	_camera_director.reset()
 	_pulse_strength = 0.0
+	_tension_level = 0.0
 	if _grid_material != null:
 		_grid_material.set_shader_parameter("pulse_strength", 0.0)
 		_grid_material.set_shader_parameter("tension_level", 0.0)
+		_grid_material.set_shader_parameter("pulse_color", DEFAULT_PULSE_COLOR)
 
 
 func _on_loop_triggered(
@@ -441,12 +472,53 @@ func _on_loop_triggered(
 		centroid /= float(polygon.size())
 	elif player != null and is_instance_valid(player):
 		centroid = player.global_position
-	_trigger_grid_pulse(centroid, 1.0)
+	if _grade == "PERFECT":
+		_trigger_grid_pulse(centroid, 1.0, -1.0, Color(0.86, 0.66, 0.98, 1.0))
+	else:
+		_trigger_grid_pulse(centroid, 1.0)
 
 
 func _on_pylon_charged(pylon: Node, _charges: int, _max_charges: int, is_ultimate: bool) -> void:
 	if is_ultimate and pylon is Node2D and is_instance_valid(pylon):
-		_trigger_grid_pulse((pylon as Node2D).global_position, 1.0)
+		var elem_col := ElementalComponent.get_element_color(int(pylon.get("element"))) if ("element" in pylon) else DEFAULT_PULSE_COLOR
+		_trigger_grid_pulse((pylon as Node2D).global_position, 1.0, -1.0, elem_col)
+
+
+func _on_boss_spawned(boss: Node, _display_name: String, _max_hp: float) -> void:
+	_boss_p2_pulsed = false
+	_boss_node = boss as Node2D if (boss is Node2D and is_instance_valid(boss)) else null
+	var pos := _boss_node.global_position if _boss_node != null else Vector2.ZERO
+	_trigger_grid_pulse(pos, 1.0, 0.55)
+
+
+func _on_boss_health_changed(current: float, maximum: float, _shield_element: int) -> void:
+	if current > 0.0 and maximum > 0.0 and current <= maximum * 0.5 and not _boss_p2_pulsed:
+		_boss_p2_pulsed = true
+		var boss_pos := Vector2.ZERO
+		if _boss_node != null and is_instance_valid(_boss_node):
+			boss_pos = _boss_node.global_position
+		else:
+			var tree := get_tree()
+			if tree != null:
+				for n in tree.get_nodes_in_group("enemies"):
+					if n is Node2D and is_instance_valid(n) and n.get("is_boss") == true:
+						boss_pos = (n as Node2D).global_position
+						break
+		_trigger_grid_pulse(boss_pos, 1.0, 0.95, Color(0.92, 0.28, 0.46, 1.0))
+
+
+func _on_shock_overcapped(world_pos: Vector2, _enemy_node: Node) -> void:
+	var popup := _acquire_popup()
+	if popup != null:
+		popup.setup_reaction(world_pos + Vector2(0.0, -16.0), "感抗击穿!", Color(1.0, 0.84, 0.38, 1.0), true)
+		_register_active_popup(popup)
+
+
+func _on_phase_overload_triggered(world_pos: Vector2, _dir: Vector2) -> void:
+	var popup := _acquire_popup()
+	if popup != null:
+		popup.setup_reaction(world_pos + Vector2(0.0, -24.0), "相位过载!", Color(0.55, 0.95, 1.0, 1.0), false)
+		_register_active_popup(popup)
 
 
 func _draw() -> void:
