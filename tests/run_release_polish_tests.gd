@@ -1273,6 +1273,35 @@ func _test_r5_shake_and_keybind_customization() -> void:
 	_assert_approx(cam.offset.length(), 0.0, 0.001, "R5-Shake: 震屏强度 0%% 时相机偏移严格归零")
 	gm.call("set_screen_shake_scale", 1.0)
 
+	# 1b. 火桩爆炸镜头拉近控制在轻幅 <= 1.08x，且关闭 cinematic_zoom_enabled 时完全锁定 1.0x 视野
+	var eb := _eb()
+	var pyro_zoom_rec := {"zoom": 0.0}
+	var on_pyro_cin := func(_p: Vector2, z: float, _ts: float, _d: float, _pr: int, _c: Color, label: String) -> void:
+		if label == "核爆超载":
+			pyro_zoom_rec["zoom"] = z
+	eb.connect("cinematic_closeup_started", on_pyro_cin)
+	gm.call("_clear_impact_and_cinematic", true)
+	var pyro_p := (load(PYLON_SCENE_PATH) as PackedScene).instantiate() as Node2D
+	pyro_p.call("setup", ELEM["PYRO"], true)
+	host.add_child(pyro_p)
+	await _step_frames(1)
+	pyro_p.call("_trigger_ultimate_and_reset")
+	eb.disconnect("cinematic_closeup_started", on_pyro_cin)
+	_assert(
+		float(pyro_zoom_rec["zoom"]) >= 1.02 and float(pyro_zoom_rec["zoom"]) <= 1.08,
+		"R5-Closeup: 火桩核爆镜头拉近收窄至克制轻幅 <=1.08x (got=%.3f)" % float(pyro_zoom_rec["zoom"])
+	)
+	pyro_p.queue_free()
+	gm.call("_clear_impact_and_cinematic", true)
+
+	director.reset()
+	gm.call("set_cinematic_zoom_enabled", false)
+	director.on_cinematic_closeup(Vector2(200.0, 0.0), 1.24, 0.40)
+	director.on_impact_hitstop(Vector2.ZERO, 3, Vector2.RIGHT)
+	director.update(0.02, Vector2.ZERO, true)
+	_assert_approx(float(director.get_effective_zoom_mult()), 1.0, 0.001, "R5-Closeup: 关闭爆发镜头拉近后缩放严格保持 1.0x")
+	gm.call("set_cinematic_zoom_enabled", true)
+
 	# 2. 自定义按键：主键/副键改键、保留键拒绝、冲突处理与清空副键
 	gm.call("reset_keybinds_to_defaults")
 	var ev_esc := InputEventKey.new()
