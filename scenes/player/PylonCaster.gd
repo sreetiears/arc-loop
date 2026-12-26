@@ -23,6 +23,18 @@ var _depleted_sfx_cd: float = 0.0
 
 func _ready() -> void:
 	EventBus.pylon_element_changed.emit(get_current_element())
+	EventBus.pause_toggled.connect(_on_pause_toggled)
+	EventBus.game_state_changed.connect(_on_game_state_changed)
+
+
+func _on_pause_toggled(paused: bool) -> void:
+	if paused:
+		_cast_buffer_timer = 0.0
+
+
+func _on_game_state_changed(new_state: int) -> void:
+	if GameManager != null and new_state != GameManager.GameState.PLAYING:
+		_cast_buffer_timer = 0.0
 
 
 func _physics_process(delta: float) -> void:

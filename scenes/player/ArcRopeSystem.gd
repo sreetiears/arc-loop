@@ -51,6 +51,7 @@ var _last_cut_pos: Vector2 = Vector2.ZERO
 var _cut_fx_timer: float = 0.0
 var _wait_rope_release: bool = false
 var _pair_preview_pylons: Array[ElementalPylon] = []
+var _cached_rope_length: float = 0.0
 
 const MAX_LOCAL_ZAPS: int = 10
 const HIT_NODE_PULSE_TTL: float = 0.14
@@ -266,6 +267,10 @@ func get_effective_max_gap_arc_ratio() -> float:
 	return max_gap_arc_ratio
 
 
+func get_cached_rope_length() -> float:
+	return _cached_rope_length
+
+
 func get_closure_progress() -> float:
 	if not _preview_active:
 		return 0.0
@@ -305,6 +310,7 @@ func _start_rope() -> void:
 	trail_points.clear()
 	_visited_pylons.clear()
 	_preview_start_idx = -1
+	_cached_rope_length = 0.0
 	_pending_has_closure_gap = false
 	_pending_closure_gap_from = Vector2.ZERO
 	_pending_closure_gap_to = Vector2.ZERO
@@ -329,6 +335,7 @@ func clear_rope() -> void:
 	_sync_vfx_fractal_budget(0)
 	_preview_active = false
 	_preview_start_idx = -1
+	_cached_rope_length = 0.0
 	_pending_has_closure_gap = false
 	_pending_closure_gap_from = Vector2.ZERO
 	_pending_closure_gap_to = Vector2.ZERO
@@ -374,6 +381,7 @@ func _trim_excess_rope_length() -> void:
 		var seg_len := trail_points[0].distance_to(trail_points[1])
 		trail_points.remove_at(0)
 		total_len -= seg_len
+	_cached_rope_length = maxf(0.0, total_len)
 
 
 func _rebuild_arc_nodes() -> void:
@@ -488,13 +496,24 @@ func _try_release_quasi_closure() -> bool:
 	var quasi_poly := PackedVector2Array()
 	for j in range(_preview_start_idx, trail_points.size()):
 		quasi_poly.append(trail_points[j])
+	var gap_from := _preview_from
+	var gap_dist := maxf(0.0, _last_min_gap)
+	var owner_player := get_parent() as Node2D
+	if owner_player != null and is_instance_valid(owner_player):
+		var live_pos := owner_player.global_position
+		if live_pos.distance_squared_to(trail_points[trail_points.size() - 1]) > 4.0:
+			var live_gap := live_pos.distance_to(_preview_to)
+			if live_gap <= gap_dist + 4.0:
+				quasi_poly.append(live_pos)
+				gap_from = live_pos
+				gap_dist = live_gap
 	var area := ArcRopeGeometryScript.calc_polygon_area(quasi_poly)
 	if area < min_loop_area:
 		return false
-	_pending_has_closure_gap = (_preview_from.distance_to(_preview_to) > 1.0)
-	_pending_closure_gap_from = _preview_from
+	_pending_has_closure_gap = (gap_from.distance_to(_preview_to) > 1.0)
+	_pending_closure_gap_from = gap_from
 	_pending_closure_gap_to = _preview_to
-	_trigger_loop_with_polygon(quasi_poly, maxf(0.0, _last_min_gap), area)
+	_trigger_loop_with_polygon(quasi_poly, gap_dist, area)
 	return true
 
 
@@ -510,6 +529,7 @@ func _reset_trail_after_closure(anchor_pos: Vector2) -> void:
 	trail_points.append(anchor_pos)
 	_preview_active = false
 	_preview_start_idx = -1
+	_cached_rope_length = 0.0
 	_pending_has_closure_gap = false
 	_pending_closure_gap_from = Vector2.ZERO
 	_pending_closure_gap_to = Vector2.ZERO

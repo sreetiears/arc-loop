@@ -191,8 +191,9 @@ func _process(delta: float) -> void:
 	var unscaled_delta := delta / maxf(0.05, Engine.time_scale)
 	if _depleted_sfx_cd > 0.0:
 		_depleted_sfx_cd = maxf(0.0, _depleted_sfx_cd - unscaled_delta)
-	if _wind_buffer_timer > 0.0:
-		_wind_buffer_timer = maxf(0.0, _wind_buffer_timer - unscaled_delta)
+	var in_hitstop := GameManager != null and GameManager.has_method("is_hitstop_active") and bool(GameManager.call("is_hitstop_active"))
+	if _wind_buffer_timer > 0.0 and not in_hitstop:
+		_wind_buffer_timer = maxf(0.0, _wind_buffer_timer - delta)
 
 	_sync_charges()
 	_poll_wind_input()
@@ -238,6 +239,9 @@ func _process(delta: float) -> void:
 				var step := aim_rotate_speed * unscaled_delta
 				var new_angle := target_angle if absf(diff) <= step else cur_angle + signf(diff) * step
 				_aim_dir = Vector2.from_angle(new_angle)
+				var owner_player := get_parent()
+				if owner_player != null and is_instance_valid(owner_player) and "_facing_dir" in owner_player:
+					owner_player.set("_facing_dir", _aim_dir)
 			queue_redraw()
 
 

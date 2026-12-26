@@ -20,8 +20,8 @@ const GRAZE_RADIUS: float = 24.0
 const OVERLOAD_HASTE_DURATION: float = 1.5
 const OVERLOAD_HASTE_MULT: float = 1.18
 const CAPE_NODE_COUNT: int = 4
-const CAPE_SEG_LENGTH: float = 8.0
-const CAPE_SEG_WIDTHS: Array[float] = [11.6, 9.2, 6.4, 3.8]
+const CAPE_SEG_LENGTH: float = 7.5
+const CAPE_HALF_WIDTHS: Array[float] = [6.8, 5.4, 3.8, 1.5]
 const OVERHEAT_PUFF_SLOTS: int = 3
 
 
@@ -30,6 +30,13 @@ class BodyVisualNode extends Node2D:
 		var p := get_parent()
 		if p != null and p.has_method("_draw_body"):
 			p.call("_draw_body", self)
+
+
+class CapeVisualNode extends Node2D:
+	func _draw() -> void:
+		var p := get_parent()
+		if p != null and p.has_method("_draw_cape"):
+			p.call("_draw_cape", self)
 
 
 var current_health: float = 100.0
@@ -50,6 +57,7 @@ var is_invulnerable: bool = false
 var _dash_overload_triggered: bool = false
 var _overload_haste_timer: float = 0.0
 var _body_visual: Node2D = null
+var _cape_visual: Node2D = null
 var _hit_flash_mat: ShaderMaterial = null
 var _visual_scale: Vector2 = Vector2.ONE
 var _visual_stretch_rot: float = 0.0
@@ -57,6 +65,8 @@ var _move_breath_phase: float = 0.0
 var _cape_nodes: Array[Vector2] = []
 var _cape_flutter_phase: float = 0.0
 var _cape_local_scratch: PackedVector2Array = PackedVector2Array()
+var _cape_poly_scratch: PackedVector2Array = PackedVector2Array()
+var _cape_outline_scratch: PackedVector2Array = PackedVector2Array()
 var _spine_ring_active: bool = false
 var _spine_ring_angle: float = 0.0
 var _spine_ring_fill: float = 0.0
@@ -92,6 +102,8 @@ func _ready() -> void:
 
 func _init_visual_buffers() -> void:
 	_cape_local_scratch.resize(CAPE_NODE_COUNT)
+	_cape_poly_scratch.resize(CAPE_NODE_COUNT * 2)
+	_cape_outline_scratch.resize(CAPE_NODE_COUNT * 2 + 1)
 	_reset_cape_nodes()
 	_overheat_puffs.clear()
 	for i in range(OVERHEAT_PUFF_SLOTS):
@@ -114,6 +126,18 @@ func _reset_cape_nodes() -> void:
 
 
 func _ensure_body_visual() -> void:
+	if _cape_visual == null or not is_instance_valid(_cape_visual):
+		_cape_visual = get_node_or_null("CapeVisual") as Node2D
+	if _cape_visual == null:
+		_cape_visual = CapeVisualNode.new()
+		_cape_visual.name = "CapeVisual"
+		_cape_visual.show_behind_parent = true
+		_cape_visual.z_index = -1
+		add_child(_cape_visual)
+	else:
+		_cape_visual.show_behind_parent = true
+		_cape_visual.z_index = -1
+
 	if _body_visual == null or not is_instance_valid(_body_visual):
 		_body_visual = get_node_or_null("BodyVisual") as Node2D
 	if _body_visual == null:
@@ -330,10 +354,11 @@ func _physics_process(delta: float) -> void:
 		queue_redraw()
 		return
 
+	var prev_dash_pos := global_position
+	var check_graze_after_move := false
 	var eff_move_speed := move_speed * (OVERLOAD_HASTE_MULT if _overload_haste_timer > 0.0 else 1.0)
 	if _dash_timer > 0.0:
-		if is_invulnerable and not _dash_overload_triggered:
-			_check_phase_overload_graze()
+		check_graze_after_move = is_invulnerable and not _dash_overload_triggered
 		_dash_timer -= delta
 		velocity = _dash_dir * dash_speed
 		if _dash_timer <= 0.0:
@@ -360,10 +385,14 @@ func _physics_process(delta: float) -> void:
 				var cur_spd := _move_vel.length()
 				var cur_dir := _move_vel / cur_spd
 				var angle_diff := wrapf(d_target.angle() - cur_dir.angle(), -PI, PI)
-				var max_turn := turn_smooth_speed * delta
-				var new_dir := d_target if absf(angle_diff) <= max_turn else Vector2.from_angle(cur_dir.angle() + signf(angle_diff) * max_turn)
-				var next_spd := move_toward(cur_spd, eff_move_speed, accel_step)
-				_move_vel = new_dir * next_spd
+				if absf(angle_diff) > deg_to_rad(115.0):
+					var rev_step := (eff_move_speed / maxf(0.001, move_decel_time)) * 2.0 * delta
+					_move_vel = _move_vel.move_toward(d_target * eff_move_speed, rev_step)
+				else:
+					var max_turn := turn_smooth_speed * delta
+					var new_dir := d_target if absf(angle_diff) <= max_turn else Vector2.from_angle(cur_dir.angle() + signf(angle_diff) * max_turn)
+					var next_spd := move_toward(cur_spd, eff_move_speed, accel_step)
+					_move_vel = new_dir * next_spd
 			else:
 				_move_vel = d_target * minf(eff_move_speed, accel_step)
 		else:
@@ -372,6 +401,8 @@ func _physics_process(delta: float) -> void:
 		velocity = _move_vel + _knockback_vel
 
 	move_and_slide()
+	if check_graze_after_move and not _dash_overload_triggered:
+		_check_phase_overload_graze(prev_dash_pos, global_position)
 	_update_cape_and_spine_fx(delta)
 
 	var final_scale := _visual_scale
@@ -399,7 +430,9 @@ func _start_dash(dir: Vector2) -> void:
 	EventBus.player_dashed.emit(global_position, _dash_dir)
 
 
-func _check_phase_overload_graze() -> void:
+func _check_phase_overload_graze(seg_a: Vector2 = global_position, seg_b: Vector2 = global_position) -> void:
+	var seg_mid := (seg_a + seg_b) * 0.5
+	var seg_half_len := seg_a.distance_to(seg_b) * 0.5
 	var tree := get_tree()
 	if tree != null:
 		for node in tree.get_nodes_in_group("enemy_projectiles"):
@@ -412,14 +445,15 @@ func _check_phase_overload_graze() -> void:
 				continue
 			var proj_r := maxf(0.0, float(node.get("hit_radius")))
 			var thresh := GRAZE_RADIUS + proj_r
-			if global_position.distance_squared_to(proj.global_position) <= thresh * thresh:
+			var closest := Geometry2D.get_closest_point_to_segment(proj.global_position, seg_a, seg_b)
+			if closest.distance_squared_to(proj.global_position) <= thresh * thresh:
 				_trigger_phase_overload()
 				return
 
 	if EnemySpatialGrid != null:
-		var query_r := GRAZE_RADIUS + EnemySpatialGrid.get_max_hit_radius()
+		var query_r := GRAZE_RADIUS + seg_half_len + EnemySpatialGrid.get_max_hit_radius()
 		var query_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer()
-		var count: int = EnemySpatialGrid.query_radius_into(global_position, query_r, query_buf)
+		var count: int = EnemySpatialGrid.query_radius_into(seg_mid, query_r, query_buf)
 		var grazed := false
 		for i in range(count):
 			var enemy := query_buf[i]
@@ -431,7 +465,8 @@ func _check_phase_overload_graze() -> void:
 				continue
 			var e_r := maxf(0.0, float(enemy.get("hit_radius")))
 			var thresh := GRAZE_RADIUS + e_r
-			if global_position.distance_squared_to(enemy.global_position) <= thresh * thresh:
+			var closest := Geometry2D.get_closest_point_to_segment(enemy.global_position, seg_a, seg_b)
+			if closest.distance_squared_to(enemy.global_position) <= thresh * thresh:
 				grazed = true
 				break
 		EnemySpatialGrid.release_query_buffer(query_buf)
@@ -467,7 +502,10 @@ func _update_cape_and_spine_fx(delta: float) -> void:
 		_reset_cape_nodes()
 	else:
 		_cape_nodes[0] = anchor
-		_cape_flutter_phase = wrapf(_cape_flutter_phase + delta * (11.0 if velocity.length_squared() > 400.0 else 4.2), 0.0, TAU)
+		var moving := velocity.length_squared() > 400.0
+		var back_bias := clampf(delta * (5.2 if moving else 12.0), 0.0, 1.0)
+		var facing_side := Vector2(-_facing_dir.y, _facing_dir.x)
+		_cape_flutter_phase = wrapf(_cape_flutter_phase + delta * (11.0 if moving else 4.2), 0.0, TAU)
 		for i in range(1, CAPE_NODE_COUNT):
 			var prev := _cape_nodes[i - 1]
 			var cur := _cape_nodes[i]
@@ -476,14 +514,23 @@ func _update_cape_and_spine_fx(delta: float) -> void:
 				seg_dir = back_dir
 			else:
 				seg_dir = seg_dir.normalized()
+			if seg_dir.dot(_facing_dir) > 0.12:
+				var side_sign := 1.0 if seg_dir.dot(facing_side) >= 0.0 else -1.0
+				var wrap_dir := (back_dir + facing_side * (side_sign * 0.60)).normalized()
+				seg_dir = seg_dir.lerp(wrap_dir, clampf(delta * 18.0, 0.0, 1.0)).normalized()
+			else:
+				seg_dir = seg_dir.lerp(back_dir, back_bias).normalized()
 			var perp := Vector2(-seg_dir.y, seg_dir.x)
-			var flutter := perp * (sin(_cape_flutter_phase - float(i) * 1.1) * (1.2 + float(i) * 0.45) * delta * 12.0)
+			var flutter_amp := (1.35 + float(i) * 0.45) if moving else (0.55 + float(i) * 0.18)
+			var flutter := perp * (sin(_cape_flutter_phase - float(i) * 1.1) * flutter_amp * delta * 12.0)
 			var target := prev + seg_dir * CAPE_SEG_LENGTH + flutter
 			cur = cur.lerp(target, 1.0 - exp(-22.0 * delta))
 			var diff := cur - prev
 			if diff.length_squared() > 0.0001:
 				cur = prev + diff.normalized() * CAPE_SEG_LENGTH
 			_cape_nodes[i] = cur
+	if _cape_visual != null and is_instance_valid(_cape_visual):
+		_cape_visual.queue_redraw()
 
 	if _cached_rope == null or not is_instance_valid(_cached_rope):
 		_cached_rope = get_node_or_null("ArcRopeSystem")
@@ -494,14 +541,10 @@ func _update_cape_and_spine_fx(delta: float) -> void:
 	if emitting:
 		_spine_ring_active = true
 		var fill := 0.0
-		var trail: Variant = rope.get("trail_points")
-		if trail is Array and (trail as Array).size() >= 2:
-			var arr := trail as Array
-			var total_len := 0.0
-			for j in range(arr.size() - 1):
-				total_len += (arr[j] as Vector2).distance_to(arr[j + 1] as Vector2)
+		if rope.has_method("get_cached_rope_length"):
+			var cached_len := float(rope.call("get_cached_rope_length"))
 			var max_len := float(rope.call("get_effective_max_rope_length")) if rope.has_method("get_effective_max_rope_length") else 1200.0
-			fill = clampf(total_len / maxf(1.0, max_len), 0.0, 1.0)
+			fill = clampf(cached_len / maxf(1.0, max_len), 0.0, 1.0)
 		else:
 			var nodes_var: Variant = rope.get("arc_nodes")
 			if nodes_var is Array:
@@ -544,6 +587,55 @@ func _update_cape_and_spine_fx(delta: float) -> void:
 					puff["offset"] = off + Vector2(float(puff["drift_x"]) * delta, -28.0 * delta)
 
 
+func _draw_cape(canvas: Node2D) -> void:
+	if not is_inside_tree() or not canvas.is_inside_tree() or _cape_nodes.size() != CAPE_NODE_COUNT:
+		return
+	var a := 0.65 if (_hit_invuln_timer > 0.0 and int(_hit_invuln_timer * 18.0) % 2 == 0) else 1.0
+	if is_effectively_invulnerable() and _hit_invuln_timer <= 0.0:
+		a = 0.92
+	var ink_col := Color(0.07, 0.06, 0.09, a)
+	var cape_col := Color(0.46, 0.72, 0.88, a) if (is_effectively_invulnerable() and _hit_invuln_timer <= 0.0) else Color(0.22, 0.42, 0.66, a)
+	var cape_hi := Color(0.32, 0.56, 0.78, a * 0.78)
+	var gold_hem := Color(0.86, 0.70, 0.36, a * 0.92)
+
+	if _cape_local_scratch.size() != CAPE_NODE_COUNT:
+		_cape_local_scratch.resize(CAPE_NODE_COUNT)
+	if _cape_poly_scratch.size() != CAPE_NODE_COUNT * 2:
+		_cape_poly_scratch.resize(CAPE_NODE_COUNT * 2)
+	if _cape_outline_scratch.size() != CAPE_NODE_COUNT * 2 + 1:
+		_cape_outline_scratch.resize(CAPE_NODE_COUNT * 2 + 1)
+
+	for i in range(CAPE_NODE_COUNT):
+		_cape_local_scratch[i] = canvas.to_local(_cape_nodes[i])
+
+	var back_fallback := -_facing_dir.normalized() if _facing_dir.length_squared() > 0.001 else Vector2.LEFT
+	for i in range(CAPE_NODE_COUNT):
+		var tangent := Vector2.ZERO
+		if i == 0:
+			tangent = _cape_local_scratch[1] - _cape_local_scratch[0]
+		elif i == CAPE_NODE_COUNT - 1:
+			tangent = _cape_local_scratch[i] - _cape_local_scratch[i - 1]
+		else:
+			tangent = _cape_local_scratch[i + 1] - _cape_local_scratch[i - 1]
+		var dir := tangent.normalized() if tangent.length_squared() > 0.0001 else back_fallback
+		var perp := Vector2(-dir.y, dir.x)
+		var hw := CAPE_HALF_WIDTHS[i]
+		_cape_poly_scratch[i] = _cape_local_scratch[i] + perp * hw
+		_cape_poly_scratch[CAPE_NODE_COUNT * 2 - 1 - i] = _cape_local_scratch[i] - perp * hw
+
+	for i in range(CAPE_NODE_COUNT * 2):
+		_cape_outline_scratch[i] = _cape_poly_scratch[i]
+	_cape_outline_scratch[CAPE_NODE_COUNT * 2] = _cape_poly_scratch[0]
+
+	canvas.draw_colored_polygon(_cape_poly_scratch, cape_col)
+	canvas.draw_polyline(_cape_local_scratch, cape_hi, 2.0, true)
+	# 尾端古铜金滚边装饰
+	var tail_l := _cape_poly_scratch[CAPE_NODE_COUNT - 2].lerp(_cape_poly_scratch[CAPE_NODE_COUNT - 1], 0.55)
+	var tail_r := _cape_poly_scratch[CAPE_NODE_COUNT + 1].lerp(_cape_poly_scratch[CAPE_NODE_COUNT], 0.55)
+	canvas.draw_line(tail_l, tail_r, gold_hem, 1.8, true)
+	canvas.draw_polyline(_cape_outline_scratch, ink_col, 2.2, true)
+
+
 func _draw_body(canvas: Node2D = self) -> void:
 	var comp_rot := -canvas.rotation
 	# 1. 椭圆落地投影（alpha=0.36 < 0.45，受击闪白掩码会自动忽略）
@@ -551,7 +643,7 @@ func _draw_body(canvas: Node2D = self) -> void:
 	canvas.draw_circle(Vector2.ZERO, 13.0, Color(0.03, 0.02, 0.04, 0.36))
 	canvas.draw_set_transform(Vector2.ZERO)
 
-	# 2. 俯视角地牢小骑士 / 奥术旅者（深墨描边 + 动态短披风 + 圆润斗篷 + 古铜肩饰 + 面罩双眼 + 方向三角）
+	# 2. 俯视角地牢小骑士 / 奥术旅者（深墨描边 + 圆润斗篷 + 古铜肩饰 + 面罩双眼 + 方向三角）
 	var local_facing := _facing_dir.rotated(comp_rot)
 	var angle := local_facing.angle()
 	var a := 0.65 if (_hit_invuln_timer > 0.0 and int(_hit_invuln_timer * 18.0) % 2 == 0) else 1.0
@@ -561,24 +653,6 @@ func _draw_body(canvas: Node2D = self) -> void:
 	var cloak_col := Color(0.70, 0.86, 0.96, a) if (is_effectively_invulnerable() and _hit_invuln_timer <= 0.0) else Color(0.30, 0.56, 0.80, a)
 	var hood_hi := Color(0.45, 0.70, 0.90, a)
 	var gold_col := Color(0.88, 0.72, 0.36, a)
-
-	# 1.5 动态 4 点深墨描边短披风（位于落地阴影之后、斗篷圆身之前）
-	if is_inside_tree() and canvas.is_inside_tree() and _cape_nodes.size() == CAPE_NODE_COUNT:
-		if _cape_local_scratch.size() != CAPE_NODE_COUNT:
-			_cape_local_scratch.resize(CAPE_NODE_COUNT)
-		for i in range(CAPE_NODE_COUNT):
-			_cape_local_scratch[i] = canvas.to_local(_cape_nodes[i])
-		var cape_col := Color(0.24, 0.44, 0.68, a)
-		# Pass 1: 统一深墨外轮廓包壳
-		for i in range(CAPE_NODE_COUNT - 1):
-			var w_ink := CAPE_SEG_WIDTHS[i] + 4.4
-			canvas.draw_line(_cape_local_scratch[i], _cape_local_scratch[i + 1], ink_col, w_ink, true)
-			canvas.draw_circle(_cape_local_scratch[i + 1], (CAPE_SEG_WIDTHS[i + 1] + 4.4) * 0.5, ink_col)
-		# Pass 2: 哑光斗篷内芯填充
-		for i in range(CAPE_NODE_COUNT - 1):
-			var w_fill := CAPE_SEG_WIDTHS[i]
-			canvas.draw_line(_cape_local_scratch[i], _cape_local_scratch[i + 1], cape_col, w_fill, true)
-			canvas.draw_circle(_cape_local_scratch[i + 1], CAPE_SEG_WIDTHS[i + 1] * 0.5, cape_col)
 
 	# 斗篷主体圆身与深墨描边
 	canvas.draw_circle(Vector2.ZERO, 13.0, cloak_col)
@@ -614,20 +688,21 @@ func _draw_body(canvas: Node2D = self) -> void:
 
 
 func _draw() -> void:
-	# 拖线时背脊旋转奥术导电环（随线长占比由亮青渐变为琥珀金 + 深墨外框）
+	# 拖线时后领/雷绳接出点旋转奥术导电环（随线长占比由亮青渐变为琥珀金 + 深墨外框，不压盖头盔）
 	if _spine_ring_active:
-		var spine_pos := -_facing_dir * 4.5
+		var spine_pos := -_facing_dir * 11.5
 		var ring_col := Color(0.45, 0.92, 1.0, 0.92).lerp(Color(0.98, 0.72, 0.24, 0.96), _spine_ring_fill)
 		var ring_ink := Color(0.07, 0.06, 0.09, 0.94)
-		draw_arc(spine_pos, 8.0, 0.0, TAU, 20, ring_ink, 2.8)
-		draw_arc(spine_pos, 8.0, _spine_ring_angle, _spine_ring_angle + PI * 0.65, 10, ring_col, 1.8)
-		draw_arc(spine_pos, 8.0, _spine_ring_angle + PI, _spine_ring_angle + PI * 1.65, 10, ring_col, 1.8)
-		var n0 := spine_pos + Vector2.from_angle(_spine_ring_angle) * 8.0
-		var n1 := spine_pos + Vector2.from_angle(_spine_ring_angle + PI) * 8.0
-		draw_circle(n0, 2.2, ring_ink)
-		draw_circle(n0, 1.3, ring_col)
-		draw_circle(n1, 2.2, ring_ink)
-		draw_circle(n1, 1.3, ring_col)
+		var ring_r := 6.2
+		draw_arc(spine_pos, ring_r, 0.0, TAU, 20, ring_ink, 2.8)
+		draw_arc(spine_pos, ring_r, _spine_ring_angle, _spine_ring_angle + PI * 0.65, 10, ring_col, 1.8)
+		draw_arc(spine_pos, ring_r, _spine_ring_angle + PI, _spine_ring_angle + PI * 1.65, 10, ring_col, 1.8)
+		var n0 := spine_pos + Vector2.from_angle(_spine_ring_angle) * ring_r
+		var n1 := spine_pos + Vector2.from_angle(_spine_ring_angle + PI) * ring_r
+		draw_circle(n0, 2.0, ring_ink)
+		draw_circle(n0, 1.2, ring_col)
+		draw_circle(n1, 2.0, ring_ink)
+		draw_circle(n1, 1.2, ring_col)
 
 	# 断线过热 3 槽位哑光灰黑短路小烟泡（深墨外框）
 	for puff in _overheat_puffs:

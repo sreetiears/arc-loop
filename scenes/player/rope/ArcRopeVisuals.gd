@@ -154,9 +154,13 @@ static func draw_rope_effects(rope: Node2D) -> void:
 				zap_pts[4] = b
 				rope.draw_polyline(zap_pts, zap_col, 1.4, true)
 
-	# 3. 绘制准闭合张力预告虚线与收缩磁吸靶点环
+	# 3. 绘制准闭合张力预告虚线与收缩磁吸靶点环（起点实时锚定玩家位置，消除 18px 滞后脱节）
 	if bool(rope._preview_active):
 		var preview_from: Vector2 = rope._preview_from
+		if bool(rope.is_emitting) and rope.get_parent() is Node2D:
+			var p_node := rope.get_parent() as Node2D
+			if is_instance_valid(p_node):
+				preview_from = p_node.global_position
 		var preview_to: Vector2 = rope._preview_to
 		var closure_progress := float(rope.get_closure_progress())
 		var dash_spacing := lerpf(12.0, 4.5, closure_progress)
