@@ -72,6 +72,9 @@ var _spine_ring_angle: float = 0.0
 var _spine_ring_fill: float = 0.0
 var _overheat_puffs: Array[Dictionary] = []
 var _cached_rope: Node = null
+var _loaded_pylon_element: int = ElementalComponent.Element.PYRO
+var _elem_fx_time: float = 0.0
+var _elem_switch_pulse: float = 0.0
 
 
 func _ready() -> void:
@@ -98,6 +101,75 @@ func _ready() -> void:
 		current_health = clampf(GameManager.run_player_hp, 1.0, max_health)
 	_sync_run_hp_if_dungeon()
 	EventBus.player_health_changed.emit(current_health, max_health)
+	var caster := get_node_or_null("PylonCaster")
+	if caster != null and caster.has_method("get_current_element"):
+		_loaded_pylon_element = int(caster.call("get_current_element"))
+	if EventBus != null and not EventBus.pylon_element_changed.is_connected(_on_pylon_element_changed):
+		EventBus.pylon_element_changed.connect(_on_pylon_element_changed)
+
+
+func _on_pylon_element_changed(element: int) -> void:
+	if _loaded_pylon_element != element:
+		_loaded_pylon_element = element
+		_elem_switch_pulse = 1.0
+		if _body_visual != null and is_instance_valid(_body_visual):
+			_body_visual.queue_redraw()
+		if _cape_visual != null and is_instance_valid(_cape_visual):
+			_cape_visual.queue_redraw()
+		queue_redraw()
+
+
+func get_loaded_pylon_element() -> int:
+	return _loaded_pylon_element
+
+
+func _get_loaded_element_palette(elem: int) -> Dictionary:
+	match elem:
+		ElementalComponent.Element.PYRO:
+			return {
+				"cloak": Color(0.80, 0.28, 0.18, 1.0),
+				"hood_hi": Color(0.96, 0.50, 0.28, 1.0),
+				"cape": Color(0.62, 0.19, 0.14, 1.0),
+				"cape_hi": Color(0.86, 0.36, 0.22, 1.0),
+				"accent": Color(1.0, 0.62, 0.24, 1.0),
+				"eye": Color(1.0, 0.93, 0.68, 1.0),
+			}
+		ElementalComponent.Element.HYDRO:
+			return {
+				"cloak": Color(0.18, 0.44, 0.80, 1.0),
+				"hood_hi": Color(0.32, 0.64, 0.96, 1.0),
+				"cape": Color(0.13, 0.31, 0.62, 1.0),
+				"cape_hi": Color(0.26, 0.54, 0.86, 1.0),
+				"accent": Color(0.34, 0.78, 1.0, 1.0),
+				"eye": Color(0.84, 0.96, 1.0, 1.0),
+			}
+		ElementalComponent.Element.CRYO:
+			return {
+				"cloak": Color(0.66, 0.86, 0.95, 1.0),
+				"hood_hi": Color(0.88, 0.97, 1.0, 1.0),
+				"cape": Color(0.48, 0.72, 0.86, 1.0),
+				"cape_hi": Color(0.76, 0.93, 0.99, 1.0),
+				"accent": Color(0.82, 0.97, 1.0, 1.0),
+				"eye": Color(0.96, 0.99, 1.0, 1.0),
+			}
+		ElementalComponent.Element.DENDRO:
+			return {
+				"cloak": Color(0.24, 0.62, 0.32, 1.0),
+				"hood_hi": Color(0.44, 0.82, 0.46, 1.0),
+				"cape": Color(0.18, 0.48, 0.24, 1.0),
+				"cape_hi": Color(0.34, 0.70, 0.36, 1.0),
+				"accent": Color(0.56, 0.92, 0.42, 1.0),
+				"eye": Color(0.92, 0.99, 0.76, 1.0),
+			}
+		_:
+			return {
+				"cloak": Color(0.30, 0.56, 0.80, 1.0),
+				"hood_hi": Color(0.45, 0.70, 0.90, 1.0),
+				"cape": Color(0.22, 0.42, 0.66, 1.0),
+				"cape_hi": Color(0.32, 0.56, 0.78, 1.0),
+				"accent": Color(0.88, 0.72, 0.36, 1.0),
+				"eye": Color(0.96, 0.93, 0.84, 1.0),
+			}
 
 
 func _init_visual_buffers() -> void:
@@ -280,6 +352,9 @@ func _physics_process(delta: float) -> void:
 		_hit_flash_timer = maxf(0.0, _hit_flash_timer - delta)
 	if _overload_haste_timer > 0.0:
 		_overload_haste_timer = maxf(0.0, _overload_haste_timer - delta)
+	_elem_fx_time = wrapf(_elem_fx_time + delta, 0.0, TAU * 16.0)
+	if _elem_switch_pulse > 0.0:
+		_elem_switch_pulse = maxf(0.0, _elem_switch_pulse - delta / 0.24)
 	_update_hit_flash_shader()
 	if _knockback_vel.length_squared() > 1.0:
 		_knockback_vel = _knockback_vel.move_toward(Vector2.ZERO, 960.0 * delta)
@@ -594,9 +669,17 @@ func _draw_cape(canvas: Node2D) -> void:
 	if is_effectively_invulnerable() and _hit_invuln_timer <= 0.0:
 		a = 0.92
 	var ink_col := Color(0.07, 0.06, 0.09, a)
-	var cape_col := Color(0.46, 0.72, 0.88, a) if (is_effectively_invulnerable() and _hit_invuln_timer <= 0.0) else Color(0.22, 0.42, 0.66, a)
-	var cape_hi := Color(0.32, 0.56, 0.78, a * 0.78)
-	var gold_hem := Color(0.86, 0.70, 0.36, a * 0.92)
+	var pal := _get_loaded_element_palette(_loaded_pylon_element)
+	var base_cape: Color = pal["cape"]
+	var base_cape_hi: Color = pal["cape_hi"]
+	var base_accent: Color = pal["accent"]
+	var dash_invuln := (is_effectively_invulnerable() and _hit_invuln_timer <= 0.0)
+	var cape_col := base_cape.lerp(Color(0.82, 0.94, 1.0, 1.0), 0.42) if dash_invuln else base_cape
+	cape_col.a = a
+	var cape_hi := base_cape_hi
+	cape_hi.a = a * 0.82
+	var gold_hem := Color(0.86, 0.70, 0.36, 1.0).lerp(base_accent, 0.35)
+	gold_hem.a = a * 0.92
 
 	if _cape_local_scratch.size() != CAPE_NODE_COUNT:
 		_cape_local_scratch.resize(CAPE_NODE_COUNT)
@@ -650,9 +733,19 @@ func _draw_body(canvas: Node2D = self) -> void:
 	if is_effectively_invulnerable() and _hit_invuln_timer <= 0.0:
 		a = 0.92
 	var ink_col := Color(0.07, 0.06, 0.09, a)
-	var cloak_col := Color(0.70, 0.86, 0.96, a) if (is_effectively_invulnerable() and _hit_invuln_timer <= 0.0) else Color(0.30, 0.56, 0.80, a)
-	var hood_hi := Color(0.45, 0.70, 0.90, a)
+	var pal := _get_loaded_element_palette(_loaded_pylon_element)
+	var base_cloak: Color = pal["cloak"]
+	var base_hood_hi: Color = pal["hood_hi"]
+	var base_accent: Color = pal["accent"]
+	var base_eye: Color = pal["eye"]
+	var dash_invuln := (is_effectively_invulnerable() and _hit_invuln_timer <= 0.0)
+	var cloak_col := base_cloak.lerp(Color(0.88, 0.96, 1.0, 1.0), 0.45) if dash_invuln else base_cloak
+	cloak_col.a = a
+	var hood_hi := base_hood_hi
+	hood_hi.a = a
 	var gold_col := Color(0.88, 0.72, 0.36, a)
+	var elem_tip_col := base_accent.lerp(gold_col, 0.30)
+	elem_tip_col.a = a
 
 	# 斗篷主体圆身与深墨描边
 	canvas.draw_circle(Vector2.ZERO, 13.0, cloak_col)
@@ -673,21 +766,26 @@ func _draw_body(canvas: Node2D = self) -> void:
 		visor_center + Vector2(-2.6, -5.2).rotated(angle),
 	])
 	canvas.draw_colored_polygon(visor_pts, Color(0.11, 0.10, 0.14, a))
-	var eye_col := Color(0.96, 0.93, 0.84, a)
+	var eye_col := base_eye
+	eye_col.a = a
 	canvas.draw_circle(visor_center + Vector2(0.8, -2.6).rotated(angle), 1.6, eye_col)
 	canvas.draw_circle(visor_center + Vector2(0.8, 2.6).rotated(angle), 1.6, eye_col)
 
-	# 前方精致小金三角指向标（确保风场/冲刺朝向一目了然）
+	# 前方精致三角指向标（染入当前装填元素色，抬眼即可确认元素与朝向）
 	var tip_pts := PackedVector2Array([
 		Vector2(18.5, 0.0).rotated(angle),
 		Vector2(13.0, 3.8).rotated(angle),
 		Vector2(13.0, -3.8).rotated(angle),
 	])
-	canvas.draw_colored_polygon(tip_pts, gold_col)
+	canvas.draw_colored_polygon(tip_pts, elem_tip_col)
 	canvas.draw_polyline(PackedVector2Array([tip_pts[0], tip_pts[1], tip_pts[2], tip_pts[0]]), ink_col, 1.5)
 
 
 func _draw() -> void:
+	# 0. 当前装填元素桩对应的轻量角色环身特效（火苗火星 / 水波水珠 / 冰晶菱片 / 草叶孢子）
+	if not _is_dead:
+		_draw_loaded_element_aura()
+
 	# 拖线时后领/雷绳接出点旋转奥术导电环（随线长占比由亮青渐变为琥珀金 + 深墨外框，不压盖头盔）
 	if _spine_ring_active:
 		var spine_pos := -_facing_dir * 11.5
@@ -733,3 +831,82 @@ func _draw() -> void:
 	if _dash_cd_timer > 0.0:
 		var ratio := 1.0 - (_dash_cd_timer / dash_cooldown)
 		draw_arc(Vector2.ZERO, 24.0, -PI * 0.5, -PI * 0.5 + TAU * ratio, 24, Color(0.90, 0.76, 0.44, 0.58), 1.8)
+
+
+func _draw_loaded_element_aura() -> void:
+	var pal := _get_loaded_element_palette(_loaded_pylon_element)
+	var accent: Color = pal["accent"]
+	var ink := Color(0.07, 0.06, 0.09, 0.85)
+	var t := _elem_fx_time
+
+	# 切元素瞬间轻量扩散环，无需低头看 HUD 即可确认切换成功
+	if _elem_switch_pulse > 0.01:
+		var p := 1.0 - _elem_switch_pulse
+		var pulse_r := lerpf(13.0, 26.0, p)
+		var pulse_a := _elem_switch_pulse * 0.75
+		draw_arc(Vector2.ZERO, pulse_r, 0.0, TAU, 24, Color(accent.r, accent.g, accent.b, pulse_a), 2.0, true)
+
+	match _loaded_pylon_element:
+		ElementalComponent.Element.PYRO:
+			# 3 颗缓慢上飘的小火星（火元素辨识）
+			for i in range(3):
+				var phase := fmod(t * 1.15 + float(i) * 0.333, 1.0)
+				var alpha := sin(phase * PI) * 0.90
+				if alpha <= 0.04:
+					continue
+				var base_x := (float(i) - 1.0) * 11.5 + sin(t * 4.0 + float(i) * 2.1) * 3.2
+				var base_y := lerpf(9.0, -19.0, phase)
+				var r := lerpf(2.5, 1.2, phase)
+				var pos := Vector2(base_x, base_y)
+				var spark := PackedVector2Array([
+					pos + Vector2(0.0, -r * 1.35),
+					pos + Vector2(r * 0.85, 0.0),
+					pos + Vector2(0.0, r * 1.05),
+					pos + Vector2(-r * 0.85, 0.0),
+				])
+				var spark_loop := PackedVector2Array([spark[0], spark[1], spark[2], spark[3], spark[0]])
+				draw_colored_polygon(spark, Color(accent.r, accent.g, accent.b, alpha))
+				draw_polyline(spark_loop, Color(ink.r, ink.g, ink.b, alpha * 0.85), 1.1, true)
+		ElementalComponent.Element.HYDRO:
+			# 脚下柔和环状水波 + 2 颗绕身小水珠（深海蓝水元素辨识）
+			var ripple_phase := fmod(t * 0.9, 1.0)
+			var ripple_r := lerpf(14.5, 19.5, ripple_phase)
+			var ripple_a := sin(ripple_phase * PI) * 0.42
+			draw_arc(Vector2(0.0, 2.0), ripple_r, 0.0, TAU, 24, Color(accent.r, accent.g, accent.b, ripple_a), 1.4, true)
+			for i in range(2):
+				var ang := t * 2.1 + float(i) * PI
+				var pos := Vector2.from_angle(ang) * 16.5 + Vector2(0.0, sin(t * 3.0 + float(i)) * 1.5)
+				draw_circle(pos, 2.9, Color(ink.r, ink.g, ink.b, 0.82))
+				draw_circle(pos, 2.0, Color(accent.r, accent.g, accent.b, 0.90))
+				draw_circle(pos + Vector2(-0.5, -0.5), 0.7, Color(0.95, 0.99, 1.0, 0.92))
+		ElementalComponent.Element.CRYO:
+			# 3 枚绕身慢转的四芒冰晶碎片（银白冰蓝 + 棱角晶形，与水元素一眼区分）
+			for i in range(3):
+				var ang := -t * 1.45 + float(i) * (TAU / 3.0)
+				var pos := Vector2.from_angle(ang) * 17.5
+				var r := 3.1
+				var crystal := PackedVector2Array([
+					pos + Vector2(0.0, -r),
+					pos + Vector2(r * 0.72, 0.0),
+					pos + Vector2(0.0, r),
+					pos + Vector2(-r * 0.72, 0.0),
+				])
+				var cry_loop := PackedVector2Array([crystal[0], crystal[1], crystal[2], crystal[3], crystal[0]])
+				draw_colored_polygon(crystal, Color(0.90, 0.98, 1.0, 0.92))
+				draw_polyline(cry_loop, ink, 1.3, true)
+		ElementalComponent.Element.DENDRO:
+			# 3 枚轻盈摇曳的翠绿叶片/孢子（草元素辨识）
+			for i in range(3):
+				var ang := t * 1.55 + float(i) * (TAU / 3.0)
+				var bob := sin(t * 3.2 + float(i) * 1.9) * 2.4
+				var pos := Vector2.from_angle(ang) * 17.0 + Vector2(0.0, bob)
+				var leaf_rot := ang + PI * 0.45
+				var leaf := PackedVector2Array([
+					pos + Vector2(3.6, 0.0).rotated(leaf_rot),
+					pos + Vector2(0.0, 1.9).rotated(leaf_rot),
+					pos + Vector2(-2.6, 0.0).rotated(leaf_rot),
+					pos + Vector2(0.0, -1.9).rotated(leaf_rot),
+				])
+				var leaf_loop := PackedVector2Array([leaf[0], leaf[1], leaf[2], leaf[3], leaf[0]])
+				draw_colored_polygon(leaf, Color(accent.r, accent.g, accent.b, 0.92))
+				draw_polyline(leaf_loop, ink, 1.2, true)
