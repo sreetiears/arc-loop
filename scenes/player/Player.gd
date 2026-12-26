@@ -78,6 +78,7 @@ var _elem_switch_pulse: float = 0.0
 
 
 func _ready() -> void:
+	z_index = 10
 	add_to_group("player")
 	_ensure_body_visual()
 	_init_visual_buffers()
@@ -721,9 +722,10 @@ func _draw_cape(canvas: Node2D) -> void:
 
 func _draw_body(canvas: Node2D = self) -> void:
 	var comp_rot := -canvas.rotation
-	# 1. 椭圆落地投影（alpha=0.36 < 0.45，受击闪白掩码会自动忽略）
+	# 1. 椭圆落地投影 + 轻量暖金主角定位脚环（确保高密度特效中 0.05s 锁定自身脚底位置）
 	canvas.draw_set_transform(Vector2(0.0, 11.0).rotated(comp_rot), comp_rot, Vector2(1.0, 0.52))
 	canvas.draw_circle(Vector2.ZERO, 13.0, Color(0.03, 0.02, 0.04, 0.36))
+	canvas.draw_arc(Vector2.ZERO, 15.6, 0.0, TAU, 24, Color(1.0, 0.95, 0.78, 0.40), 1.4)
 	canvas.draw_set_transform(Vector2.ZERO)
 
 	# 2. 俯视角地牢小骑士 / 奥术旅者（深墨描边 + 圆润斗篷 + 古铜肩饰 + 面罩双眼 + 方向三角）
@@ -747,7 +749,8 @@ func _draw_body(canvas: Node2D = self) -> void:
 	var elem_tip_col := base_accent.lerp(gold_col, 0.30)
 	elem_tip_col.a = a
 
-	# 斗篷主体圆身与深墨描边
+	# 斗篷主体圆身、深墨描边与外层暖白微护边（高对比主角轮廓锚点，压制一切地面与爆发特效）
+	canvas.draw_arc(Vector2.ZERO, 14.8, 0.0, TAU, 28, Color(1.0, 0.96, 0.84, 0.78 * a), 1.5)
 	canvas.draw_circle(Vector2.ZERO, 13.0, cloak_col)
 	canvas.draw_arc(Vector2(0.0, -2.5).rotated(comp_rot), 8.5, PI * 1.1 + comp_rot, PI * 1.9 + comp_rot, 12, hood_hi, 3.0)
 	canvas.draw_arc(Vector2.ZERO, 13.0, 0.0, TAU, 24, ink_col, 2.4)

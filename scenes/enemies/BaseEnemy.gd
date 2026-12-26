@@ -97,6 +97,7 @@ func _init() -> void:
 
 
 func _ready() -> void:
+	z_index = 6
 	collision_layer = 4
 	collision_mask = 1
 	add_to_group("enemies")

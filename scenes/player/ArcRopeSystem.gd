@@ -92,7 +92,7 @@ func _init() -> void:
 func _ready() -> void:
 	top_level = true
 	global_position = Vector2.ZERO
-	z_index = 10
+	z_index = 9
 
 	ArcRopeVisualsScript.setup_lines(self)
 
