@@ -44,6 +44,7 @@ func _run_all() -> void:
 	await _test_13_p5_enemy_projectile_trail_and_pooling()
 	await _test_14_p5_room_portal_unlock_ceremony()
 	await _test_15_p5_f3_debug_telemetry_and_zero_leak()
+	await _test_16_vfx_overhaul_richness_and_distinctiveness()
 
 	await _cleanup_current_scene()
 	_reset_global_state(true)
@@ -2078,3 +2079,115 @@ func _test_15_p5_f3_debug_telemetry_and_zero_leak() -> void:
 
 	await _cleanup_current_scene()
 	_reset_global_state(true)
+
+
+# ------------------------------------------------------------------------------
+# 16. VFX 深度升级回归：色板正交度、Shader 爆发池上限与零泄漏、差异化几何与雷域/雷绳三层结构
+# ------------------------------------------------------------------------------
+func _test_16_vfx_overhaul_richness_and_distinctiveness() -> void:
+	print("[VFX-16] 验证 VFX 升级：正交色板、vfx_energy_burst 池上限/零泄漏、物理碎屑/贴花与反应区分度...")
+	var vfx := _get_autoload("VFXManager")
+	var eb := _get_autoload("EventBus")
+	if vfx == null or eb == null:
+		_assert(false, "VFX-16: VFXManager 与 EventBus 存在")
+		return
+
+	# 1. 元素正交色板：雷(电紫)与冰/水/风色距清晰拉开，且 6 元素均提供高能核色
+	var ec_cls := ResourceLoader.load("res://components/ElementalComponent.gd") as Script
+	_assert(ec_cls != null, "VFX-16: 动态加载 ElementalComponent.gd")
+	if ec_cls == null:
+		return
+	var c_elec: Color = ec_cls.call("get_element_color", ELEM_ELECTRO)
+	var c_cryo: Color = ec_cls.call("get_element_color", ELEM_CRYO)
+	var c_hydro: Color = ec_cls.call("get_element_color", ELEM_HYDRO)
+	var c_anemo: Color = ec_cls.call("get_element_color", ELEM_ANEMO)
+	var c_pyro: Color = ec_cls.call("get_element_color", ELEM_PYRO)
+	var c_dendro: Color = ec_cls.call("get_element_color", ELEM_DENDRO)
+	var dist_ec := Vector3(c_elec.r - c_cryo.r, c_elec.g - c_cryo.g, c_elec.b - c_cryo.b).length()
+	var dist_eh := Vector3(c_elec.r - c_hydro.r, c_elec.g - c_hydro.g, c_elec.b - c_hydro.b).length()
+	var dist_ea := Vector3(c_elec.r - c_anemo.r, c_elec.g - c_anemo.g, c_elec.b - c_anemo.b).length()
+	var dist_hc := Vector3(c_hydro.r - c_cryo.r, c_hydro.g - c_cryo.g, c_hydro.b - c_cryo.b).length()
+	_assert(dist_ec > 0.45 and dist_eh > 0.45 and dist_ea > 0.45, "VFX-16: 雷(电紫)与冰/水/风色距 > 0.45 (ec=%.2f eh=%.2f ea=%.2f)" % [dist_ec, dist_eh, dist_ea])
+	_assert(dist_hc > 0.50, "VFX-16: 水(深钴蓝)与冰(霜白青)色距 > 0.50 (hc=%.2f)" % dist_hc)
+	_assert(not c_pyro.is_equal_approx(c_dendro), "VFX-16: 火/草色板清晰区分")
+	for e_id in [ELEM_ELECTRO, ELEM_PYRO, ELEM_HYDRO, ELEM_CRYO, ELEM_DENDRO, ELEM_ANEMO]:
+		var core_c: Color = ec_cls.call("get_element_core_color", e_id)
+		_assert(core_c.a >= 0.99 and (core_c.r + core_c.g + core_c.b) > 2.2, "VFX-16: 元素 %d 提供高明度核芯色" % e_id)
+
+	# 2. 新增与升级 Shader 加载和关键 uniform 校验
+	var burst_sh: Shader = vfx.call("get_energy_burst_shader") as Shader
+	var lzone_sh: Shader = vfx.call("get_lightning_zone_shader") as Shader
+	_assert(burst_sh != null and not burst_sh.code.is_empty(), "VFX-16: vfx_energy_burst.gdshader 加载成功")
+	_assert(lzone_sh != null and not lzone_sh.code.is_empty(), "VFX-16: lightning_zone.gdshader 加载成功")
+	if burst_sh != null:
+		var bu: Array[String] = []
+		for u in burst_sh.get_shader_uniform_list():
+			bu.append(str(u.get("name", "")))
+		_assert(bu.has("burst_mode") and bu.has("progress") and bu.has("primary_color"), "VFX-16: vfx_energy_burst.gdshader 包含核心 uniform")
+	if lzone_sh != null:
+		var lu: Array[String] = []
+		for u in lzone_sh.get_shader_uniform_list():
+			lu.append(str(u.get("name", "")))
+		_assert(lu.has("grade_tier") and lu.has("flash_boost"), "VFX-16: lightning_zone.gdshader 包含 grade_tier/flash_boost")
+
+	var host := await _create_host()
+	vfx.call("clear_all_active")
+
+	# 3. Shader 爆发对象池 7 模式全覆盖 + Ring-Buffer 硬上限(14) + 衰减归零
+	for i in range(30):
+		vfx.call("spawn_shader_burst", Vector2(float(i) * 10.0, 0.0), i % 7, 80.0, c_elec, Color.WHITE, 0.30, 8, 0.85)
+	var st_sb: Dictionary = vfx.call("get_debug_stats")
+	_assert(int(st_sb.get("active_shader_bursts", -1)) == 14, "VFX-16: 30 次 Shader 爆发严格封顶 MAX_SHADER_BURSTS==14 (got=%d)" % int(st_sb.get("active_shader_bursts", -1)))
+	_assert(int(st_sb.get("peak_shader_bursts", -1)) == 14, "VFX-16: peak_shader_bursts==14")
+	_step_subtree(vfx, 0.50, 0.05)
+	await process_frame
+	var st_sb_end: Dictionary = vfx.call("get_debug_stats")
+	_assert(int(st_sb_end.get("active_shader_bursts", -1)) == 0, "VFX-16: Shader 爆发到期自动回收至 0")
+
+	# 4. 物理弹跳碎屑 + 6 类元素贴花无错步进
+	vfx.call("clear_all_active")
+	for s_kind in range(9):
+		vfx.call("spawn_shard", Vector2(float(s_kind) * 14.0, 0.0), Vector2(120.0, -40.0), 5.5, c_pyro, 0.40, s_kind, 4.5, 6.0, 8, 160.0)
+	for d_kind in range(6):
+		vfx.call("spawn_elemental_decal", Vector2(float(d_kind) * 28.0, 40.0), d_kind, 32.0, Color(0.5, 0.7, 0.9, 0.5), 0.35, -7)
+	var st_phys: Dictionary = vfx.call("get_debug_stats")
+	_assert(int(st_phys.get("active_shards", 0)) == 9 and int(st_phys.get("active_decals", 0)) == 6, "VFX-16: 9 种碎屑造型与 6 类元素贴花全部生成")
+	_step_subtree(vfx, 0.55, 0.05)
+	await process_frame
+	var st_phys_end: Dictionary = vfx.call("get_debug_stats")
+	_assert(int(st_phys_end.get("active_shards", -1)) == 0 and int(st_phys_end.get("active_decals", -1)) == 0, "VFX-16: 物理碎屑与 6 类贴花步进后全部回收")
+
+	# 5. 核心反应去重模式校验：freeze / shatter / pylon_cryo_ult / vaporize / hyperbloom 各具独立 VfxBurstRing.Mode
+	var distinct_modes: Dictionary = {}
+	for rid in ["freeze", "shatter", "pylon_cryo_ult", "vaporize", "hyperbloom"]:
+		vfx.call("clear_all_active")
+		vfx.call("spawn_reaction_burst", Vector2.ZERO, rid, c_cryo, null)
+		var active_rings: Array = vfx.get("_active_burst_rings")
+		_assert(not active_rings.is_empty(), "VFX-16: reaction '%s' 生成专属几何爆点" % rid)
+		if not active_rings.is_empty():
+			var m_val := int(active_rings[0].get("mode"))
+			distinct_modes[m_val] = rid
+	_assert(distinct_modes.size() == 5, "VFX-16: 5 种典型反应对应 5 个完全不同的 VfxBurstRing.Mode (got=%d)" % distinct_modes.size())
+
+	# 6. LightningZone Shader 与天顶裂隙/地面电爪 + ArcRopeSystem 三层绳体结构
+	var lz_script := load("res://scenes/world/LightningZone.gd") as Script
+	var lz := lz_script.new() as Node2D
+	lz.setup(_make_loop_polygon(Vector2.ZERO, 96.0, 8), 0.95, 0.95, "PERFECT", 2.0, 0.5, 0.3)
+	host.add_child(lz)
+	await process_frame
+	var lz_mat := lz.get("_poly_mat") as ShaderMaterial
+	var lz_bolts: Array = lz.get("_active_bolts")
+	_assert(lz_mat != null and lz_mat.shader == lzone_sh, "VFX-16: LightningZone 挂载 lightning_zone.gdshader 材质")
+	_assert(not lz_bolts.is_empty() and (lz_bolts[0].get("sky_rift", PackedVector2Array()) as PackedVector2Array).size() >= 2, "VFX-16: 落雷包含天顶裂隙与地面电爪数据")
+	lz.queue_free()
+
+	var player_packed := ResourceLoader.load("res://scenes/player/Player.tscn") as PackedScene
+	if player_packed != null:
+		var p_inst := player_packed.instantiate() as Node2D
+		host.add_child(p_inst)
+		await process_frame
+		var rope := p_inst.get_node_or_null("ArcRopeSystem")
+		_assert(rope != null and rope.get("_ink_line") != null and rope.get("_outer_line") != null and rope.get("_core_line") != null, "VFX-16: ArcRopeSystem 具备深墨/电紫护套/白金核心三层 Line2D")
+		p_inst.queue_free()
+
+	await _cleanup_host(host)

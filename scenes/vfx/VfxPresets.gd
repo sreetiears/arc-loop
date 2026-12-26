@@ -25,8 +25,8 @@ static func spawn_reaction_burst(vfx: Node, world: Node2D, world_pos: Vector2, r
 			var burst: Node2D = vfx._acquire_burst_ring(world)
 			if burst != null:
 				burst.call("setup_star_burst", world_pos, 16.0, 62.0, Color(1.0, 0.36, 0.14, 0.96), Color(1.0, 0.92, 0.44, 0.98), 8, 0.28, 8)
-			for i in range(5):
-				var ang := (TAU / 5.0) * float(i) + randf_range(-0.32, 0.32)
+			for i in range(4):
+				var ang := (TAU / 4.0) * float(i) + randf_range(-0.32, 0.32)
 				var is_flame := (i % 2 == 0)
 				vfx.spawn_shard(
 					world_pos + Vector2.from_angle(ang) * 8.0,

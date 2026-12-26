@@ -223,16 +223,6 @@ func _ensure_world_layer() -> Node2D:
 	if scene == null or not is_instance_valid(scene) or scene.is_queued_for_deletion():
 		return null
 
-	if _shader_layer != null:
-		var old_shader := _shader_layer
-		_shader_layer = null
-		if is_instance_valid(old_shader) and not old_shader.is_queued_for_deletion():
-			for ch in old_shader.get_children():
-				old_shader.remove_child(ch)
-				if is_instance_valid(ch) and not ch.is_queued_for_deletion():
-					ch.queue_free()
-			old_shader.queue_free()
-
 	if _world_layer != null:
 		if not is_instance_valid(_world_layer) or _world_layer.is_queued_for_deletion() or _world_layer.get_parent() != scene or _world_layer_scene != scene:
 			clear_all_active()
