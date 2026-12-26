@@ -280,9 +280,11 @@ func trigger_loop_with_polygon(rope_node: Node2D, loop_poly: PackedVector2Array,
 				enclosed_pylons.append(pylon)
 
 	var pylon_positions: Array[Vector2] = []
+	var pylon_elements: Array[int] = []
 	for p in enclosed_pylons:
 		if p != null and is_instance_valid(p):
 			pylon_positions.append(p.global_position)
+			pylon_elements.append(p.element)
 
 	var zone := LightningZone.new()
 	zone.enclosed_pylon_count = enclosed_pylons.size()
@@ -291,7 +293,8 @@ func trigger_loop_with_polygon(rope_node: Node2D, loop_poly: PackedVector2Array,
 		bool(rope._pending_has_closure_gap),
 		rope._pending_closure_gap_from,
 		rope._pending_closure_gap_to,
-		pylon_positions
+		pylon_positions,
+		pylon_elements
 	)
 	rope.get_tree().current_scene.add_child(zone)
 

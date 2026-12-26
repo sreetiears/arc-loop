@@ -45,7 +45,9 @@ var _had_canvas_draw: bool = false
 var _has_closure_gap: bool = false
 var _closure_gap_from: Vector2 = Vector2.ZERO
 var _closure_gap_to: Vector2 = Vector2.ZERO
+var _closure_gap_arc_pts: PackedVector2Array = PackedVector2Array()
 var _enclosed_pylon_positions: Array[Vector2] = []
+var _enclosed_pylon_elements: Array[int] = []
 var _sweep_poly_scratch: PackedVector2Array = PackedVector2Array()
 
 
@@ -82,12 +84,15 @@ func configure_closure_fx(
 	has_gap: bool,
 	gap_from: Vector2,
 	gap_to: Vector2,
-	pylon_positions: Array[Vector2]
+	pylon_positions: Array[Vector2],
+	pylon_elements: Array[int] = []
 ) -> void:
 	_has_closure_gap = has_gap
 	_closure_gap_from = gap_from
 	_closure_gap_to = gap_to
+	_closure_gap_arc_pts = _generate_fractal_bolt(gap_from, gap_to, 2, 10.0) if (has_gap and gap_from.distance_squared_to(gap_to) > 4.0) else PackedVector2Array()
 	_enclosed_pylon_positions = pylon_positions.duplicate()
+	_enclosed_pylon_elements = pylon_elements.duplicate()
 
 
 func _ready() -> void:
@@ -160,8 +165,10 @@ func _process(delta: float) -> void:
 			and GameManager.has_upgrade("rope_ember_grid")
 		)
 		var remain_ratio := clampf(1.0 - (_elapsed / _duration), 0.0, 1.0)
+		var snap_boost := clampf(1.0 - (_elapsed / 0.12), 0.0, 1.0) * 0.85
 		if _poly_node:
-			_poly_node.modulate.a = maxf(0.35, remain_ratio) if has_ember else remain_ratio
+			var base_a := maxf(0.35, remain_ratio) if has_ember else remain_ratio
+			_poly_node.modulate.a = minf(1.85, base_a + snap_boost)
 		if _border_line:
 			_border_line.modulate.a = maxf(0.45, remain_ratio) if has_ember else remain_ratio
 		if _grade_label:
@@ -296,17 +303,25 @@ func _execute_strike() -> void:
 		_spawn_bolt_visual(_centroid, is_final_heavy)
 
 	_strikes_executed += 1
+	var strike_focus := (strike_focus_sum / float(hit_enemy_count)) if hit_enemy_count > 0 else _centroid
+	var loop_radius := maxf(96.0, maxf(_raw_loop_aabb.size.x, _raw_loop_aabb.size.y) * 0.6)
 	if _strikes_executed >= 2:
 		var am := _get_audio_manager()
 		if is_final_heavy:
 			if am != null and am.has_method("play_sfx"):
 				am.call("play_sfx", "thunder_finisher", 1.0, 0.0)
-			EventBus.camera_shake_requested.emit(7.5 if _grade == "PERFECT" else 5.0, 0.14)
+			if hit_enemy_count >= 1:
+				var fin_tier := 2 if _grade == "PERFECT" else 1
+				EventBus.impact_hitstop_requested.emit(
+					strike_focus,
+					fin_tier,
+					Color(0.98, 0.84, 0.36, 1.0),
+					loop_radius,
+					Vector2.DOWN
+				)
 		elif am != null and am.has_method("play_sfx"):
 			var crack_pitch := clampf(0.94 + float(_strikes_executed - 2) * 0.06, 0.94, 1.42)
 			am.call("play_sfx", "thunder_crack", crack_pitch, -6.5)
-	var strike_focus := (strike_focus_sum / float(hit_enemy_count)) if hit_enemy_count > 0 else _centroid
-	var loop_radius := maxf(96.0, maxf(_raw_loop_aabb.size.x, _raw_loop_aabb.size.y) * 0.6)
 	if _strikes_executed == 1:
 		if _grade == "PERFECT" and (hit_enemy_count >= 3 or hit_boss or enclosed_pylon_count >= 2):
 			EventBus.impact_hitstop_requested.emit(
@@ -342,13 +357,23 @@ func _execute_strike() -> void:
 				Vector2.DOWN
 			)
 
-	if _grade == "PERFECT":
+	if _grade == "PERFECT" and (_strikes_executed == 1 or is_final_heavy):
 		var vfx := _get_vfx_manager()
 		if vfx != null and vfx.has_method("spawn_screen_vignette_pulse"):
-			vfx.call("spawn_screen_vignette_pulse", 0.08, 0.22)
+			vfx.call("spawn_screen_vignette_pulse", 0.08, 0.24 if is_final_heavy else 0.20)
 
-	var shake_power := 9.0 if _grade == "PERFECT" else (5.5 if _grade == "GREAT" else 3.0)
-	EventBus.camera_shake_requested.emit(shake_power, 0.16)
+	var shake_power := 3.0
+	var shake_dur := 0.14
+	if is_final_heavy:
+		shake_power = 10.5 if _grade == "PERFECT" else 7.0
+		shake_dur = 0.20
+	elif _strikes_executed == 1:
+		shake_power = 8.5 if _grade == "PERFECT" else (5.0 if _grade == "GREAT" else 3.0)
+		shake_dur = 0.16
+	else:
+		shake_power = 3.2 if _grade == "PERFECT" else 2.2
+		shake_dur = 0.10
+	EventBus.camera_shake_requested.emit(shake_power, shake_dur)
 
 
 func _execute_ember_tick() -> void:
@@ -590,48 +615,77 @@ func _generate_fractal_bolt(from_pos: Vector2, to_pos: Vector2, subdivisions: in
 
 
 func _draw() -> void:
-	# 0. 成环前 0.10s 崩紧成阵扫光脉冲与封口缺口锁扣电弧
+	# 0. 成环前 0.12s 凹多边形安全向心收缩扫光波环与分形封口锁扣电弧
 	if not _ember_phase and _elapsed < 0.12 and _polygon.size() >= 3:
 		var snap_t := clampf(_elapsed / 0.12, 0.0, 1.0)
-		var sweep_scale := lerpf(1.0, 0.05, snap_t)
-		var sweep_alpha := clampf((1.0 - snap_t) * 0.26, 0.0, 0.26)
 		var poly_n := _polygon.size()
-		if _sweep_poly_scratch.size() != poly_n:
-			_sweep_poly_scratch.resize(poly_n)
-		for i in range(poly_n):
-			_sweep_poly_scratch[i] = _centroid.lerp(_polygon[i], sweep_scale)
-		draw_colored_polygon(_sweep_poly_scratch, Color(_accent_color.r, _accent_color.g, _accent_color.b, sweep_alpha))
+		if _sweep_poly_scratch.size() != poly_n + 1:
+			_sweep_poly_scratch.resize(poly_n + 1)
+		for wave_idx in range(2):
+			var wt := clampf(snap_t + float(wave_idx) * 0.18, 0.0, 1.0)
+			var sweep_scale := lerpf(1.0, 0.18, wt)
+			var sweep_alpha := clampf((1.0 - wt) * (0.72 if wave_idx == 0 else 0.40), 0.0, 0.72)
+			for i in range(poly_n):
+				_sweep_poly_scratch[i] = _centroid.lerp(_polygon[i], sweep_scale)
+			_sweep_poly_scratch[poly_n] = _sweep_poly_scratch[0]
+			var wave_col := _accent_color.lerp(Color.WHITE, 0.35 if wave_idx == 0 else 0.10)
+			wave_col.a = sweep_alpha
+			draw_polyline(_sweep_poly_scratch, Color(0.07, 0.06, 0.09, sweep_alpha * 0.75), 3.6 if wave_idx == 0 else 2.6, true)
+			draw_polyline(_sweep_poly_scratch, wave_col, 2.0 if wave_idx == 0 else 1.2, true)
 
 		if _has_closure_gap:
 			var gap_a := to_local(_closure_gap_from)
 			var gap_b := to_local(_closure_gap_to)
 			var gap_alpha := clampf(1.0 - snap_t, 0.0, 1.0)
-			var ink_col := Color(0.07, 0.06, 0.09, 0.85 * gap_alpha)
-			var arc_col := Color(0.68, 0.94, 1.0, 0.92 * gap_alpha).lerp(Color(1.0, 0.88, 0.44, 0.92 * gap_alpha), 0.35)
-			draw_line(gap_a, gap_b, ink_col, 4.0, true)
-			draw_line(gap_a, gap_b, arc_col, 2.0, true)
-			var ring_r := lerpf(12.0, 4.0, snap_t)
-			var tick_r := lerpf(10.0, 5.0, snap_t)
+			var ink_col := Color(0.07, 0.06, 0.09, 0.90 * gap_alpha)
+			var arc_col := Color(0.68, 0.94, 1.0, 0.96 * gap_alpha).lerp(Color(1.0, 0.88, 0.44, 0.96 * gap_alpha), 0.45)
+			var core_col := Color(0.98, 0.99, 1.0, 0.96 * gap_alpha)
+			if _closure_gap_arc_pts.size() >= 2:
+				var local_arc := PackedVector2Array()
+				local_arc.resize(_closure_gap_arc_pts.size())
+				for k in range(_closure_gap_arc_pts.size()):
+					local_arc[k] = to_local(_closure_gap_arc_pts[k])
+				draw_polyline(local_arc, ink_col, 4.6, true)
+				draw_polyline(local_arc, arc_col, 2.4, true)
+				draw_polyline(local_arc, core_col, 1.1, true)
+			else:
+				draw_line(gap_a, gap_b, ink_col, 4.4, true)
+				draw_line(gap_a, gap_b, arc_col, 2.2, true)
+			var ring_r := lerpf(11.0, 3.8, snap_t)
+			draw_arc(gap_a, ring_r, 0.0, TAU, 16, ink_col, 3.2)
 			draw_arc(gap_a, ring_r, 0.0, TAU, 16, arc_col, 1.8)
+			draw_arc(gap_b, ring_r, 0.0, TAU, 16, ink_col, 3.2)
 			draw_arc(gap_b, ring_r, 0.0, TAU, 16, arc_col, 1.8)
-			draw_line(gap_a + Vector2(-tick_r, 0.0), gap_a + Vector2(tick_r, 0.0), arc_col, 1.4, true)
-			draw_line(gap_a + Vector2(0.0, -tick_r), gap_a + Vector2(0.0, tick_r), arc_col, 1.4, true)
-			draw_line(gap_b + Vector2(-tick_r, 0.0), gap_b + Vector2(tick_r, 0.0), arc_col, 1.4, true)
-			draw_line(gap_b + Vector2(0.0, -tick_r), gap_b + Vector2(0.0, tick_r), arc_col, 1.4, true)
 
-	# 0.5 多桩闭合大阵双色深墨共鸣束
+	# 0.5 多桩闭合大阵双色深墨共鸣束（读取各入阵元素桩真实属性色 + 雷青内芯）
 	if not _ember_phase and _enclosed_pylon_positions.size() >= 2 and _elapsed < 0.45:
 		var beam_t := clampf(1.0 - (_elapsed / 0.45), 0.0, 1.0)
 		var ink_beam := Color(0.07, 0.06, 0.09, 0.88 * beam_t)
-		var violet_beam := Color(0.76, 0.56, 1.0, 0.86 * beam_t)
-		var cyan_beam := Color(0.56, 0.94, 1.0, 0.92 * beam_t)
-		for p_world in _enclosed_pylon_positions:
-			var p_local := to_local(p_world)
-			draw_line(p_local, _centroid, ink_beam, 4.4, true)
-			draw_line(p_local, _centroid, violet_beam, 2.2, true)
-			draw_line(p_local, _centroid, cyan_beam, 1.1, true)
-			draw_circle(p_local, 4.5, ink_beam)
-			draw_circle(p_local, 3.0, cyan_beam)
+		var cyan_beam := Color(0.62, 0.96, 1.0, 0.92 * beam_t)
+		for idx in range(_enclosed_pylon_positions.size()):
+			var p_local := to_local(_enclosed_pylon_positions[idx])
+			var elem_col := Color(0.76, 0.56, 1.0, 1.0)
+			if idx < _enclosed_pylon_elements.size():
+				var elem_id := _enclosed_pylon_elements[idx]
+				if elem_id != ElementalComponent.Element.NONE:
+					elem_col = ElementalComponent.get_element_color(elem_id)
+			elem_col.a = 0.90 * beam_t
+			var seg := _centroid - p_local
+			var dist := seg.length()
+			if dist > 12.0:
+				var perp := Vector2(-seg.y, seg.x) / dist
+				var mid_jitter := sin(_elapsed * 32.0 + float(idx) * 2.1) * clampf(dist * 0.04, 2.0, 7.0)
+				var mid_pt := p_local.lerp(_centroid, 0.5) + perp * mid_jitter
+				var beam_pts := PackedVector2Array([p_local, mid_pt, _centroid])
+				draw_polyline(beam_pts, ink_beam, 4.8, true)
+				draw_polyline(beam_pts, elem_col, 2.5, true)
+				draw_polyline(beam_pts, cyan_beam, 1.1, true)
+			else:
+				draw_line(p_local, _centroid, ink_beam, 4.4, true)
+				draw_line(p_local, _centroid, elem_col, 2.2, true)
+				draw_line(p_local, _centroid, cyan_beam, 1.1, true)
+			draw_circle(p_local, 4.8, ink_beam)
+			draw_circle(p_local, 3.2, elem_col)
 
 	# 1. 多边形边界分级演出（GREAT 走马灯电流 / PERFECT 符文脉冲节点）
 	var perim_alpha := (

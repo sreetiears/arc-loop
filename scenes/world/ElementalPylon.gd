@@ -26,9 +26,22 @@ var _anim_time: float = 0.0
 var _pulse_timer: float = 0.0
 var _ult_flash_timer: float = 0.0
 var _last_normal_blast_count: int = 0
-var is_marked_for_replace: bool = false
-var is_pair_preview: bool = false
-var pair_preview_color: Color = Color(0.55, 0.88, 1.0, 1.0)
+var is_marked_for_replace: bool = false:
+	set(value):
+		if is_marked_for_replace != value:
+			is_marked_for_replace = value
+			queue_redraw()
+var is_pair_preview: bool = false:
+	set(value):
+		if is_pair_preview != value:
+			is_pair_preview = value
+			queue_redraw()
+var pair_preview_color: Color = Color(0.55, 0.88, 1.0, 1.0):
+	set(value):
+		if not pair_preview_color.is_equal_approx(value):
+			pair_preview_color = value
+			if is_pair_preview:
+				queue_redraw()
 var _blast_vfx: Array[Dictionary] = []
 var _core_glow_sprite: Sprite2D = null
 var _altar_poly: PackedVector2Array = PackedVector2Array()
@@ -330,6 +343,18 @@ func _draw() -> void:
 	draw_colored_polygon(_altar_poly, ALTAR_COLOR)
 	draw_polyline(_altar_loop, INK_COLOR, 2.0)
 
+	# 自建桩底座古铜金铆钉外框（置于底座层、充能环内侧 r <= 21.7px，绝不压盖 r=28px 充能环）
+	if not is_wild:
+		var bronze := Color(0.86, 0.68, 0.36, 0.96)
+		var frame_rect := Rect2(Vector2(-13.2, -13.2), Vector2(26.4, 26.4))
+		draw_rect(frame_rect, INK_COLOR, false, 3.4)
+		draw_rect(frame_rect, bronze, false, 1.6)
+		for rx in [-13.2, 13.2]:
+			for ry in [-13.2, 13.2]:
+				var rivet_pos := Vector2(rx, ry)
+				draw_circle(rivet_pos, 3.0, INK_COLOR)
+				draw_circle(rivet_pos, 1.9, bronze)
+
 	# 48px 磁吸感应外圈（低透明度不刺眼）
 	var snap_alpha := 0.10 if not on_cd else 0.05
 	draw_arc(Vector2.ZERO, interact_radius, 0.0, TAU, 36, Color(elem_col.r, elem_col.g, elem_col.b, snap_alpha), 1.0)
@@ -375,37 +400,33 @@ func _draw() -> void:
 	draw_colored_polygon(_core_poly, Color(body_col.r * 0.85, body_col.g * 0.85, body_col.b * 0.85, 0.96))
 	draw_polyline(_core_loop, INK_COLOR, 2.2)
 
-	# 野生桩 vs 自建桩底座标识 + 自建桩古铜金铆钉外框
+	# 野生桩 vs 自建桩中心微标
 	if is_wild:
 		draw_circle(Vector2.ZERO, 4.5, Color(0.94, 0.90, 0.82, 0.92))
 	else:
-		var bronze := Color(0.84, 0.66, 0.34, 0.96)
-		var frame_rect := Rect2(Vector2(-18.0, -18.0), Vector2(36.0, 36.0))
-		draw_rect(frame_rect, INK_COLOR, false, 3.6)
-		draw_rect(frame_rect, bronze, false, 1.8)
-		for rx in [-18.0, 18.0]:
-			for ry in [-18.0, 18.0]:
-				var rivet_pos := Vector2(rx, ry)
-				draw_circle(rivet_pos, 3.4, INK_COLOR)
-				draw_circle(rivet_pos, 2.2, bronze)
 		draw_rect(Rect2(Vector2(-4.0, -4.0), Vector2(8.0, 8.0)), Color(0.94, 0.90, 0.82, 0.92), false, 1.8)
 
-	# 即将顶替呼吸虚线警示环
+	# 即将顶替呼吸虚线警示环（r=37.5px 避开繁茂环 r=34px，带深墨描边防暖灰地板发灰）
 	if is_marked_for_replace:
-		var warn_r := 35.0 + sin(_anim_time * 5.0) * 2.0
-		var warn_col := Color(0.96, 0.62, 0.28, 0.82)
+		var warn_r := 37.5 + sin(_anim_time * 5.0) * 1.8
+		var warn_ink := Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, 0.88)
+		var warn_col := Color(0.98, 0.64, 0.28, 0.92)
 		var dash_count := 12
 		var step_ang := TAU / float(dash_count)
 		for i in range(dash_count):
 			var a0 := _anim_time * 0.8 + float(i) * step_ang
-			draw_arc(Vector2.ZERO, warn_r, a0, a0 + step_ang * 0.55, 6, warn_col, 2.0)
+			var a1 := a0 + step_ang * 0.55
+			draw_arc(Vector2.ZERO, warn_r, a0, a1, 6, warn_ink, 3.8)
+			draw_arc(Vector2.ZERO, warn_r, a0, a1, 6, warn_col, 2.0)
 
-	# 雷绳单桩挂钩配对预览感应波纹
+	# 雷绳单桩挂钩配对预览感应波纹（带深墨底衬，增强可读性）
 	if is_pair_preview:
-		var ripple_t := fmod(_anim_time * 28.0, 14.0) / 14.0
-		var ripple_r := 38.0 + ripple_t * 14.0
-		var ripple_alpha := (1.0 - ripple_t) * 0.48
+		var ripple_t := fmod(_anim_time * 24.0, 14.0) / 14.0
+		var ripple_r := 39.0 + ripple_t * 13.0
+		var ripple_alpha := (1.0 - ripple_t) * 0.62
+		var ripple_ink := Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, ripple_alpha * 0.78)
 		var ripple_col := Color(pair_preview_color.r, pair_preview_color.g, pair_preview_color.b, ripple_alpha)
+		draw_arc(Vector2.ZERO, ripple_r, 0.0, TAU, 28, ripple_ink, 3.2)
 		draw_arc(Vector2.ZERO, ripple_r, 0.0, TAU, 28, ripple_col, 1.8)
 
 	# 火桩超载 / 大范围爆炸哑光地牢视觉反馈
