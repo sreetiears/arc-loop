@@ -425,6 +425,36 @@ func _test_r1_2_rope_release_quasi_closure() -> void:
 	_assert(int(loops["count"]) == 1, "R1.2: 松手瞬间自动吸附封口并触发 loop_triggered")
 	_assert(bool(rope.get("is_emitting")) == false, "R1.2: 松手封口后雷绳停止发射 (is_emitting == false)")
 
+	# 回归测试 (935bd87): 60 Hz 真实步行采样 (~18.7 px/点) 沿 R=105 圆弧走至 305°，不被 i=n-5 劫持
+	loops["count"] = 0
+	player.global_position = Vector2(105.0, 0.0)
+	_send_action("rope_hold", true)
+	var dt_60hz: float = 1.0 / 60.0
+	_step_subtree(player, dt_60hz, dt_60hz)
+	var walk_speed: float = 280.0
+	var r_60: float = 105.0
+	var d_ang: float = (walk_speed * dt_60hz) / r_60
+	var target_rad: float = deg_to_rad(305.0)
+	var ticks_60hz: int = int(round(target_rad / d_ang))
+	for tick in range(1, ticks_60hz + 1):
+		var ang_60: float = minf(target_rad, float(tick) * d_ang)
+		player.global_position = Vector2(cos(ang_60), sin(ang_60)) * r_60
+		_step_subtree(rope, dt_60hz, dt_60hz)
+
+	var trail_60: Array = rope.get("trail_points")
+	var prog_60 := float(rope.call("get_closure_progress"))
+	var start_idx_60 := int(rope.get("_preview_start_idx"))
+	_assert(trail_60.size() >= 25, "R1.2 回归(60Hz): 密集采样点数 >= 25 (actual=%d)" % trail_60.size())
+	_assert(int(loops["count"]) == 0, "R1.2 回归(60Hz): 缺口 ~97px > 90px 未提前触发闭合")
+	_assert(bool(rope.get("_preview_active")) == true, "R1.2 回归(60Hz): 60Hz 步行至 305° 保持 _preview_active == true")
+	_assert(start_idx_60 >= 0 and start_idx_60 < trail_60.size() - 5, "R1.2 回归(60Hz): 候选起点未被近邻 i=n-5 劫持 (start_idx=%d, size=%d)" % [start_idx_60, trail_60.size()])
+	_assert(prog_60 >= 0.72, "R1.2 回归(60Hz): get_closure_progress() >= 0.72 (actual=%.3f)" % prog_60)
+
+	_send_action("rope_hold", false)
+	_step_subtree(rope, dt_60hz, dt_60hz)
+	_assert(int(loops["count"]) == 1, "R1.2 回归(60Hz): 松开 rope_hold 自动封口触发一次 loop_triggered")
+	_assert(bool(rope.get("is_emitting")) == false, "R1.2 回归(60Hz): 松手封口后停止发射")
+
 	eb.disconnect("loop_triggered", on_loop)
 	await _cleanup_host(host)
 
