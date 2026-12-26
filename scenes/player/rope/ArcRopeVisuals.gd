@@ -156,21 +156,9 @@ static func draw_rope_effects(rope: Node2D) -> void:
 
 	# 3. 绘制准闭合张力预告虚线与收缩磁吸靶点环
 	if bool(rope._preview_active):
-		var min_turning_deg := float(rope.min_turning_deg)
-		var preview_turning_deg := float(rope.preview_turning_deg)
-		var preview_max_gap := float(rope.preview_max_gap)
-		var last_turning_deg := float(rope._last_turning_deg)
-		var last_min_gap := float(rope._last_min_gap)
 		var preview_from: Vector2 = rope._preview_from
 		var preview_to: Vector2 = rope._preview_to
-
-		var angle_denom := maxf(1.0, min_turning_deg - preview_turning_deg)
-		var angle_factor := clampf((last_turning_deg - preview_turning_deg) / angle_denom, 0.0, 1.0)
-		var eff_max_gap := float(rope.get_effective_max_closure_gap())
-		var gap_factor := 1.0
-		if eff_max_gap < preview_max_gap:
-			gap_factor = clampf((preview_max_gap - last_min_gap) / maxf(1.0, preview_max_gap - eff_max_gap), 0.0, 1.0)
-		var closure_progress := clampf(angle_factor * 0.45 + gap_factor * 0.55, 0.0, 1.0)
+		var closure_progress := float(rope.get_closure_progress())
 		var dash_spacing := lerpf(12.0, 4.5, closure_progress)
 		var line_w := lerpf(2.0, 3.0, closure_progress)
 		var preview_alpha := lerpf(0.45, 0.95, closure_progress)
@@ -180,6 +168,16 @@ static func draw_rope_effects(rope: Node2D) -> void:
 		var ring_r := lerpf(14.0, 5.5, closure_progress) + (1.0 - closure_progress) * 2.0 * pulse_wave
 		rope.draw_arc(preview_to, ring_r, 0.0, TAU, 20, preview_col, lerpf(1.4, 2.2, closure_progress))
 		rope.draw_circle(preview_to, lerpf(2.0, 3.6, closure_progress), Color(0.92, 0.98, 1.0, preview_alpha))
+
+	# 3.5 首根元素桩挂钩待连通导引虚线与锚定环
+	if bool(rope.is_emitting) and rope._visited_pylons.size() == 1 and rope.get_parent() is Node2D:
+		var p0 := rope._visited_pylons[0] as ElementalPylon
+		if p0 != null and is_instance_valid(p0) and not p0.is_queued_for_deletion():
+			var owner_player := rope.get_parent() as Node2D
+			var link_col := ElementalComponent.get_element_color(p0.element)
+			link_col.a = 0.58
+			rope.draw_dashed_line(p0.global_position, owner_player.global_position, link_col, 1.6, 6.0)
+			rope.draw_arc(p0.global_position, 18.0, 0.0, TAU, 24, Color(link_col.r, link_col.g, link_col.b, 0.72), 1.6)
 
 	# 4. 断线过热警报提示
 	var cut_fx_timer := float(rope._cut_fx_timer)

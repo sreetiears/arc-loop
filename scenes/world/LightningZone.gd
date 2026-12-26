@@ -42,6 +42,11 @@ var _cached_vfx_manager: Node
 var _cached_cum_len: PackedFloat64Array = PackedFloat64Array()
 var _cached_perimeter: float = 0.0
 var _had_canvas_draw: bool = false
+var _has_closure_gap: bool = false
+var _closure_gap_from: Vector2 = Vector2.ZERO
+var _closure_gap_to: Vector2 = Vector2.ZERO
+var _enclosed_pylon_positions: Array[Vector2] = []
+var _sweep_poly_scratch: PackedVector2Array = PackedVector2Array()
 
 
 func setup(
@@ -71,6 +76,18 @@ func setup(
 			_accent_color = Color(0.36, 0.88, 1.0, 1.0)
 		_:
 			_accent_color = Color(0.42, 0.68, 0.88, 1.0)
+
+
+func configure_closure_fx(
+	has_gap: bool,
+	gap_from: Vector2,
+	gap_to: Vector2,
+	pylon_positions: Array[Vector2]
+) -> void:
+	_has_closure_gap = has_gap
+	_closure_gap_from = gap_from
+	_closure_gap_to = gap_to
+	_enclosed_pylon_positions = pylon_positions.duplicate()
 
 
 func _ready() -> void:
@@ -132,8 +149,8 @@ func _process(delta: float) -> void:
 		_elapsed += delta
 		_strike_timer += delta
 
-		if _elapsed < _duration - 0.08 and _strike_timer >= _strike_interval:
-			_strike_timer = 0.0
+		if _elapsed < _duration - 0.08 and _strike_timer >= _strike_interval - 0.0001:
+			_strike_timer = maxf(0.0, _strike_timer - _strike_interval)
 			_execute_strike()
 
 		# 淡出边框与区域填充
@@ -187,6 +204,8 @@ func _process(delta: float) -> void:
 	var needs_draw := (
 		not _active_bolts.is_empty()
 		or not _ember_arcs.is_empty()
+		or _elapsed < 0.12
+		or (_enclosed_pylon_positions.size() >= 2 and _elapsed < 0.45)
 		or ((_grade == "GREAT" or _grade == "PERFECT") and _polygon.size() >= 3)
 	)
 	if needs_draw or _had_canvas_draw:
@@ -204,7 +223,12 @@ func _execute_strike() -> void:
 	var hit_boss := false
 	var strike_focus_sum := Vector2.ZERO
 	var bolts_spawned := 0
-	var dmg := base_lightning_damage * _multiplier
+	var is_final_heavy := (
+		_strikes_executed >= 1
+		and (_grade == "GREAT" or _grade == "PERFECT")
+		and (_elapsed + _strike_interval >= _duration - 0.08)
+	)
+	var dmg := base_lightning_damage * _multiplier * (1.35 if is_final_heavy else 1.0)
 
 	for i in range(enemy_count):
 		var enemy := query_buf[i]
@@ -233,7 +257,7 @@ func _execute_strike() -> void:
 			elif enemy.has_method("apply_lightning_strike"):
 				enemy.call("apply_lightning_strike", dmg)
 			if bolts_spawned < 4:
-				_spawn_bolt_visual(enemy_pos)
+				_spawn_bolt_visual(enemy_pos, is_final_heavy)
 				bolts_spawned += 1
 
 	if use_grid:
@@ -255,7 +279,7 @@ func _execute_strike() -> void:
 					hit_any = true
 					pylon.receive_electro_hit("lightning_zone", true)
 					if bolts_spawned < 4:
-						_spawn_bolt_visual(pylon.global_position)
+						_spawn_bolt_visual(pylon.global_position, is_final_heavy)
 						bolts_spawned += 1
 
 		if tree.get_node_count_in_group("dendro_cores") > 0:
@@ -269,9 +293,18 @@ func _execute_strike() -> void:
 
 	# 空圈也劈一道质心天雷，保证视觉正反馈不断档
 	if not hit_any:
-		_spawn_bolt_visual(_centroid)
+		_spawn_bolt_visual(_centroid, is_final_heavy)
 
 	_strikes_executed += 1
+	if _strikes_executed >= 2:
+		var am := _get_audio_manager()
+		if is_final_heavy:
+			if am != null and am.has_method("play_sfx"):
+				am.call("play_sfx", "thunder_finisher", 1.0, 0.0)
+			EventBus.camera_shake_requested.emit(7.5 if _grade == "PERFECT" else 5.0, 0.14)
+		elif am != null and am.has_method("play_sfx"):
+			var crack_pitch := clampf(0.94 + float(_strikes_executed - 2) * 0.06, 0.94, 1.42)
+			am.call("play_sfx", "thunder_crack", crack_pitch, -6.5)
 	var strike_focus := (strike_focus_sum / float(hit_enemy_count)) if hit_enemy_count > 0 else _centroid
 	var loop_radius := maxf(96.0, maxf(_raw_loop_aabb.size.x, _raw_loop_aabb.size.y) * 0.6)
 	if _strikes_executed == 1:
@@ -418,17 +451,19 @@ func _is_point_covered_by_loop(point: Vector2, edge_tolerance: float) -> bool:
 	return false
 
 
-func _spawn_bolt_visual(target_pos: Vector2) -> void:
+func _spawn_bolt_visual(target_pos: Vector2, is_finisher: bool = false) -> void:
 	var start_pos := target_pos + Vector2(randf_range(-55.0, 55.0), -340.0)
 	var bolt_pts := _generate_fractal_bolt(start_pos, target_pos, 4, 28.0)
 	var branches: Array[PackedVector2Array] = []
 
+	var bolt_ttl := 0.28 if is_finisher else 0.20
 	var bolt_entry := {
 		"points": bolt_pts,
 		"branches": branches,
 		"impact": target_pos,
-		"ttl": 0.20,
-		"max_ttl": 0.20,
+		"ttl": bolt_ttl,
+		"max_ttl": bolt_ttl,
+		"is_finisher": is_finisher,
 	}
 	# 主落雷始终优先且不占用分支/跳跃电丝预算；仅分支叉电计入全局 <= 24 预算
 	_active_bolts.append(bolt_entry)
@@ -453,14 +488,19 @@ func _spawn_bolt_visual(target_pos: Vector2) -> void:
 	var vfx := _get_vfx_manager()
 	if vfx != null:
 		var end_r := 52.0 if _grade == "PERFECT" else (42.0 if _grade == "GREAT" else 34.0)
+		var ring_end_r := end_r * (1.45 if is_finisher else 1.0)
 		if vfx.has_method("spawn_burst_ring"):
-			vfx.call("spawn_burst_ring", target_pos, 10.0, end_r, _accent_color, 0.28, 0.55, 7, true)
-			if _grade == "GREAT":
+			vfx.call("spawn_burst_ring", target_pos, 10.0, ring_end_r, _accent_color, 0.28, 0.55, 7, true)
+			if is_finisher:
+				vfx.call("spawn_burst_ring", target_pos, 14.0, ring_end_r * 1.15, Color(0.98, 0.84, 0.36, 0.94), 0.36, 0.55, 7, false)
+			elif _grade == "GREAT":
 				vfx.call("spawn_burst_ring", target_pos, 14.0, end_r * 1.32, Color(0.56, 0.94, 1.0, 0.90), 0.34, 0.55, 7, false)
 			elif _grade == "PERFECT":
 				vfx.call("spawn_burst_ring", target_pos, 14.0, end_r * 1.30, Color(0.98, 0.86, 0.44, 0.90), 0.34, 0.55, 7, false)
 		if vfx.has_method("spawn_scorch_decal"):
 			var scorch_r := 38.0 if _grade == "PERFECT" else (32.0 if _grade == "GREAT" else 26.0)
+			if is_finisher:
+				scorch_r *= 1.2
 			vfx.call("spawn_scorch_decal", target_pos, scorch_r, Color(0.10, 0.09, 0.12, 0.72), 4.5)
 
 
@@ -497,6 +537,14 @@ func _get_vfx_manager() -> Node:
 		if tree != null and tree.root != null:
 			_cached_vfx_manager = tree.root.get_node_or_null("VFXManager")
 			return _cached_vfx_manager
+	return null
+
+
+func _get_audio_manager() -> Node:
+	if is_inside_tree():
+		var tree := get_tree()
+		if tree != null and tree.root != null:
+			return tree.root.get_node_or_null("AudioManager")
 	return null
 
 
@@ -542,6 +590,49 @@ func _generate_fractal_bolt(from_pos: Vector2, to_pos: Vector2, subdivisions: in
 
 
 func _draw() -> void:
+	# 0. 成环前 0.10s 崩紧成阵扫光脉冲与封口缺口锁扣电弧
+	if not _ember_phase and _elapsed < 0.12 and _polygon.size() >= 3:
+		var snap_t := clampf(_elapsed / 0.12, 0.0, 1.0)
+		var sweep_scale := lerpf(1.0, 0.05, snap_t)
+		var sweep_alpha := clampf((1.0 - snap_t) * 0.26, 0.0, 0.26)
+		var poly_n := _polygon.size()
+		if _sweep_poly_scratch.size() != poly_n:
+			_sweep_poly_scratch.resize(poly_n)
+		for i in range(poly_n):
+			_sweep_poly_scratch[i] = _centroid.lerp(_polygon[i], sweep_scale)
+		draw_colored_polygon(_sweep_poly_scratch, Color(_accent_color.r, _accent_color.g, _accent_color.b, sweep_alpha))
+
+		if _has_closure_gap:
+			var gap_a := to_local(_closure_gap_from)
+			var gap_b := to_local(_closure_gap_to)
+			var gap_alpha := clampf(1.0 - snap_t, 0.0, 1.0)
+			var ink_col := Color(0.07, 0.06, 0.09, 0.85 * gap_alpha)
+			var arc_col := Color(0.68, 0.94, 1.0, 0.92 * gap_alpha).lerp(Color(1.0, 0.88, 0.44, 0.92 * gap_alpha), 0.35)
+			draw_line(gap_a, gap_b, ink_col, 4.0, true)
+			draw_line(gap_a, gap_b, arc_col, 2.0, true)
+			var ring_r := lerpf(12.0, 4.0, snap_t)
+			var tick_r := lerpf(10.0, 5.0, snap_t)
+			draw_arc(gap_a, ring_r, 0.0, TAU, 16, arc_col, 1.8)
+			draw_arc(gap_b, ring_r, 0.0, TAU, 16, arc_col, 1.8)
+			draw_line(gap_a + Vector2(-tick_r, 0.0), gap_a + Vector2(tick_r, 0.0), arc_col, 1.4, true)
+			draw_line(gap_a + Vector2(0.0, -tick_r), gap_a + Vector2(0.0, tick_r), arc_col, 1.4, true)
+			draw_line(gap_b + Vector2(-tick_r, 0.0), gap_b + Vector2(tick_r, 0.0), arc_col, 1.4, true)
+			draw_line(gap_b + Vector2(0.0, -tick_r), gap_b + Vector2(0.0, tick_r), arc_col, 1.4, true)
+
+	# 0.5 多桩闭合大阵双色深墨共鸣束
+	if not _ember_phase and _enclosed_pylon_positions.size() >= 2 and _elapsed < 0.45:
+		var beam_t := clampf(1.0 - (_elapsed / 0.45), 0.0, 1.0)
+		var ink_beam := Color(0.07, 0.06, 0.09, 0.88 * beam_t)
+		var violet_beam := Color(0.76, 0.56, 1.0, 0.86 * beam_t)
+		var cyan_beam := Color(0.56, 0.94, 1.0, 0.92 * beam_t)
+		for p_world in _enclosed_pylon_positions:
+			var p_local := to_local(p_world)
+			draw_line(p_local, _centroid, ink_beam, 4.4, true)
+			draw_line(p_local, _centroid, violet_beam, 2.2, true)
+			draw_line(p_local, _centroid, cyan_beam, 1.1, true)
+			draw_circle(p_local, 4.5, ink_beam)
+			draw_circle(p_local, 3.0, cyan_beam)
+
 	# 1. 多边形边界分级演出（GREAT 走马灯电流 / PERFECT 符文脉冲节点）
 	var perim_alpha := (
 		clampf(_ember_remaining / maxf(0.01, _ember_duration), 0.0, 1.0) * 0.65
@@ -555,13 +646,21 @@ func _draw() -> void:
 			_draw_perimeter_marquee(Color(0.98, 0.84, 0.46, 0.72 * perim_alpha), 2.2, 240.0, 6)
 			_draw_perimeter_rune_nodes(perim_alpha)
 
-	# 2. 主雷柱与分支叉电（OK / GREAT / PERFECT 三档差异化）
+	# 2. 主雷柱与分支叉电（OK / GREAT / PERFECT 三档差异化 + 压轴收束重雷）
 	for bolt in _active_bolts:
 		var pts: PackedVector2Array = bolt["points"]
 		var branches: Array = bolt.get("branches", [])
 		var alpha := clampf(float(bolt["ttl"]) / maxf(0.01, float(bolt["max_ttl"])), 0.0, 1.0)
+		var is_finisher := bool(bolt.get("is_finisher", false))
 
-		if _grade == "PERFECT":
+		if is_finisher:
+			draw_polyline(pts, Color(0.56, 0.36, 0.94, alpha * 0.42), 7.6, true)
+			draw_polyline(pts, Color(0.98, 0.84, 0.36, alpha * 0.95), 4.0, true)
+			draw_polyline(pts, Color(0.99, 0.99, 1.0, alpha), 2.2, true)
+			var b_col := Color(0.98, 0.84, 0.44, alpha * 0.70)
+			for br in branches:
+				draw_polyline(br as PackedVector2Array, b_col, 1.5, true)
+		elif _grade == "PERFECT":
 			draw_polyline(pts, Color(0.56, 0.38, 0.96, alpha * 0.35), 5.0, true)
 			draw_polyline(pts, Color(1.0, 0.86, 0.42, alpha * 0.90), 2.6, true)
 			draw_polyline(pts, Color(0.98, 0.98, 1.0, alpha), 1.4, true)

@@ -39,13 +39,18 @@ var _conduit_timer: float = 0.0
 var _conduit_bonus_nodes: int = 6
 var _conduit_bonus_length: float = 240.0
 var _preview_active: bool = false
+var _preview_start_idx: int = -1
 var _preview_from: Vector2 = Vector2.ZERO
 var _preview_to: Vector2 = Vector2.ZERO
+var _pending_has_closure_gap: bool = false
+var _pending_closure_gap_from: Vector2 = Vector2.ZERO
+var _pending_closure_gap_to: Vector2 = Vector2.ZERO
 var _last_turning_deg: float = 0.0
 var _last_min_gap: float = -1.0
 var _last_cut_pos: Vector2 = Vector2.ZERO
 var _cut_fx_timer: float = 0.0
 var _wait_rope_release: bool = false
+var _pair_preview_pylons: Array[ElementalPylon] = []
 
 const MAX_LOCAL_ZAPS: int = 10
 const HIT_NODE_PULSE_TTL: float = 0.14
@@ -106,6 +111,7 @@ func _on_game_state_changed(new_state: int) -> void:
 
 
 func _exit_tree() -> void:
+	_clear_pylon_pair_previews()
 	_active_zaps.clear()
 	_node_hit_pulses.clear()
 	_sync_vfx_fractal_budget(0)
@@ -172,6 +178,7 @@ func _physics_process(delta: float) -> void:
 		if want_emit and not is_emitting:
 			_start_rope()
 		elif not want_emit and is_emitting:
+			_try_release_quasi_closure()
 			clear_rope()
 	else:
 		if not is_emitting:
@@ -179,6 +186,8 @@ func _physics_process(delta: float) -> void:
 
 	if is_emitting:
 		_update_trail_with_player(owner_player.global_position)
+		if _visited_pylons.size() == 1:
+			_sync_pylon_pair_previews()
 		_tick_timer += delta
 		if _tick_timer >= tick_interval:
 			_tick_timer -= tick_interval
@@ -257,6 +266,18 @@ func get_effective_max_gap_arc_ratio() -> float:
 	return max_gap_arc_ratio
 
 
+func get_closure_progress() -> float:
+	if not _preview_active:
+		return 0.0
+	var angle_denom := maxf(1.0, min_turning_deg - preview_turning_deg)
+	var angle_factor := clampf((_last_turning_deg - preview_turning_deg) / angle_denom, 0.0, 1.0)
+	var eff_max_gap := get_effective_max_closure_gap()
+	var gap_factor := 1.0
+	if eff_max_gap < preview_max_gap:
+		gap_factor = clampf((preview_max_gap - _last_min_gap) / maxf(1.0, preview_max_gap - eff_max_gap), 0.0, 1.0)
+	return clampf(angle_factor * 0.45 + gap_factor * 0.55, 0.0, 1.0)
+
+
 func cut_rope(overheat_duration: float = 1.0) -> void:
 	var cut_pos := Vector2.ZERO
 	if not arc_nodes.is_empty():
@@ -283,6 +304,11 @@ func _start_rope() -> void:
 	_tick_timer = tick_interval * 0.75
 	trail_points.clear()
 	_visited_pylons.clear()
+	_preview_start_idx = -1
+	_pending_has_closure_gap = false
+	_pending_closure_gap_from = Vector2.ZERO
+	_pending_closure_gap_to = Vector2.ZERO
+	_clear_pylon_pair_previews()
 	trail_points.append(owner_player.global_position)
 	_check_pylon_magnetic_snap(owner_player.global_position)
 	_rebuild_arc_nodes()
@@ -297,10 +323,15 @@ func clear_rope() -> void:
 	trail_points.clear()
 	arc_nodes.clear()
 	_visited_pylons.clear()
+	_clear_pylon_pair_previews()
 	_active_zaps.clear()
 	_node_hit_pulses.clear()
 	_sync_vfx_fractal_budget(0)
 	_preview_active = false
+	_preview_start_idx = -1
+	_pending_has_closure_gap = false
+	_pending_closure_gap_from = Vector2.ZERO
+	_pending_closure_gap_to = Vector2.ZERO
 	_last_turning_deg = 0.0
 	_last_min_gap = -1.0
 	_sync_visual_lines()
@@ -360,6 +391,7 @@ func _process_node_tick() -> void:
 
 func _check_and_trigger_closure() -> bool:
 	_preview_active = false
+	_preview_start_idx = -1
 	var n := trail_points.size()
 	if n < 5:
 		_last_turning_deg = 0.0
@@ -382,6 +414,9 @@ func _check_and_trigger_closure() -> bool:
 			var arc_len := ArcRopeGeometryScript.compute_polyline_length(trail_points, i + 1, n - 2) + inter.distance_to(trail_points[i + 1]) + trail_points[n - 2].distance_to(inter)
 			var area := ArcRopeGeometryScript.calc_polygon_area(strict_poly)
 			if arc_len >= min_loop_arc_length * 0.85 and area >= min_loop_area:
+				_pending_has_closure_gap = false
+				_pending_closure_gap_from = inter
+				_pending_closure_gap_to = inter
 				_trigger_loop_with_polygon(strict_poly, 0.0, area)
 				_reset_trail_after_closure(tip_curr)
 				return true
@@ -406,6 +441,7 @@ func _check_and_trigger_closure() -> bool:
 	# 预测封口虚线提前视觉引导
 	if turning_deg >= preview_turning_deg and min_gap <= preview_max_gap and sub_arc_len >= min_loop_arc_length * 0.8:
 		_preview_active = true
+		_preview_start_idx = best_idx
 		_preview_from = tip_curr
 		_preview_to = trail_points[best_idx]
 
@@ -420,11 +456,32 @@ func _check_and_trigger_closure() -> bool:
 				quasi_poly.append(trail_points[j])
 			var area := ArcRopeGeometryScript.calc_polygon_area(quasi_poly)
 			if area >= min_loop_area:
+				_pending_has_closure_gap = (min_gap > 1.0)
+				_pending_closure_gap_from = tip_curr
+				_pending_closure_gap_to = trail_points[best_idx]
 				_trigger_loop_with_polygon(quasi_poly, min_gap, area)
 				_reset_trail_after_closure(tip_curr)
 				return true
 
 	return false
+
+
+func _try_release_quasi_closure() -> bool:
+	if not _preview_active or get_closure_progress() < 0.72:
+		return false
+	if _preview_start_idx < 0 or _preview_start_idx >= trail_points.size() - 3:
+		return false
+	var quasi_poly := PackedVector2Array()
+	for j in range(_preview_start_idx, trail_points.size()):
+		quasi_poly.append(trail_points[j])
+	var area := ArcRopeGeometryScript.calc_polygon_area(quasi_poly)
+	if area < min_loop_area:
+		return false
+	_pending_has_closure_gap = (_preview_from.distance_to(_preview_to) > 1.0)
+	_pending_closure_gap_from = _preview_from
+	_pending_closure_gap_to = _preview_to
+	_trigger_loop_with_polygon(quasi_poly, maxf(0.0, _last_min_gap), area)
+	return true
 
 
 func _trigger_loop_with_polygon(loop_poly: PackedVector2Array, gap_dist: float, area: float) -> void:
@@ -434,9 +491,14 @@ func _trigger_loop_with_polygon(loop_poly: PackedVector2Array, gap_dist: float, 
 func _reset_trail_after_closure(anchor_pos: Vector2) -> void:
 	trail_points.clear()
 	_visited_pylons.clear()
+	_clear_pylon_pair_previews()
 	_node_hit_pulses.clear()
 	trail_points.append(anchor_pos)
 	_preview_active = false
+	_preview_start_idx = -1
+	_pending_has_closure_gap = false
+	_pending_closure_gap_from = Vector2.ZERO
+	_pending_closure_gap_to = Vector2.ZERO
 	_last_turning_deg = 0.0
 	_last_min_gap = -1.0
 	_rebuild_arc_nodes()
@@ -447,10 +509,14 @@ func _reset_trail_after_closure(anchor_pos: Vector2) -> void:
 func _prune_visited_pylons() -> void:
 	if _visited_pylons.is_empty():
 		return
+	var changed := false
 	for i in range(_visited_pylons.size() - 1, -1, -1):
 		var p := _visited_pylons[i]
 		if not is_instance_valid(p) or p.is_queued_for_deletion():
 			_visited_pylons.remove_at(i)
+			changed = true
+	if changed:
+		_sync_pylon_pair_previews()
 
 
 func _check_pylon_magnetic_snap(player_pos: Vector2) -> void:
@@ -459,6 +525,7 @@ func _check_pylon_magnetic_snap(player_pos: Vector2) -> void:
 		return
 	_prune_visited_pylons()
 	if tree.get_node_count_in_group("pylons") == 0:
+		_clear_pylon_pair_previews()
 		return
 
 	var closest_pylon: ElementalPylon = null
@@ -478,9 +545,65 @@ func _check_pylon_magnetic_snap(player_pos: Vector2) -> void:
 	if not _visited_pylons.is_empty() and _visited_pylons.back() == closest_pylon:
 		return
 
-	if not _visited_pylons.is_empty():
+	var was_empty := _visited_pylons.is_empty()
+	if not was_empty:
 		PylonLinkManager.link_pylons(_visited_pylons.back(), closest_pylon)
 	_visited_pylons.append(closest_pylon)
+	if was_empty:
+		var am := _get_audio_manager()
+		if am != null and am.has_method("play_sfx"):
+			am.call("play_sfx", "pylon_latch", 1.0, -1.0)
+		var vfx := _get_vfx_manager()
+		if vfx != null and vfx.has_method("spawn_burst_ring"):
+			var latch_col := ElementalComponent.get_element_color(closest_pylon.element).lerp(Color.WHITE, 0.35)
+			vfx.call("spawn_burst_ring", closest_pylon.global_position, 14.0, 44.0, latch_col, 0.24, 1.0, 8, false)
+	_sync_pylon_pair_previews()
+
+
+func _clear_pylon_pair_previews() -> void:
+	for p in _pair_preview_pylons:
+		if is_instance_valid(p) and not p.is_queued_for_deletion():
+			p.is_pair_preview = false
+	_pair_preview_pylons.clear()
+	if is_inside_tree():
+		var tree := get_tree()
+		if tree != null and tree.get_node_count_in_group("pylons") > 0:
+			for node in tree.get_nodes_in_group("pylons"):
+				var pylon := node as ElementalPylon
+				if pylon != null and is_instance_valid(pylon) and not pylon.is_queued_for_deletion():
+					pylon.is_pair_preview = false
+
+
+func _sync_pylon_pair_previews() -> void:
+	if not is_emitting or _visited_pylons.size() != 1 or not is_inside_tree():
+		_clear_pylon_pair_previews()
+		return
+	var anchor := _visited_pylons[0]
+	if not is_instance_valid(anchor) or anchor.is_queued_for_deletion():
+		_clear_pylon_pair_previews()
+		return
+	var tree := get_tree()
+	if tree == null or tree.get_node_count_in_group("pylons") == 0:
+		_clear_pylon_pair_previews()
+		return
+
+	var max_pair_dist := get_effective_max_rope_length() * 0.75
+	var max_pair_dist_sq := max_pair_dist * max_pair_dist
+	var anchor_col := ElementalComponent.get_element_color(anchor.element)
+	_pair_preview_pylons.clear()
+	for node in tree.get_nodes_in_group("pylons"):
+		var pylon := node as ElementalPylon
+		if pylon == null or not is_instance_valid(pylon) or pylon.is_queued_for_deletion():
+			continue
+		if pylon == anchor:
+			pylon.is_pair_preview = false
+			continue
+		if anchor.global_position.distance_squared_to(pylon.global_position) <= max_pair_dist_sq:
+			pylon.is_pair_preview = true
+			pylon.pair_preview_color = anchor_col.lerp(ElementalComponent.get_element_color(pylon.element), 0.5)
+			_pair_preview_pylons.append(pylon)
+		else:
+			pylon.is_pair_preview = false
 
 
 func _sync_visual_lines(live_tip = null) -> void:
@@ -499,6 +622,14 @@ func _get_vfx_manager() -> Node:
 		if tree != null and tree.root != null:
 			_cached_vfx_manager = tree.root.get_node_or_null("VFXManager")
 			return _cached_vfx_manager
+	return null
+
+
+func _get_audio_manager() -> Node:
+	if is_inside_tree():
+		var tree := get_tree()
+		if tree != null and tree.root != null:
+			return tree.root.get_node_or_null("AudioManager")
 	return null
 
 

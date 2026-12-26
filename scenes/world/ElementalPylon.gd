@@ -26,6 +26,9 @@ var _anim_time: float = 0.0
 var _pulse_timer: float = 0.0
 var _ult_flash_timer: float = 0.0
 var _last_normal_blast_count: int = 0
+var is_marked_for_replace: bool = false
+var is_pair_preview: bool = false
+var pair_preview_color: Color = Color(0.55, 0.88, 1.0, 1.0)
 var _blast_vfx: Array[Dictionary] = []
 var _core_glow_sprite: Sprite2D = null
 var _altar_poly: PackedVector2Array = PackedVector2Array()
@@ -69,6 +72,8 @@ func _process(delta: float) -> void:
 		or _pulse_timer > 0.0
 		or _ult_flash_timer > 0.0
 		or lush_buff_timer > 0.0
+		or is_marked_for_replace
+		or is_pair_preview
 		or not _blast_vfx.is_empty()
 	)
 	_anim_time += delta
@@ -95,6 +100,8 @@ func _process(delta: float) -> void:
 		or _pulse_timer > 0.0
 		or _ult_flash_timer > 0.0
 		or lush_buff_timer > 0.0
+		or is_marked_for_replace
+		or is_pair_preview
 		or not _blast_vfx.is_empty()
 	)
 	var cur_eff_max := get_effective_max_charges()
@@ -114,6 +121,9 @@ func setup(p_element: int, p_is_wild: bool = true) -> void:
 	_pulse_timer = 0.0
 	_ult_flash_timer = 0.0
 	_last_normal_blast_count = 0
+	is_marked_for_replace = false
+	is_pair_preview = false
+	pair_preview_color = Color(0.55, 0.88, 1.0, 1.0)
 	_blast_vfx.clear()
 	_ensure_core_glow_sprite()
 	_update_core_glow_sprite()
@@ -365,11 +375,38 @@ func _draw() -> void:
 	draw_colored_polygon(_core_poly, Color(body_col.r * 0.85, body_col.g * 0.85, body_col.b * 0.85, 0.96))
 	draw_polyline(_core_loop, INK_COLOR, 2.2)
 
-	# 野生桩 vs 自建桩底座标识
+	# 野生桩 vs 自建桩底座标识 + 自建桩古铜金铆钉外框
 	if is_wild:
 		draw_circle(Vector2.ZERO, 4.5, Color(0.94, 0.90, 0.82, 0.92))
 	else:
+		var bronze := Color(0.84, 0.66, 0.34, 0.96)
+		var frame_rect := Rect2(Vector2(-18.0, -18.0), Vector2(36.0, 36.0))
+		draw_rect(frame_rect, INK_COLOR, false, 3.6)
+		draw_rect(frame_rect, bronze, false, 1.8)
+		for rx in [-18.0, 18.0]:
+			for ry in [-18.0, 18.0]:
+				var rivet_pos := Vector2(rx, ry)
+				draw_circle(rivet_pos, 3.4, INK_COLOR)
+				draw_circle(rivet_pos, 2.2, bronze)
 		draw_rect(Rect2(Vector2(-4.0, -4.0), Vector2(8.0, 8.0)), Color(0.94, 0.90, 0.82, 0.92), false, 1.8)
+
+	# 即将顶替呼吸虚线警示环
+	if is_marked_for_replace:
+		var warn_r := 35.0 + sin(_anim_time * 5.0) * 2.0
+		var warn_col := Color(0.96, 0.62, 0.28, 0.82)
+		var dash_count := 12
+		var step_ang := TAU / float(dash_count)
+		for i in range(dash_count):
+			var a0 := _anim_time * 0.8 + float(i) * step_ang
+			draw_arc(Vector2.ZERO, warn_r, a0, a0 + step_ang * 0.55, 6, warn_col, 2.0)
+
+	# 雷绳单桩挂钩配对预览感应波纹
+	if is_pair_preview:
+		var ripple_t := fmod(_anim_time * 28.0, 14.0) / 14.0
+		var ripple_r := 38.0 + ripple_t * 14.0
+		var ripple_alpha := (1.0 - ripple_t) * 0.48
+		var ripple_col := Color(pair_preview_color.r, pair_preview_color.g, pair_preview_color.b, ripple_alpha)
+		draw_arc(Vector2.ZERO, ripple_r, 0.0, TAU, 28, ripple_col, 1.8)
 
 	# 火桩超载 / 大范围爆炸哑光地牢视觉反馈
 	for vfx in _blast_vfx:

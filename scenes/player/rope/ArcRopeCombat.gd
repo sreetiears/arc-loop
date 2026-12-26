@@ -279,9 +279,20 @@ func trigger_loop_with_polygon(rope_node: Node2D, loop_poly: PackedVector2Array,
 			if ArcRopeGeometry.is_point_in_or_near_polygon(pylon.global_position, loop_poly, 48.0):
 				enclosed_pylons.append(pylon)
 
+	var pylon_positions: Array[Vector2] = []
+	for p in enclosed_pylons:
+		if p != null and is_instance_valid(p):
+			pylon_positions.append(p.global_position)
+
 	var zone := LightningZone.new()
 	zone.enclosed_pylon_count = enclosed_pylons.size()
 	zone.setup(loop_poly, quality, circularity, grade, mult, dur, interval)
+	zone.configure_closure_fx(
+		bool(rope._pending_has_closure_gap),
+		rope._pending_closure_gap_from,
+		rope._pending_closure_gap_to,
+		pylon_positions
+	)
 	rope.get_tree().current_scene.add_child(zone)
 
 	if enclosed_pylons.size() >= 2:
