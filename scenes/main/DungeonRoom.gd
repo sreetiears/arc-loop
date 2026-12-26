@@ -798,6 +798,8 @@ func _on_loop_triggered(
 		centroid = player.global_position
 	if _grade == "PERFECT":
 		_trigger_grid_pulse(centroid, 1.0, -1.0, Color(0.86, 0.66, 0.98, 1.0))
+	elif _grade == "GREAT":
+		_trigger_grid_pulse(centroid, 1.0, -1.0, Color(0.36, 0.88, 1.0, 1.0))
 	else:
 		_trigger_grid_pulse(centroid, 1.0)
 
@@ -871,6 +873,8 @@ func _on_rope_cut(world_pos: Vector2, overheat_duration: float) -> void:
 
 
 func _on_shield_broken(world_pos: Vector2, _enemy_node: Node, _source_tag: String) -> void:
+	if _source_tag == "cutter_counter" or _source_tag == "cutter_yank":
+		return
 	_popup_mgr.spawn_text_popup(self, world_pos + Vector2(0.0, -18.0), "护盾击破!", Color(0.55, 0.92, 1.0, 1.0))
 
 

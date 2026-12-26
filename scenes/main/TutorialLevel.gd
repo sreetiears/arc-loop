@@ -593,6 +593,8 @@ func _on_loop_triggered(
 		centroid = player.global_position
 	if _grade == "PERFECT":
 		_trigger_grid_pulse(centroid, 1.0, -1.0, Color(0.86, 0.66, 0.98, 1.0))
+	elif _grade == "GREAT":
+		_trigger_grid_pulse(centroid, 1.0, -1.0, Color(0.36, 0.88, 1.0, 1.0))
 	else:
 		_trigger_grid_pulse(centroid, 1.0)
 

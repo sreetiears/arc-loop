@@ -34,8 +34,11 @@ const _LUNAR_COLOR := Color(0.95, 0.98, 1.0, 1.0)
 const _LUNAR_OUTLINE := Color(0.24, 0.58, 0.95, 1.0)
 const _REACTION_OUTLINE := Color(0.03, 0.04, 0.08, 0.95)
 const _UNSET_COLOR := Color(-1.0, -1.0, -1.0, -1.0)
-const _PARABOLIC_GRAVITY: float = 420.0
+const _PARABOLIC_GRAVITY: float = 380.0
 const _PARABOLIC_DAMPING: float = 2.8
+const _PARABOLIC_MAX_FALL_SPEED: float = 24.0
+
+static var _parabolic_side_sign: float = 1.0
 
 const _REACTION_DISPLAY_MAP := {
 	"overload": "超载",
@@ -192,7 +195,7 @@ func _process(delta: float) -> void:
 
 	if _use_parabolic:
 		position += _vel * delta
-		_vel.y += _gravity * delta
+		_vel.y = minf(_vel.y + _gravity * delta, _PARABOLIC_MAX_FALL_SPEED)
 		_vel.x *= exp(-_PARABOLIC_DAMPING * delta)
 	else:
 		var t := clampf(_elapsed / _duration, 0.0, 1.0)
@@ -290,7 +293,8 @@ func _apply_standard_label_style() -> void:
 
 func _init_parabolic_launch() -> void:
 	_use_parabolic = true
-	_vel = Vector2(randf_range(-52.0, 52.0), randf_range(-175.0, -140.0))
+	_parabolic_side_sign = -_parabolic_side_sign
+	_vel = Vector2(_parabolic_side_sign * randf_range(34.0, 68.0), randf_range(-195.0, -168.0))
 	_gravity = _PARABOLIC_GRAVITY
 
 

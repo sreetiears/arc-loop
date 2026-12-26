@@ -11,6 +11,7 @@ const HEAVY_REACTION_IDS := {
 	"melt": true,
 	"shock_overcap": true,
 	"cutter_counter": true,
+	"cutter_yank": true,
 }
 
 var _active_popups: Array[DamagePopup] = []
@@ -120,7 +121,6 @@ func acquire_popup(room: Node2D) -> DamagePopup:
 func on_enemy_damaged(room: Node2D, world_pos: Vector2, amount: float, is_lightning: bool, icd_applied: bool) -> void:
 	_reset_popup_frame_cache_if_needed()
 	var is_max_shock: bool = bool(EventBus._next_damage_is_max_shock)
-	EventBus._next_damage_is_max_shock = false
 	var key: int = _make_damage_popup_key(world_pos, false, false)
 	if _frame_dmg_popups.has(key):
 		var existing := _frame_dmg_popups[key] as DamagePopup

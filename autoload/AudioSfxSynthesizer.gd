@@ -709,7 +709,7 @@ static func _synth_ambient_intense() -> AudioStreamWAV:
 	var n := int(dur * float(SAMPLE_RATE))
 	var buf := PackedFloat32Array()
 	buf.resize(n)
-	# 全频率均为 0.25 Hz 的整数倍（含 2.0 Hz 双搏心跳脉冲），零尾部淡出保证完美无缝循环
+	# 全频率均为 0.25 Hz 的整数倍（A 小调 55/82.5/110/130.75/116.5 Hz + 2.0 Hz 双搏心跳脉冲），零尾部淡出保证完美无缝循环
 	for i in range(n):
 		var t := float(i) / float(SAMPLE_RATE)
 		var p1 := 0.5 + 0.5 * sin(TAU * 2.0 * t - PI * 0.5)
@@ -719,9 +719,10 @@ static func _synth_ambient_intense() -> AudioStreamWAV:
 		var fm := 0.35 * sin(TAU * 55.0 * t) * pulse
 		var sub := sin(TAU * 55.0 * t + fm) * 0.58
 		var fifth := sin(TAU * 82.5 * t) * 0.24
-		var oct := sin(TAU * 110.0 * t + 0.20 * sin(TAU * 4.0 * t)) * 0.18
-		var tension := sin(TAU * 137.5 * t) * 0.10 * wave_mod
-		buf[i] = tanh((sub + fifth + oct + tension) * pulse * wave_mod * 0.72)
+		var oct := sin(TAU * 110.0 * t + 0.20 * sin(TAU * 4.0 * t)) * 0.16
+		var minor_third := sin(TAU * 130.75 * t) * 0.09 * wave_mod
+		var dark_b2 := sin(TAU * 116.5 * t) * 0.045 * (1.0 - wave_mod * 0.5)
+		buf[i] = tanh((sub + fifth + oct + minor_third + dark_b2) * pulse * wave_mod * 0.72)
 	var wav := _create_wav_from_samples(buf)
 	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
 	wav.loop_begin = 0

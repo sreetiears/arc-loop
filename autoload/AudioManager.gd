@@ -510,14 +510,25 @@ func _stop_ambient_players() -> void:
 		_ambient_intense_player.stop()
 
 
+func _is_menu_scene_or_state() -> bool:
+	var state := GameManager.current_state if GameManager != null else GameManager.GameState.PLAYING
+	if state == GameManager.GameState.TITLE or state == GameManager.GameState.RESULT:
+		return true
+	var tree := get_tree()
+	if tree != null and tree.current_scene != null and is_instance_valid(tree.current_scene):
+		var sname := tree.current_scene.name
+		if sname == "TitleScreen" or sname == "ResultScreen":
+			return true
+	return false
+
+
 func _sync_ambient_playback_state() -> void:
 	if _ambient_explore_player == null or _ambient_intense_player == null:
 		return
 	if _muted:
 		_stop_ambient_players()
 		return
-	var state := GameManager.current_state if GameManager != null else GameManager.GameState.PLAYING
-	if state == GameManager.GameState.TITLE or state == GameManager.GameState.RESULT:
+	if _is_menu_scene_or_state():
 		if not _ambient_explore_player.playing and not _ambient_intense_player.playing:
 			_ambient_fade_db = AMBIENT_STOP_DB
 			_apply_ambient_volumes()
@@ -536,7 +547,7 @@ func _update_ambient_mix(unscaled_dt: float) -> void:
 
 	var state := GameManager.current_state if GameManager != null else GameManager.GameState.PLAYING
 	var is_paused_flag := GameManager.is_paused if GameManager != null else false
-	var is_menu := (state == GameManager.GameState.TITLE or state == GameManager.GameState.RESULT)
+	var is_menu := _is_menu_scene_or_state()
 
 	if is_menu:
 		if unscaled_dt > 0.0:

@@ -24,6 +24,7 @@ const HEAVY_REACTION_IDS := {
 	"melt": true,
 	"shock_overcap": true,
 	"cutter_counter": true,
+	"cutter_yank": true,
 }
 
 @onready var player: Player = $Player
@@ -279,7 +280,6 @@ func _acquire_popup() -> DamagePopup:
 func _on_enemy_damaged(world_pos: Vector2, amount: float, is_lightning: bool, icd_applied: bool) -> void:
 	_reset_popup_frame_cache_if_needed()
 	var is_max_shock: bool = bool(EventBus._next_damage_is_max_shock)
-	EventBus._next_damage_is_max_shock = false
 	var key: int = _make_damage_popup_key(world_pos, false, false)
 	if _frame_dmg_popups.has(key):
 		var existing := _frame_dmg_popups[key] as DamagePopup
@@ -474,6 +474,8 @@ func _on_loop_triggered(
 		centroid = player.global_position
 	if _grade == "PERFECT":
 		_trigger_grid_pulse(centroid, 1.0, -1.0, Color(0.86, 0.66, 0.98, 1.0))
+	elif _grade == "GREAT":
+		_trigger_grid_pulse(centroid, 1.0, -1.0, Color(0.36, 0.88, 1.0, 1.0))
 	else:
 		_trigger_grid_pulse(centroid, 1.0)
 

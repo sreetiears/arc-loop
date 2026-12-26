@@ -25,6 +25,9 @@ class ChaseState extends State:
 		var cutter := actor as CutterEnemy
 		if cutter == null:
 			return
+		if cutter.elemental_comp != null and cutter.elemental_comp.is_frozen():
+			cutter.apply_movement_and_knockback(Vector2.ZERO)
+			return
 		var rope := cutter.get_player_rope()
 		if cutter.can_intercept_rope(rope):
 			state_machine.transition_to("InterceptRope")
@@ -54,6 +57,10 @@ class InterceptRopeState extends State:
 	func physics_update(_delta: float) -> void:
 		var cutter := actor as CutterEnemy
 		if cutter == null:
+			return
+		if cutter.elemental_comp != null and cutter.elemental_comp.is_frozen():
+			cutter.apply_movement_and_knockback(Vector2.ZERO)
+			state_machine.transition_to("Chase")
 			return
 		var rope := cutter.get_player_rope()
 		if not cutter.can_intercept_rope(rope):
@@ -88,6 +95,7 @@ class InterceptRopeState extends State:
 
 class BiteWarnState extends State:
 	var _timer: float = BITE_WARN_DURATION
+	var _enter_player_dist: float = 0.0
 
 	func enter(msg: Dictionary = {}) -> void:
 		_timer = BITE_WARN_DURATION
@@ -96,6 +104,8 @@ class BiteWarnState extends State:
 			return
 		cutter.is_biting_rope = true
 		cutter._counter_loop_hit = false
+		var player := cutter.get_target_player()
+		_enter_player_dist = player.global_position.distance_to(cutter.global_position) if (player != null and is_instance_valid(player)) else 0.0
 		var bite_pos: Vector2 = msg.get("bite_pos", cutter.global_position)
 		cutter.target_rope_pos = bite_pos
 		if cutter.is_inside_tree():
@@ -154,11 +164,15 @@ class BiteWarnState extends State:
 				state_machine.transition_to("Recover", {"duration": 1.6})
 			return
 
-		# Counter B: 预警窗口内无敌冲刺拉开雷绳反拉破刃
+		# Counter B: 预警窗口内无敌冲刺拉开雷绳或相位穿斩反拉破刃
 		var rope := cutter.get_player_rope()
 		var player := cutter.get_target_player()
 		if player != null and is_instance_valid(player) and bool(player.get("is_invulnerable")):
 			var yanked := (rope == null or not rope.is_rope_active())
+			if not yanked:
+				var cur_dist := player.global_position.distance_to(cutter.global_position)
+				if cur_dist >= _enter_player_dist + 42.0 or cur_dist <= cutter.hit_radius + 20.0:
+					yanked = true
 			if not yanked:
 				yanked = true
 				var yank_thresh_sq := (CUT_RADIUS + 14.0) * (CUT_RADIUS + 14.0)
