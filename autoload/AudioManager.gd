@@ -6,11 +6,25 @@ const MAX_VOICES: int = 14
 const KILL_STREAK_WINDOW: float = 2.2
 const ELECTRO_TICK_COOLDOWN: float = 0.065
 const REACTION_SFX_COOLDOWN: float = 0.045
+const AMBIENT_EXPLORE_BASE_DB: float = -22.0
+const AMBIENT_INTENSE_MIN_DB: float = -80.0
+const AMBIENT_INTENSE_MAX_DB: float = -15.5
+const AMBIENT_DUCK_DB: float = -12.0
+const AMBIENT_STOP_DB: float = -42.0
 const AudioSfxSynthesizer := preload("res://autoload/AudioSfxSynthesizer.gd")
 
 var _streams: Dictionary = {}
+var _ambient_streams: Dictionary = {}
 var _voices: Array[AudioStreamPlayer] = []
 var _voice_cursor: int = 0
+
+var _ambient_container: Node = null
+var _ambient_explore_player: AudioStreamPlayer = null
+var _ambient_intense_player: AudioStreamPlayer = null
+var _ambient_intensity: float = 0.0
+var _ambient_duck_db: float = 0.0
+var _ambient_fade_db: float = 0.0
+var _boss_phase2_active: bool = false
 
 var _muted: bool = false
 var _master_volume: float = 1.0
@@ -41,8 +55,10 @@ func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
 	_build_all_streams()
 	_init_voice_pool()
+	_init_ambient_loops()
 	_sync_audio_server()
 	_connect_signals()
+	_sync_ambient_playback_state()
 
 
 func _process(delta: float) -> void:
@@ -51,6 +67,7 @@ func _process(delta: float) -> void:
 		_audio_clock += unscaled_dt
 	if GameManager != null and GameManager.current_state == GameManager.GameState.PLAYING and not GameManager.is_paused:
 		_tick_kill_streak(delta)
+	_update_ambient_mix(unscaled_dt if delta > 0.0 else 0.0)
 
 
 func advance_timers(dt: float) -> void:
@@ -59,6 +76,7 @@ func advance_timers(dt: float) -> void:
 	_audio_clock += dt
 	if GameManager != null and GameManager.current_state == GameManager.GameState.PLAYING and not GameManager.is_paused:
 		_tick_kill_streak(dt)
+	_update_ambient_mix(dt)
 
 
 func play_sfx(sfx_id: String, pitch_scale: float = 1.0, volume_db: float = 0.0) -> bool:
@@ -104,6 +122,9 @@ func set_muted(muted: bool) -> void:
 	if _muted:
 		for p in _voices:
 			p.stop()
+		_stop_ambient_players()
+	else:
+		_sync_ambient_playback_state()
 	if changed and EventBus != null:
 		EventBus.audio_mute_changed.emit(_muted)
 
@@ -139,6 +160,10 @@ func reset_run_audio() -> void:
 	_last_player_hp = -1.0
 	_cooldowns.clear()
 	_reaction_sfx_cooldowns.clear()
+	_boss_phase2_active = false
+	_ambient_intensity = 0.0
+	_ambient_duck_db = 0.0
+	_apply_ambient_volumes()
 
 
 func reset_state(reset_settings: bool = false) -> void:
@@ -154,6 +179,7 @@ func reset_state(reset_settings: bool = false) -> void:
 	if reset_settings:
 		set_muted(false)
 		set_master_volume(1.0)
+	_sync_ambient_playback_state()
 
 
 func get_registered_sfx_ids() -> Array[String]:
@@ -174,6 +200,22 @@ func get_play_count(sfx_id: String = "") -> int:
 	return int(_play_counts.get(sfx_id, 0))
 
 
+func get_ambient_intensity() -> float:
+	return _ambient_intensity
+
+
+func get_ambient_duck_db() -> float:
+	return _ambient_duck_db
+
+
+func is_boss_phase2_active() -> bool:
+	return _boss_phase2_active
+
+
+func get_ambient_streams() -> Dictionary:
+	return _ambient_streams.duplicate()
+
+
 # ------------------------------------------------------------------------------
 # 内部计时与语音池初始化
 # ------------------------------------------------------------------------------
@@ -187,6 +229,29 @@ func _init_voice_pool() -> void:
 		player.bus = &"Master"
 		add_child(player)
 		_voices.append(player)
+
+
+func _init_ambient_loops() -> void:
+	_ambient_container = Node.new()
+	_ambient_container.name = "AmbientLoopContainer"
+	_ambient_container.process_mode = Node.PROCESS_MODE_ALWAYS
+	add_child(_ambient_container)
+
+	_ambient_explore_player = AudioStreamPlayer.new()
+	_ambient_explore_player.name = "AmbientExplore"
+	_ambient_explore_player.process_mode = Node.PROCESS_MODE_ALWAYS
+	_ambient_explore_player.bus = &"Master"
+	_ambient_explore_player.stream = _ambient_streams.get("ambient_explore", null) as AudioStreamWAV
+	_ambient_container.add_child(_ambient_explore_player)
+
+	_ambient_intense_player = AudioStreamPlayer.new()
+	_ambient_intense_player.name = "AmbientIntense"
+	_ambient_intense_player.process_mode = Node.PROCESS_MODE_ALWAYS
+	_ambient_intense_player.bus = &"Master"
+	_ambient_intense_player.stream = _ambient_streams.get("ambient_intense", null) as AudioStreamWAV
+	_ambient_container.add_child(_ambient_intense_player)
+
+	_apply_ambient_volumes()
 
 
 func _sync_audio_server() -> void:
@@ -230,6 +295,10 @@ func _connect_signals() -> void:
 	EventBus.portal_entered.connect(_on_portal_entered)
 	EventBus.upgrade_chosen.connect(_on_upgrade_chosen)
 	EventBus.boss_spawned.connect(_on_boss_spawned)
+	EventBus.boss_health_changed.connect(_on_boss_health_changed)
+	EventBus.boss_defeated.connect(_on_boss_defeated)
+	EventBus.shock_overcapped.connect(_on_shock_overcapped)
+	EventBus.phase_overload_triggered.connect(_on_phase_overload_triggered)
 	EventBus.impact_hitstop_triggered.connect(_on_impact_hitstop_triggered)
 	EventBus.cinematic_closeup_started.connect(_on_cinematic_closeup_started)
 
@@ -305,11 +374,13 @@ func _on_player_health_changed(current: float, _maximum: float) -> void:
 
 func _on_room_loaded(_room_index: int, _room_name: String, _is_boss: bool, _is_endless: bool) -> void:
 	_last_player_hp = -1.0
+	_boss_phase2_active = false
 
 
 func _on_game_state_changed(new_state: int) -> void:
 	if GameManager != null and new_state == GameManager.GameState.RESULT:
 		play_sfx("victory" if GameManager.run_victory else "defeat")
+	_sync_ambient_playback_state()
 
 
 func _on_pylon_cast(_pylon: Node, _element: int, _active_count: int, _max_count: int) -> void:
@@ -352,7 +423,25 @@ func _on_upgrade_chosen(_upgrade: Resource) -> void:
 
 
 func _on_boss_spawned(_boss: Node, _display_name: String, _max_hp: float) -> void:
+	_boss_phase2_active = false
 	play_sfx("boss_spawn")
+
+
+func _on_boss_health_changed(current: float, maximum: float, _shield_element: int) -> void:
+	if current > 0.0 and maximum > 0.0 and current <= maximum * 0.5:
+		_boss_phase2_active = true
+
+
+func _on_boss_defeated() -> void:
+	_boss_phase2_active = false
+
+
+func _on_shock_overcapped(_world_pos: Vector2, _enemy_node: Node) -> void:
+	play_sfx("shock_overcap")
+
+
+func _on_phase_overload_triggered(_world_pos: Vector2, _dir: Vector2) -> void:
+	play_sfx("phase_overload")
 
 
 func _on_impact_hitstop_triggered(
@@ -396,3 +485,100 @@ func _on_cinematic_closeup_started(
 
 func _build_all_streams() -> void:
 	_streams = AudioSfxSynthesizer.build_all_streams()
+	_ambient_streams = AudioSfxSynthesizer.build_ambient_loops()
+
+
+func _ensure_ambient_playing() -> void:
+	if _muted:
+		return
+	if _ambient_explore_player != null and is_instance_valid(_ambient_explore_player):
+		if _ambient_explore_player.stream == null and _ambient_streams.has("ambient_explore"):
+			_ambient_explore_player.stream = _ambient_streams["ambient_explore"] as AudioStreamWAV
+		if not _ambient_explore_player.playing and _ambient_explore_player.stream != null:
+			_ambient_explore_player.play()
+	if _ambient_intense_player != null and is_instance_valid(_ambient_intense_player):
+		if _ambient_intense_player.stream == null and _ambient_streams.has("ambient_intense"):
+			_ambient_intense_player.stream = _ambient_streams["ambient_intense"] as AudioStreamWAV
+		if not _ambient_intense_player.playing and _ambient_intense_player.stream != null:
+			_ambient_intense_player.play()
+
+
+func _stop_ambient_players() -> void:
+	if _ambient_explore_player != null and is_instance_valid(_ambient_explore_player) and _ambient_explore_player.playing:
+		_ambient_explore_player.stop()
+	if _ambient_intense_player != null and is_instance_valid(_ambient_intense_player) and _ambient_intense_player.playing:
+		_ambient_intense_player.stop()
+
+
+func _sync_ambient_playback_state() -> void:
+	if _ambient_explore_player == null or _ambient_intense_player == null:
+		return
+	if _muted:
+		_stop_ambient_players()
+		return
+	var state := GameManager.current_state if GameManager != null else GameManager.GameState.PLAYING
+	if state == GameManager.GameState.TITLE or state == GameManager.GameState.RESULT:
+		if not _ambient_explore_player.playing and not _ambient_intense_player.playing:
+			_ambient_fade_db = AMBIENT_STOP_DB
+			_apply_ambient_volumes()
+		return
+	_ambient_fade_db = 0.0
+	_ensure_ambient_playing()
+	_apply_ambient_volumes()
+
+
+func _update_ambient_mix(unscaled_dt: float) -> void:
+	if _ambient_explore_player == null or _ambient_intense_player == null:
+		return
+	if _muted:
+		_stop_ambient_players()
+		return
+
+	var state := GameManager.current_state if GameManager != null else GameManager.GameState.PLAYING
+	var is_paused_flag := GameManager.is_paused if GameManager != null else false
+	var is_menu := (state == GameManager.GameState.TITLE or state == GameManager.GameState.RESULT)
+
+	if is_menu:
+		if unscaled_dt > 0.0:
+			_ambient_fade_db = lerpf(_ambient_fade_db, AMBIENT_STOP_DB, 1.0 - exp(-10.0 * unscaled_dt))
+		if _ambient_fade_db <= AMBIENT_STOP_DB + 0.5:
+			_ambient_fade_db = AMBIENT_STOP_DB
+			_stop_ambient_players()
+		else:
+			_apply_ambient_volumes()
+		return
+
+	_ensure_ambient_playing()
+	if unscaled_dt > 0.0:
+		_ambient_fade_db = lerpf(_ambient_fade_db, 0.0, 1.0 - exp(-12.0 * unscaled_dt))
+		if absf(_ambient_fade_db) < 0.05:
+			_ambient_fade_db = 0.0
+
+	var should_duck := is_paused_flag or state == GameManager.GameState.DRAFTING or state == GameManager.GameState.PAUSED
+	var target_duck := AMBIENT_DUCK_DB if should_duck else 0.0
+	if unscaled_dt > 0.0:
+		_ambient_duck_db = lerpf(_ambient_duck_db, target_duck, 1.0 - exp(-10.0 * unscaled_dt))
+		if absf(_ambient_duck_db - target_duck) < 0.05:
+			_ambient_duck_db = target_duck
+
+	if state == GameManager.GameState.PLAYING and not is_paused_flag:
+		var enemy_count := EnemySpatialGrid.get_active_count() if EnemySpatialGrid != null else 0
+		var target_intensity := clampf(float(enemy_count) / 12.0, 0.0, 0.65) + clampf(float(_kill_streak) / 8.0, 0.0, 0.35)
+		if _boss_phase2_active:
+			target_intensity = maxf(target_intensity, 0.90)
+		target_intensity = clampf(target_intensity, 0.0, 1.0)
+		if unscaled_dt > 0.0:
+			_ambient_intensity = lerpf(_ambient_intensity, target_intensity, 1.0 - exp(-3.5 * unscaled_dt))
+
+	_apply_ambient_volumes()
+
+
+func _apply_ambient_volumes() -> void:
+	var explore_db := lerpf(AMBIENT_EXPLORE_BASE_DB, -26.0, _ambient_intensity)
+	var intense_lin := lerpf(0.0001, db_to_linear(AMBIENT_INTENSE_MAX_DB), _ambient_intensity)
+	var intense_db := AMBIENT_INTENSE_MIN_DB if _ambient_intensity <= 0.0005 else linear_to_db(intense_lin)
+	var offset_db := _ambient_duck_db + _ambient_fade_db
+	if _ambient_explore_player != null and is_instance_valid(_ambient_explore_player):
+		_ambient_explore_player.volume_db = clampf(explore_db + offset_db, -80.0, 0.0)
+	if _ambient_intense_player != null and is_instance_valid(_ambient_intense_player):
+		_ambient_intense_player.volume_db = clampf(intense_db + offset_db, -80.0, 0.0)

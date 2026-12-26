@@ -35,7 +35,20 @@ static func build_all_streams() -> Dictionary:
 	streams["ui_confirm"] = _synth_arpeggio([587.33, 880.0], 0.055, 0.24)
 	streams["impact_crunch"] = _synth_impact_crunch()
 	streams["closeup_whoosh"] = _synth_closeup_whoosh()
+	streams["pylon_latch"] = _synth_pylon_latch()
+	streams["phase_overload"] = _synth_phase_overload()
+	streams["thunder_crack"] = _synth_thunder_crack()
+	streams["thunder_finisher"] = _synth_thunder_finisher()
+	streams["shock_overcap"] = _synth_shock_overcap()
+	streams["cutter_spark"] = _synth_cutter_spark()
 	return streams
+
+
+static func build_ambient_loops() -> Dictionary:
+	var loops: Dictionary = {}
+	loops["ambient_explore"] = _synth_ambient_explore()
+	loops["ambient_intense"] = _synth_ambient_intense()
+	return loops
 
 
 static func _post_process_warm(samples: PackedFloat32Array, cutoff_hz: float = 3400.0) -> PackedFloat32Array:
@@ -516,3 +529,201 @@ static func _synth_closeup_whoosh() -> AudioStreamWAV:
 		var air := (lp * 0.70 + bp * 0.45) * air_env * 0.46
 		buf[i] = clampf(sub_tone + air, -1.0, 1.0)
 	return _create_wav_from_samples(_post_process_warm(buf, 1900.0))
+
+
+static func _synth_pylon_latch() -> AudioStreamWAV:
+	var dur := 0.075
+	var n := int(dur * SAMPLE_RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var phase := 0.0
+	var rng := 7541
+	var hp_prev := 0.0
+	for i in range(n):
+		var t := float(i) / float(SAMPLE_RATE)
+		var u := t / dur
+		rng = _lcg_next(rng)
+		var white := _lcg_bipolar(rng)
+		var hp := white - hp_prev * 0.88
+		hp_prev = white
+		var latch_freq := lerpf(1680.0, 980.0, pow(u, 0.45))
+		phase += TAU * latch_freq / float(SAMPLE_RATE)
+		var ping := (sin(TAU * 1320.0 * t) * 0.55 + sin(TAU * 1980.0 * t) * 0.35) * exp(-t * 42.0)
+		var click := (sin(phase) * 0.50 + hp * 0.45) * exp(-t * 72.0)
+		var env := minf(1.0, t / 0.002)
+		buf[i] = clampf((ping * 0.45 + click * 0.55) * env * 0.42, -1.0, 1.0)
+	return _create_wav_from_samples(_post_process_warm(buf, 4200.0))
+
+
+static func _synth_phase_overload() -> AudioStreamWAV:
+	var dur := 0.18
+	var n := int(dur * SAMPLE_RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var phase := 0.0
+	var rng := 8123
+	var hp_prev := 0.0
+	for i in range(n):
+		var t := float(i) / float(SAMPLE_RATE)
+		var u := t / dur
+		rng = _lcg_next(rng)
+		var white := _lcg_bipolar(rng)
+		var hp := white - hp_prev * 0.86
+		hp_prev = white
+		var sweep_freq := lerpf(660.0, 1320.0, pow(u, 0.65))
+		phase += TAU * sweep_freq / float(SAMPLE_RATE)
+		var mod_idx := 1.4 * exp(-t * 24.0)
+		var chime := sin(TAU * 880.0 * t + mod_idx * sin(TAU * 1320.0 * t)) * exp(-t * 14.0)
+		var sweep := sin(phase) * 0.45 * _adsr(t, dur, 0.004, 0.05, 0.35, 0.08)
+		var snap := hp * exp(-t * 75.0) * 0.40
+		var env := minf(1.0, t / 0.003)
+		buf[i] = clampf((chime * 0.52 + sweep + snap) * env * 0.42, -1.0, 1.0)
+	return _create_wav_from_samples(_post_process_warm(buf, 3800.0))
+
+
+static func _synth_thunder_crack() -> AudioStreamWAV:
+	var dur := 0.13
+	var n := int(dur * SAMPLE_RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var phase := 0.0
+	var rng := 3391
+	var lp := 0.0
+	var hp_prev := 0.0
+	for i in range(n):
+		var t := float(i) / float(SAMPLE_RATE)
+		var u := t / dur
+		rng = _lcg_next(rng)
+		var white := _lcg_bipolar(rng)
+		lp = lp * 0.62 + white * 0.38
+		var hp := lp - hp_prev * 0.72
+		hp_prev = lp
+		var freq := lerpf(680.0, 190.0, pow(u, 0.5))
+		phase += TAU * freq / float(SAMPLE_RATE)
+		var whip := tanh(sin(phase) * 1.6) * exp(-t * 24.0)
+		var snap := sin(TAU * 480.0 * t) * exp(-t * 48.0)
+		var crackle := hp * exp(-t * 28.0)
+		var env := minf(1.0, t / 0.003)
+		buf[i] = clampf((whip * 0.52 + snap * 0.28 + crackle * 0.48) * env * 0.42, -1.0, 1.0)
+	return _create_wav_from_samples(_post_process_warm(buf, 3200.0))
+
+
+static func _synth_thunder_finisher() -> AudioStreamWAV:
+	var dur := 0.48
+	var n := int(dur * SAMPLE_RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var phase_sub := 0.0
+	var phase_mid := 0.0
+	var rng := 6673
+	var lp := 0.0
+	for i in range(n):
+		var t := float(i) / float(SAMPLE_RATE)
+		var u := t / dur
+		rng = _lcg_next(rng)
+		var white := _lcg_bipolar(rng)
+		lp = lp * 0.78 + white * 0.22
+		var f_sub := lerpf(165.0, 34.0, pow(u, 0.45))
+		var f_mid := lerpf(480.0, 95.0, pow(u, 0.6))
+		phase_sub += TAU * f_sub / float(SAMPLE_RATE)
+		phase_mid += TAU * f_mid / float(SAMPLE_RATE)
+		var sub := tanh((sin(phase_sub) + 0.35 * sin(phase_sub * 1.5)) * 1.9) * _adsr(t, dur, 0.005, 0.14, 0.38, 0.22)
+		var mid := tanh(sin(phase_mid) * 1.7) * exp(-t * 16.0)
+		var rumble := lp * exp(-t * 8.5)
+		buf[i] = clampf((sub * 0.68 + mid * 0.26 + rumble * 0.42) * 0.56, -1.0, 1.0)
+	return _create_wav_from_samples(_post_process_warm(buf, 2500.0))
+
+
+static func _synth_shock_overcap() -> AudioStreamWAV:
+	var dur := 0.24
+	var n := int(dur * SAMPLE_RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var phase := 0.0
+	var rng := 5179
+	var hp_prev := 0.0
+	for i in range(n):
+		var t := float(i) / float(SAMPLE_RATE)
+		var u := t / dur
+		rng = _lcg_next(rng)
+		var white := _lcg_bipolar(rng)
+		var hp := white - hp_prev * 0.80
+		hp_prev = white
+		var freq := lerpf(1120.0, 260.0, pow(u, 0.55))
+		phase += TAU * freq / float(SAMPLE_RATE)
+		var arc := sin(phase) * 0.50 * exp(-t * 12.0)
+		var chord := (sin(TAU * 740.0 * t) * 0.40 + sin(TAU * 1110.0 * t) * 0.32 + sin(TAU * 1480.0 * t) * 0.25) * _adsr(t, dur, 0.004, 0.06, 0.30, 0.12)
+		var spark := hp * exp(-t * 22.0) * 0.36
+		buf[i] = clampf((arc + chord * 0.58 + spark) * 0.45, -1.0, 1.0)
+	return _create_wav_from_samples(_post_process_warm(buf, 3600.0))
+
+
+static func _synth_cutter_spark() -> AudioStreamWAV:
+	var dur := 0.13
+	var n := int(dur * SAMPLE_RATE)
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	var phase := 0.0
+	var rng := 4933
+	var hp_prev := 0.0
+	for i in range(n):
+		var t := float(i) / float(SAMPLE_RATE)
+		rng = _lcg_next(rng)
+		var white := _lcg_bipolar(rng)
+		var hp := white - hp_prev * 0.84
+		hp_prev = white
+		var buzz_freq := 320.0 + 70.0 * sin(TAU * 42.0 * t)
+		phase += TAU * buzz_freq / float(SAMPLE_RATE)
+		var saw_approx := sin(phase) + 0.50 * sin(phase * 2.0) + 0.33 * sin(phase * 3.0) + 0.22 * sin(phase * 4.0)
+		var sizzle_gate := 0.55 + 0.45 * sin(TAU * 50.0 * t)
+		var env := _adsr(t, dur, 0.004, 0.04, 0.48, 0.06)
+		buf[i] = clampf((tanh(saw_approx * 0.85) * 0.48 + hp * 0.44 * sizzle_gate) * env * 0.38, -1.0, 1.0)
+	return _create_wav_from_samples(_post_process_warm(buf, 3400.0))
+
+
+static func _synth_ambient_explore() -> AudioStreamWAV:
+	var dur := 4.0
+	var n := int(dur * float(SAMPLE_RATE))
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	# 全频率均为 0.25 Hz 的整数倍，严格保证 t=0 与 t=4.0 处幅值与斜率完全闭合（零 _post_process_warm 尾部淡出）
+	for i in range(n):
+		var t := float(i) / float(SAMPLE_RATE)
+		var breath := 0.74 + 0.26 * sin(TAU * 0.5 * t)
+		var swell := 0.5 + 0.5 * sin(TAU * 0.25 * t - PI * 0.5)
+		var fm := 0.22 * sin(TAU * 55.0 * t)
+		var sub := sin(TAU * 55.0 * t + fm * 0.40) * 0.56
+		var fifth := sin(TAU * 82.5 * t) * 0.24 * (0.75 + 0.25 * swell)
+		var oct := sin(TAU * 110.0 * t + 0.15 * sin(TAU * 1.0 * t)) * 0.16 * breath
+		var air := sin(TAU * 165.0 * t) * 0.05 * swell
+		buf[i] = tanh((sub + fifth + oct + air) * breath * 0.65)
+	var wav := _create_wav_from_samples(buf)
+	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wav.loop_begin = 0
+	wav.loop_end = n
+	return wav
+
+
+static func _synth_ambient_intense() -> AudioStreamWAV:
+	var dur := 4.0
+	var n := int(dur * float(SAMPLE_RATE))
+	var buf := PackedFloat32Array()
+	buf.resize(n)
+	# 全频率均为 0.25 Hz 的整数倍（含 2.0 Hz 双搏心跳脉冲），零尾部淡出保证完美无缝循环
+	for i in range(n):
+		var t := float(i) / float(SAMPLE_RATE)
+		var p1 := 0.5 + 0.5 * sin(TAU * 2.0 * t - PI * 0.5)
+		var p2 := 0.5 + 0.5 * sin(TAU * 2.0 * t - 1.35)
+		var pulse := 0.42 + 0.38 * (p1 * p1 * p1) + 0.20 * (p2 * p2 * p2 * p2)
+		var wave_mod := 0.78 + 0.22 * sin(TAU * 0.5 * t)
+		var fm := 0.35 * sin(TAU * 55.0 * t) * pulse
+		var sub := sin(TAU * 55.0 * t + fm) * 0.58
+		var fifth := sin(TAU * 82.5 * t) * 0.24
+		var oct := sin(TAU * 110.0 * t + 0.20 * sin(TAU * 4.0 * t)) * 0.18
+		var tension := sin(TAU * 137.5 * t) * 0.10 * wave_mod
+		buf[i] = tanh((sub + fifth + oct + tension) * pulse * wave_mod * 0.72)
+	var wav := _create_wav_from_samples(buf)
+	wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	wav.loop_begin = 0
+	wav.loop_end = n
+	return wav

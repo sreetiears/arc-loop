@@ -53,3 +53,9 @@ signal impact_hitstop_requested(world_pos: Vector2, tier: int, accent_color: Col
 signal impact_hitstop_triggered(world_pos: Vector2, tier: int, accent_color: Color, radius: float, direction: Vector2, freeze_dur: float, recover_dur: float)
 signal cinematic_closeup_requested(world_pos: Vector2, zoom_mult: float, time_scale: float, duration: float, priority: int, accent_color: Color, label: String)
 signal cinematic_closeup_started(world_pos: Vector2, zoom_mult: float, time_scale: float, duration: float, priority: int, accent_color: Color, label: String)
+
+# Release Polish 新增信号与瞬态标记契约
+signal shock_overcapped(world_pos: Vector2, enemy_node: Node)
+signal phase_overload_triggered(world_pos: Vector2, dir: Vector2)
+
+var _next_damage_is_max_shock: bool = false
