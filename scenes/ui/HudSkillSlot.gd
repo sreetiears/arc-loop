@@ -31,6 +31,12 @@ func _init() -> void:
 	focus_mode = Control.FOCUS_NONE
 
 
+func set_key_text(key: String) -> void:
+	if key_text != key:
+		key_text = key
+		queue_redraw()
+
+
 func setup(name_text: String, key: String, accent: Color, p_icon_id: String = "") -> void:
 	skill_name = name_text
 	key_text = key

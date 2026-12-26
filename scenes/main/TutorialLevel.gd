@@ -366,12 +366,15 @@ func _setup_step_1_rope_tick() -> void:
 	if dummy != null:
 		_add_world_label("教学木桩 · 拖线靠近电击", STEP1_DUMMY_POS + Vector2(0.0, -76.0), Color(0.92, 0.82, 0.56, 0.92))
 	if tutorial_overlay != null:
+		var move_k := GameManager.get_movement_key_label()
+		var rope_k := GameManager.get_action_keys_joined("rope_hold", true, 2)
+		var toggle_k := GameManager.get_action_key_label("toggle_rope_mode", true)
 		tutorial_overlay.set_step_data(
 			0, TOTAL_STEPS,
 			STEP_TITLES[0],
-			"按住 [Space/J] 拖出雷绳，靠近木桩电击叠层降抗。",
+			"按住 [%s] 拖出雷绳，靠近木桩电击叠层降抗。" % rope_k,
 			"电击 0 / 3",
-			[["WASD", "移动"], ["Space/J", "拖线"], ["T", "切常驻"]],
+			[[move_k, "移动"], [rope_k, "拖线"], [toggle_k, "切常驻"]],
 			STEP_TITLES, _completed_steps
 		)
 
@@ -385,12 +388,14 @@ func _setup_step_2_dash_and_loop() -> void:
 	_spawn_pooled_enemy("swarmer", STEP2_CENTER_POS + Vector2(0.0, -78.0))
 	_add_world_label("沿虚线绕圈自动落雷", STEP2_CENTER_POS + Vector2(0.0, -172.0), Color(0.92, 0.82, 0.56, 0.92))
 	if tutorial_overlay != null:
+		var dash_k := GameManager.get_action_keys_joined("dash", true, 2)
+		var rope_k := GameManager.get_action_keys_joined("rope_hold", true, 2)
 		tutorial_overlay.set_step_data(
 			1, TOTAL_STEPS,
 			STEP_TITLES[1],
-			"按 [Shift/K] 冲刺，再沿虚线画圈围怪自动降下天雷。",
+			"按 [%s] 冲刺，再沿虚线画圈围怪自动降下天雷。" % dash_k,
 			"冲刺 ○  |  落雷 ○",
-			[["Shift/K", "冲刺"], ["Space/J", "画圈落雷"]],
+			[[dash_k, "冲刺"], [rope_k, "画圈落雷"]],
 			STEP_TITLES, _completed_steps
 		)
 
@@ -422,12 +427,13 @@ func _setup_step_3_pylons_and_lunar() -> void:
 	_spawn_pooled_enemy("swarmer", Vector2(-170.0, -110.0))
 
 	if tutorial_overlay != null:
+		var rope_k := GameManager.get_action_keys_joined("rope_hold", true, 2)
 		tutorial_overlay.set_step_data(
 			2, TOTAL_STEPS,
 			STEP_TITLES[2],
 			"拖雷绳碰右侧水桩 2 次，召唤「月感电·雷暴云」。",
 			"充能 0 / 2",
-			[["Space/J", "拖线充能"]],
+			[[rope_k, "拖线充能"]],
 			STEP_TITLES, _completed_steps
 		)
 
@@ -441,7 +447,8 @@ func _setup_step_4_cast_pylon_and_bridge() -> void:
 	if hydro != null:
 		hydro.reset_cooldown = 3.0
 	_add_world_label("野生水桩", STEP4_WILD_POS + Vector2(0.0, -56.0), ElementalComponent.get_element_color(ElementalComponent.Element.HYDRO))
-	_step4_target_label = _add_world_label("在此按 Q 插草桩", STEP4_TARGET_POS + Vector2(0.0, -56.0), ElementalComponent.get_element_color(ElementalComponent.Element.DENDRO))
+	var pylon_pri := GameManager.get_action_key_label("cast_pylon", true)
+	_step4_target_label = _add_world_label("在此按 %s 插草桩" % pylon_pri, STEP4_TARGET_POS + Vector2(0.0, -56.0), ElementalComponent.get_element_color(ElementalComponent.Element.DENDRO))
 	_spawn_dummy(Vector2(0.0, 62.0))
 
 	if player != null and is_instance_valid(player):
@@ -454,12 +461,19 @@ func _setup_step_4_cast_pylon_and_bridge() -> void:
 			caster.select_element_index(3) # DENDRO，与野生水桩组成「超绽放流水线」
 
 	if tutorial_overlay != null:
+		var pylon_k := GameManager.get_action_keys_joined("cast_pylon", true, 2)
+		var elem_k := "%s/%s-%s" % [
+			GameManager.get_action_key_label("cycle_element", true),
+			GameManager.get_action_key_label("select_element_pyro", true),
+			GameManager.get_action_key_label("select_element_dendro", true),
+		]
+		var rope_k := GameManager.get_action_keys_joined("rope_hold", true, 2)
 		tutorial_overlay.set_step_data(
 			3, TOTAL_STEPS,
 			STEP_TITLES[3],
-			"在右侧菱形处按 [Q/U] 插草桩，再用雷绳连过双桩。",
+			"在右侧菱形处按 [%s] 插草桩，再用雷绳连过双桩。" % pylon_k,
 			"插桩 ○  |  通道 ○",
-			[["Q/U", "插桩"], ["Tab/1-4", "切元素"], ["Space/J", "连过双桩"]],
+			[[pylon_k, "插桩"], [elem_k, "切元素"], [rope_k, "连过双桩"]],
 			STEP_TITLES, _completed_steps
 		)
 
@@ -481,12 +495,14 @@ func _setup_step_5_wind_skill() -> void:
 			wind.cooldown_timer = 0.0
 
 	if tutorial_overlay != null:
+		var wind_k := GameManager.get_action_keys_joined("wind_skill", true, 2)
+		var move_k := GameManager.get_movement_key_label()
 		tutorial_overlay.set_step_data(
 			4, TOTAL_STEPS,
 			STEP_TITLES[4],
-			"朝敌群按 [E/L] 瞬发风场聚怪（长按可慢放调角）。",
+			"朝敌群按 [%s] 瞬发风场聚怪（长按可慢放调角）。" % wind_k,
 			"风场 0 / 1",
-			[["E/L", "瞬发 / 长按瞄准"], ["WASD", "调角"]],
+			[[wind_k, "瞬发 / 长按瞄准"], [move_k, "调角"]],
 			STEP_TITLES, _completed_steps
 		)
 
@@ -510,12 +526,15 @@ func _setup_step_6_combat_trial() -> void:
 	_spawned_step6_enemies = true
 
 	if tutorial_overlay != null:
+		var rope_k := GameManager.get_action_keys_joined("rope_hold", true, 2)
+		var pylon_k := GameManager.get_action_keys_joined("cast_pylon", true, 2)
+		var wind_k := GameManager.get_action_keys_joined("wind_skill", true, 2)
 		tutorial_overlay.set_step_data(
 			5, TOTAL_STEPS,
 			STEP_TITLES[5],
 			"击败小队！用冰桩超导、超载或完美落雷击破黄盾。",
 			"击败 0 / 4",
-			[["Space/J", "落雷"], ["Q/U", "补桩"], ["E/L", "风场"]],
+			[[rope_k, "落雷"], [pylon_k, "补桩"], [wind_k, "风场"]],
 			STEP_TITLES, _completed_steps
 		)
 

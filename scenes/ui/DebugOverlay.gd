@@ -3,6 +3,7 @@ extends CanvasLayer
 ## Stage 1/2 调试与战术 HUD：数学调试面板（F3 显隐）、常驻技能栏（装填元素/Q/E/Shift/God/Pause）及全键位提示。
 
 const UI := preload("res://scenes/ui/UITheme.gd")
+const KeybindModalScript := preload("res://scenes/ui/KeybindSettingsModal.gd")
 const _SLOT_ELEM_IDS: Array[int] = [
 	ElementalComponent.Element.PYRO,
 	ElementalComponent.Element.HYDRO,
@@ -26,6 +27,8 @@ var _pause_label: Label
 var _pause_buttons: Array[PanelContainer] = []
 var _pause_button_labels: Array[Label] = []
 var _pause_selected_idx: int = 0
+var _settings_modal: Control = null
+var _hint_strip: PanelContainer = null
 var _hint_label: Label
 
 var _hold_mode: bool = true
@@ -66,6 +69,7 @@ func _ready() -> void:
 	EventBus.lunar_bolt_struck.connect(_on_lunar_bolt_struck)
 	EventBus.pause_toggled.connect(_on_pause_toggled)
 	EventBus.god_mode_changed.connect(_on_god_mode_changed)
+	EventBus.keybinds_changed.connect(_on_keybinds_changed)
 	visibility_changed.connect(_on_visibility_changed)
 	if GameManager != null:
 		_hold_mode = GameManager.rope_hold_mode
@@ -85,6 +89,8 @@ func _on_visibility_changed() -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if _settings_modal != null and _settings_modal.visible:
+		return
 	if _pause_banner != null and _pause_banner.visible:
 		if event is InputEventKey:
 			var key_ev := event as InputEventKey
@@ -107,6 +113,10 @@ func _input(event: InputEvent) -> void:
 				if vp != null:
 					vp.set_input_as_handled()
 				_execute_pause_option(_pause_selected_idx)
+			elif key_ev.keycode == KEY_O:
+				if vp != null:
+					vp.set_input_as_handled()
+				open_keybind_settings()
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -190,9 +200,9 @@ func _build_ui() -> void:
 	_pause_banner.anchor_top = 0.5
 	_pause_banner.anchor_bottom = 0.5
 	_pause_banner.offset_left = -210.0
-	_pause_banner.offset_top = -152.0
+	_pause_banner.offset_top = -182.0
 	_pause_banner.offset_right = 210.0
-	_pause_banner.offset_bottom = 152.0
+	_pause_banner.offset_bottom = 182.0
 	_pause_banner.visible = GameManager.is_paused
 	_pause_banner.focus_mode = Control.FOCUS_NONE
 	_pause_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -213,7 +223,7 @@ func _build_ui() -> void:
 
 	_pause_buttons.clear()
 	_pause_button_labels.clear()
-	var opt_texts := ["继续训练", "重置训练场", "返回主菜单"]
+	var opt_texts := ["继续训练", "重置训练场", "返回主菜单", "按键与设置"]
 	for i in range(opt_texts.size()):
 		var btn_panel := PanelContainer.new()
 		btn_panel.focus_mode = Control.FOCUS_NONE
@@ -266,20 +276,42 @@ func _build_ui() -> void:
 	strip_sb.content_margin_bottom = 6.0
 	hint_strip.add_theme_stylebox_override("panel", strip_sb)
 	add_child(hint_strip)
+	_hint_strip = hint_strip
+	_rebuild_hint_strip()
+	_hint_label = null
 
+	_settings_modal = KeybindModalScript.new()
+	add_child(_settings_modal)
+
+
+func _rebuild_hint_strip() -> void:
+	if _hint_strip == null or not is_instance_valid(_hint_strip):
+		return
+	for ch in _hint_strip.get_children():
+		ch.queue_free()
+	var move_k := GameManager.get_movement_key_label() if GameManager != null else "WASD"
+	var rope_k := GameManager.get_action_keys_joined("rope_hold", true, 2) if GameManager != null else "Space/J"
+	var toggle_k := GameManager.get_action_key_label("toggle_rope_mode", true) if GameManager != null else "T"
+	var dash_k := GameManager.get_action_keys_joined("dash", true, 2) if GameManager != null else "Shift/K"
+	var pylon_k := GameManager.get_action_keys_joined("cast_pylon", true, 2) if GameManager != null else "Q/U"
+	var elem_k := "%s-%s/%s" % [
+		GameManager.get_action_key_label("select_element_pyro", true),
+		GameManager.get_action_key_label("select_element_dendro", true),
+		GameManager.get_action_key_label("cycle_element", true),
+	] if GameManager != null else "1-4/Tab"
+	var wind_k := GameManager.get_action_keys_joined("wind_skill", true, 2) if GameManager != null else "E/L"
 	var hint_row := UI.make_hint_row([
-		["WASD", "移动"],
-		["Space/J", "雷绳(T常驻)"],
-		["Shift/K", "冲刺"],
-		["Q/U", "插桩"],
-		["1-4/Tab", "元素"],
-		["E/L", "风场"],
+		[move_k, "移动"],
+		[rope_k, "雷绳(%s常驻)" % toggle_k],
+		[dash_k, "冲刺"],
+		[pylon_k, "插桩"],
+		[elem_k, "元素"],
+		[wind_k, "风场"],
 		["Esc", "暂停"],
 		["F3", "调试"],
 	], 11)
 	hint_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	hint_strip.add_child(hint_row)
-	_hint_label = null
+	_hint_strip.add_child(hint_row)
 
 
 func _on_rope_updated(node_count: int, max_nodes: int, turning_deg: float, min_gap: float) -> void:
@@ -329,6 +361,8 @@ func _on_pause_toggled(paused: bool) -> void:
 
 
 func _set_pause_visible(paused: bool) -> void:
+	if not paused and _settings_modal != null and _settings_modal.visible:
+		_settings_modal.call("close_modal")
 	if _pause_backdrop != null:
 		_pause_backdrop.visible = paused
 	if _pause_banner != null:
@@ -337,6 +371,17 @@ func _set_pause_visible(paused: bool) -> void:
 		if paused and not was_visible:
 			_pause_selected_idx = 0
 			_refresh_pause_selection()
+
+
+func open_keybind_settings() -> void:
+	if _settings_modal != null and _settings_modal.has_method("open_modal"):
+		_settings_modal.call("open_modal")
+
+
+func _on_keybinds_changed() -> void:
+	_last_act_inited = false
+	_rebuild_hint_strip()
+	_refresh_text()
 
 
 func _on_pause_btn_hovered(idx: int) -> void:
@@ -380,6 +425,8 @@ func _execute_pause_option(idx: int) -> void:
 			GameManager.reset_scene()
 		2:
 			GameManager.return_to_title()
+		3:
+			open_keybind_settings()
 
 
 func _play_ui_sfx(sfx_id: String) -> void:
@@ -506,15 +553,26 @@ func _refresh_text() -> void:
 			_last_act_dash_str = dash_str
 			_last_act_god = god_int
 
+			var elem_actions := [
+				"select_element_pyro",
+				"select_element_hydro",
+				"select_element_cryo",
+				"select_element_dendro",
+			]
+			var elem_names := ["火", "水", "冰", "草"]
 			for i in range(_SLOT_ELEM_IDS.size()):
-				var label_txt := _SLOT_ELEM_LABELS[i]
+				var ek := GameManager.get_action_key_label(elem_actions[i], true) if GameManager != null else str(i + 1)
+				var label_txt := "[%s]%s" % [ek, elem_names[i]]
 				if _SLOT_ELEM_IDS[i] == active_elem:
 					_slot_tokens[i] = "▶%s◀" % label_txt
 				else:
 					_slot_tokens[i] = label_txt
 
+			var q_k := GameManager.get_action_keys_joined("cast_pylon", true, 2) if GameManager != null else "Q/U"
+			var e_k := GameManager.get_action_keys_joined("wind_skill", true, 2) if GameManager != null else "E/L"
+			var d_k := GameManager.get_action_keys_joined("dash", true, 2) if GameManager != null else "Shift/K"
 			_action_label.text = (
 				"装填元素: %s\n" % "  ".join(_slot_tokens)
-				+ "插桩 [Q/U]: %s (%d/%d)   |   风场 [E/L]: %s\n" % [q_str, q_active, q_max, e_str]
-				+ "冲刺 [Shift/K]: %s   |   God Mode [F2]: %s" % [dash_str, god_str]
+				+ "插桩 [%s]: %s (%d/%d)   |   风场 [%s]: %s\n" % [q_k, q_str, q_active, q_max, e_k, e_str]
+				+ "冲刺 [%s]: %s   |   God Mode [F2]: %s" % [d_k, dash_str, god_str]
 			)

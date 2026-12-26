@@ -140,11 +140,12 @@ func refresh_audio_and_streak(hud: CanvasLayer) -> void:
 	var muted_int := 1 if bool(hud._is_audio_muted) else 0
 	if audio_status_label != null and muted_int != int(hud._last_audio_muted):
 		hud._last_audio_muted = muted_int
+		var mute_k := GameManager.get_action_key_label("mute_audio", true) if GameManager != null else "M"
 		if bool(hud._is_audio_muted):
-			audio_status_label.text = "[M] 静音"
+			audio_status_label.text = "[%s] 静音" % mute_k
 			audio_status_label.add_theme_color_override("font_color", UI.DANGER)
 		else:
-			audio_status_label.text = "[M] 音效: 开"
+			audio_status_label.text = "[%s] 音效: 开" % mute_k
 			audio_status_label.add_theme_color_override("font_color", UI.TEXT_DIM)
 
 	var streak := 0

@@ -3,6 +3,8 @@ extends Control
 
 const GRID_SHADER_PATH: String = "res://shaders/grid_bg.gdshader"
 const UI := preload("res://scenes/ui/UITheme.gd")
+const KeybindModalScript := preload("res://scenes/ui/KeybindSettingsModal.gd")
+const KeybindConfigScript := preload("res://autoload/KeybindConfig.gd")
 
 const ELEMENT_ORBIT_COLORS: Array[Color] = [
 	Color(0.95, 0.42, 0.22, 1.0), # 火
@@ -171,6 +173,10 @@ var _room_pip_panels: Array[PanelContainer] = []
 var _room_pip_labels: Array[Label] = []
 var _room_hint_label: Label
 var _record_badge_label: Label
+var _legend_rows_box: VBoxContainer = null
+var _settings_btn: PanelContainer = null
+var _settings_btn_lbl: Label = null
+var _settings_modal: Control = null
 var _reveal_nodes: Array[CanvasItem] = []
 var _reveal_tween: Tween = null
 var _pulse_strength: float = 0.0
@@ -180,6 +186,7 @@ func _ready() -> void:
 	GameManager.set_game_state(GameManager.GameState.TITLE)
 	selected_start_room = clampi(GameManager.start_room_index, 1, 5)
 	_build_ui()
+	EventBus.keybinds_changed.connect(_rebuild_legend_rows)
 	_refresh_menu()
 	_play_entry_reveal()
 
@@ -202,6 +209,8 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if _settings_modal != null and _settings_modal.visible:
+		return
 	if not (event is InputEventKey):
 		return
 	var key_ev := event as InputEventKey
@@ -209,6 +218,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 	var vp := get_viewport()
+	if key_ev.keycode == KEY_O:
+		if vp != null:
+			vp.set_input_as_handled()
+		open_keybind_settings()
+		return
 	if key_ev.is_action_pressed("move_up") or key_ev.is_action_pressed("ui_up") or key_ev.keycode == KEY_W or key_ev.keycode == KEY_UP:
 		if vp != null:
 			vp.set_input_as_handled()
@@ -241,6 +255,12 @@ func _unhandled_input(event: InputEvent) -> void:
 		if vp != null:
 			vp.set_input_as_handled()
 		confirm_current()
+
+
+func open_keybind_settings() -> void:
+	if _settings_modal != null and _settings_modal.has_method("open_modal"):
+		_play_ui_sfx("ui_confirm")
+		_settings_modal.call("open_modal")
 
 
 func confirm_current() -> void:
@@ -417,11 +437,11 @@ func _build_ui() -> void:
 	_record_badge_label.visible = false
 	left_vbox.add_child(_record_badge_label)
 
-	var nav_hint := UI.make_hint_row([["W/S", "选择"], ["A/D", "起始房间"], ["Space", "确认"], ["M", "静音"]])
+	var nav_hint := UI.make_hint_row([["W/S", "选择"], ["A/D", "起始房间"], ["Space", "确认"], ["O", "按键设置"], ["M", "静音"]])
 	left_vbox.add_child(nav_hint)
 	_reveal_nodes.append(nav_hint)
 
-	# 右侧：精排键帽对照面板（加宽杜绝折行，分战斗/系统两组）
+	# 右侧：精排键帽对照面板（加宽杜绝折行，分战斗/系统两组 + 一键进入按键自定义）
 	var legend_panel := PanelContainer.new()
 	legend_panel.anchor_left = 1.0
 	legend_panel.anchor_right = 1.0
@@ -429,16 +449,16 @@ func _build_ui() -> void:
 	legend_panel.anchor_bottom = 0.5
 	legend_panel.offset_left = -436.0
 	legend_panel.offset_right = -42.0
-	legend_panel.offset_top = -222.0
-	legend_panel.offset_bottom = 222.0
-	legend_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	legend_panel.add_theme_stylebox_override("panel", UI.modal_frame_style(UI.FRAME, 20.0))
+	legend_panel.offset_top = -244.0
+	legend_panel.offset_bottom = 244.0
+	legend_panel.mouse_filter = Control.MOUSE_FILTER_PASS
+	legend_panel.add_theme_stylebox_override("panel", UI.modal_frame_style(UI.FRAME, 18.0))
 	add_child(legend_panel)
 	_reveal_nodes.append(legend_panel)
 
 	var legend_vbox := VBoxContainer.new()
-	legend_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	legend_vbox.add_theme_constant_override("separation", 9)
+	legend_vbox.mouse_filter = Control.MOUSE_FILTER_PASS
+	legend_vbox.add_theme_constant_override("separation", 8)
 	legend_panel.add_child(legend_vbox)
 
 	var legend_hdr := HBoxContainer.new()
@@ -451,32 +471,103 @@ func _build_ui() -> void:
 	hdr_sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hdr_sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	legend_hdr.add_child(hdr_sp)
-	legend_hdr.add_child(UI.make_pill_badge("全键盘 · 零鼠标", UI.ARC_CYAN, 10))
+	legend_hdr.add_child(UI.make_pill_badge("支持自定义改键", UI.ARC_CYAN, 10))
 
 	var div_right := UI.make_divider(350.0, UI.FRAME)
 	div_right.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	legend_vbox.add_child(div_right)
 
-	var combat_controls := [
-		[["WASD"], "八方向移动与朝向"],
-		[["Space", "J"], "拖出雷绳，画圈落雷（T 切常驻）"],
-		[["Shift", "K"], "相位冲刺（无敌帧不断线）"],
-		[["Q", "U"], "原地插元素桩（场上上限 3）"],
-		[["Tab", "1-4"], "切换装填元素（火/水/冰/草）"],
-		[["E", "L"], "风场聚怪扩散（长按慢放调角）"],
+	_legend_rows_box = VBoxContainer.new()
+	_legend_rows_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_legend_rows_box.add_theme_constant_override("separation", 8)
+	legend_vbox.add_child(_legend_rows_box)
+	_rebuild_legend_rows()
+
+	var btn_div := UI.make_divider(350.0, UI.FRAME_DIM)
+	btn_div.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	legend_vbox.add_child(btn_div)
+
+	_settings_btn = PanelContainer.new()
+	_settings_btn.name = "KeybindSettingsButton"
+	_settings_btn.custom_minimum_size = Vector2(354.0, 38.0)
+	_settings_btn.mouse_filter = Control.MOUSE_FILTER_STOP
+	_settings_btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	_style_settings_button(false)
+	_settings_btn.mouse_entered.connect(func() -> void:
+		_style_settings_button(true)
+		_play_ui_sfx("ui_move")
+	)
+	_settings_btn.mouse_exited.connect(func() -> void:
+		_style_settings_button(false)
+	)
+	_settings_btn.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventMouseButton and ev.pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+			open_keybind_settings()
+	)
+	_settings_btn_lbl = UI.make_label("⚙  自定义按键与震屏设置   [O]", 14, UI.GOLD_BRIGHT, 3, true)
+	_settings_btn_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_settings_btn_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_settings_btn.add_child(_settings_btn_lbl)
+	legend_vbox.add_child(_settings_btn)
+
+	_settings_modal = KeybindModalScript.new()
+	add_child(_settings_modal)
+
+
+func _style_settings_button(hovered: bool) -> void:
+	if _settings_btn == null:
+		return
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(UI.GOLD.r, UI.GOLD.g, UI.GOLD.b, 0.22 if hovered else 0.11)
+	sb.border_color = UI.GOLD_BRIGHT if hovered else UI.GOLD_DIM
+	sb.set_border_width_all(2 if hovered else 1)
+	sb.set_corner_radius_all(3)
+	sb.content_margin_left = 10.0
+	sb.content_margin_right = 10.0
+	sb.content_margin_top = 4.0
+	sb.content_margin_bottom = 4.0
+	_settings_btn.add_theme_stylebox_override("panel", sb)
+
+
+func _rebuild_legend_rows() -> void:
+	if _legend_rows_box == null or not is_instance_valid(_legend_rows_box):
+		return
+	for ch in _legend_rows_box.get_children():
+		ch.queue_free()
+
+	var move_lbl := KeybindConfigScript.get_movement_compact_label()
+	var rope_keys := KeybindConfigScript.get_action_pair_labels("rope_hold", true, 2)
+	var toggle_key := KeybindConfigScript.get_action_primary_label("toggle_rope_mode", true)
+	var dash_keys := KeybindConfigScript.get_action_pair_labels("dash", true, 2)
+	var pylon_keys := KeybindConfigScript.get_action_pair_labels("cast_pylon", true, 2)
+	var cycle_key := KeybindConfigScript.get_action_primary_label("cycle_element", true)
+	var elem_keys := "%s-%s" % [
+		KeybindConfigScript.get_action_primary_label("select_element_pyro", true),
+		KeybindConfigScript.get_action_primary_label("select_element_dendro", true),
 	]
-	_append_control_rows(legend_vbox, combat_controls)
+	var wind_keys := KeybindConfigScript.get_action_pair_labels("wind_skill", true, 2)
+	var mute_key := KeybindConfigScript.get_action_primary_label("mute_audio", true)
+
+	var combat_controls := [
+		[[move_lbl], "八方向移动与朝向"],
+		[rope_keys, "拖出雷绳，画圈落雷（%s 切常驻）" % toggle_key],
+		[dash_keys, "相位冲刺（无敌帧不断线）"],
+		[pylon_keys, "原地插元素桩（场上上限 3）"],
+		[[cycle_key, elem_keys], "切换装填元素（火/水/冰/草）"],
+		[wind_keys, "风场聚怪扩散（长按慢放调角）"],
+	]
+	_append_control_rows(_legend_rows_box, combat_controls)
 
 	var mid_div := UI.make_divider(350.0, UI.FRAME_DIM)
 	mid_div.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	legend_vbox.add_child(mid_div)
+	_legend_rows_box.add_child(mid_div)
 
 	var sys_controls := [
-		[["M"], "全局静音开关"],
-		[["Esc"], "暂停菜单与构筑查看"],
+		[[mute_key], "全局静音开关"],
+		[["Esc"], "暂停菜单与构筑/按键设置"],
 		[["F1", "F2", "F3"], "跳关 / 无敌 / 数据调试面板"],
 	]
-	_append_control_rows(legend_vbox, sys_controls)
+	_append_control_rows(_legend_rows_box, sys_controls)
 
 
 func _append_control_rows(parent: VBoxContainer, items: Array) -> void:

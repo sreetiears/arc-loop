@@ -4,6 +4,7 @@ extends RefCounted
 const UI := preload("res://scenes/ui/UITheme.gd")
 const SkillSlot := preload("res://scenes/ui/HudSkillSlot.gd")
 const ElementGem := preload("res://scenes/ui/HudElementGem.gd")
+const KeybindModalScript := preload("res://scenes/ui/KeybindSettingsModal.gd")
 
 
 class HpNotchOverlay extends Control:
@@ -422,6 +423,8 @@ static func build_ui(hud: CanvasLayer) -> void:
 	var elem_keycap := UI.make_keycap("Tab/1-4", 10)
 	elem_meta_row.add_child(elem_keycap)
 	hud._keycap_nodes.append(elem_keycap)
+	if elem_keycap.get_child_count() > 0 and elem_keycap.get_child(0) is Label:
+		hud._elem_keycap_label = elem_keycap.get_child(0) as Label
 
 	# 5. 左下技能栏上方：连杀提示
 	var kill_streak_label := UI.make_label("", 22, UI.GOLD_BRIGHT, 5, true)
@@ -551,7 +554,7 @@ static func build_ui(hud: CanvasLayer) -> void:
 
 	pause_vbox.add_child(UI.make_divider(340.0, UI.FRAME))
 
-	var options := ["继续战斗", "重新开始本局", "返回主菜单"]
+	var options := ["继续战斗", "重新开始本局", "返回主菜单", "按键与设置"]
 	for i in range(options.size()):
 		var btn_panel := PanelContainer.new()
 		btn_panel.custom_minimum_size = Vector2(360.0, 44.0)
@@ -580,8 +583,12 @@ static func build_ui(hud: CanvasLayer) -> void:
 	pause_hints.alignment = BoxContainer.ALIGNMENT_CENTER
 	pause_vbox.add_child(pause_hints)
 
-	var debug_hint := UI.make_label("调试  F1 跳关 · F2 无敌 · F3 数据面板", 11, UI.TEXT_FAINT)
+	var debug_hint := UI.make_label("调试  F1 跳关 · F2 无敌 · F3 数据面板 · O 按键设置", 11, UI.TEXT_FAINT)
 	debug_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	pause_vbox.add_child(debug_hint)
+
+	var settings_modal := KeybindModalScript.new()
+	hud.add_child(settings_modal)
+	hud._settings_modal = settings_modal
 
 	hud.call("_refresh_pause_selection")

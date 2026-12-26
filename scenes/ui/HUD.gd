@@ -44,6 +44,7 @@ var _slot_pylon: Control
 var _slot_wind: Control
 var _elem_gems: Array[Dictionary] = []
 var _elem_name_label: Label
+var _elem_keycap_label: Label = null
 var _keycap_nodes: Array[Control] = []
 
 var _audio_status_label: Label
@@ -63,6 +64,7 @@ var _pause_buttons: Array[PanelContainer] = []
 var _pause_button_labels: Array[Label] = []
 var _pause_selected_idx: int = 0
 var _pause_tween: Tween = null
+var _settings_modal: Control = null
 
 # 实时状态缓存
 var _player_hp: float = 100.0
@@ -149,11 +151,13 @@ func _ready() -> void:
 	EventBus.god_mode_changed.connect(_on_god_mode_changed)
 	EventBus.game_state_changed.connect(_on_game_state_changed)
 	EventBus.audio_mute_changed.connect(_on_audio_mute_changed)
+	EventBus.keybinds_changed.connect(_refresh_keybind_labels)
 
 	_sync_initial_audio_state()
 	_sync_initial_player_hp()
 	if GameManager != null:
 		_hold_mode = GameManager.rope_hold_mode
+	_refresh_keybind_labels()
 	_refresh_upgrade_badges()
 	_refresh_all()
 
@@ -195,6 +199,8 @@ func _process(delta: float) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if _settings_modal != null and _settings_modal.visible:
+		return
 	var vp := get_viewport()
 	if event.is_action_pressed("toggle_debug"):
 		if vp != null:
@@ -234,6 +240,10 @@ func _input(event: InputEvent) -> void:
 				if vp != null:
 					vp.set_input_as_handled()
 				_execute_pause_option(_pause_selected_idx)
+			elif key_ev.keycode == KEY_O:
+				if vp != null:
+					vp.set_input_as_handled()
+				open_keybind_settings()
 
 
 func set_wave_info(wave_idx: int, total_waves: int) -> void:
@@ -566,6 +576,8 @@ func _update_pause_visibility(paused: bool) -> void:
 	if _pause_overlay == null:
 		return
 	var show_pause := paused and GameManager.current_state == GameManager.GameState.PAUSED
+	if not show_pause and _settings_modal != null and _settings_modal.visible:
+		_settings_modal.call("close_modal")
 	var was_visible := _pause_overlay.visible
 	_pause_overlay.visible = show_pause
 	if show_pause:
@@ -639,6 +651,11 @@ func _refresh_pause_selection() -> void:
 		)
 
 
+func open_keybind_settings() -> void:
+	if _settings_modal != null and _settings_modal.has_method("open_modal"):
+		_settings_modal.call("open_modal")
+
+
 func _execute_pause_option(idx: int) -> void:
 	_play_ui_sfx("ui_confirm")
 	match idx:
@@ -651,6 +668,8 @@ func _execute_pause_option(idx: int) -> void:
 				GameManager.start_new_run(GameManager.start_room_index, GameManager.is_endless_mode)
 		2:
 			GameManager.return_to_title()
+		3:
+			open_keybind_settings()
 
 
 func _refresh_upgrade_badges() -> void:
@@ -792,7 +811,41 @@ func _apply_skill_panel_fold_state() -> void:
 	if _enemy_label != null:
 		_enemy_label.visible = show_caps
 	if _bottom_hint != null:
-		_bottom_hint.text = "[H] 展开提示" if _skill_panel_collapsed else "[Esc] 暂停   [T] 雷绳常驻   [H] 精简"
+		var toggle_k := GameManager.get_action_key_label("toggle_rope_mode", true) if GameManager != null else "T"
+		_bottom_hint.text = "[H] 展开提示" if _skill_panel_collapsed else "[Esc] 暂停   [%s] 雷绳常驻   [H] 精简" % toggle_k
+
+
+func _refresh_keybind_labels() -> void:
+	if GameManager == null:
+		return
+	if _slot_rope != null and _slot_rope.has_method("set_key_text"):
+		_slot_rope.call("set_key_text", GameManager.get_action_key_label("rope_hold", true))
+	if _slot_dash != null and _slot_dash.has_method("set_key_text"):
+		_slot_dash.call("set_key_text", GameManager.get_action_key_label("dash", true))
+	if _slot_pylon != null and _slot_pylon.has_method("set_key_text"):
+		_slot_pylon.call("set_key_text", GameManager.get_action_key_label("cast_pylon", true))
+	if _slot_wind != null and _slot_wind.has_method("set_key_text"):
+		_slot_wind.call("set_key_text", GameManager.get_action_key_label("wind_skill", true))
+
+	var elem_actions := [
+		"select_element_pyro",
+		"select_element_hydro",
+		"select_element_cryo",
+		"select_element_dendro",
+	]
+	for i in range(mini(_elem_gems.size(), elem_actions.size())):
+		var gem: Control = _elem_gems[i]["gem"]
+		if gem != null:
+			gem.set("key_hint", GameManager.get_action_key_label(elem_actions[i], true))
+	if _elem_keycap_label != null:
+		var cyc := GameManager.get_action_key_label("cycle_element", true)
+		var e1 := GameManager.get_action_key_label("select_element_pyro", true)
+		var e4 := GameManager.get_action_key_label("select_element_dendro", true)
+		_elem_keycap_label.text = "%s/%s-%s" % [cyc, e1, e4]
+
+	_last_audio_muted = -1
+	_apply_skill_panel_fold_state()
+	_refresh_audio_and_streak()
 
 
 func _refresh_audio_and_streak() -> void:
