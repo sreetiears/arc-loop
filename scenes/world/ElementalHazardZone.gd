@@ -32,12 +32,14 @@ var _arc_lines: Array[PackedVector2Array] = []
 var _had_arc_lines: bool = false
 var _ec_targets_buf: Array[Vector2] = []
 var _shader_rect: ColorRect = null
-var _tornado_outer_pts: PackedVector2Array = PackedVector2Array()
+var _tornado_ribbon_poly: PackedVector2Array = PackedVector2Array()
+var _tornado_ribbon_loop: PackedVector2Array = PackedVector2Array()
 var _tornado_core_pts: PackedVector2Array = PackedVector2Array()
 
 
 func _init() -> void:
-	_tornado_outer_pts.resize(_TORNADO_ARC_SEGS + 1)
+	_tornado_ribbon_poly.resize((_TORNADO_ARC_SEGS + 1) * 2)
+	_tornado_ribbon_loop.resize((_TORNADO_ARC_SEGS + 1) * 2 + 1)
 	_tornado_core_pts.resize(_TORNADO_ARC_SEGS + 1)
 
 
@@ -155,12 +157,12 @@ func _sync_zone_visuals() -> void:
 
 	if zone_type == ZONE_FIRE_FIELD:
 		mat.set_shader_parameter("zone_mode", 0)
-		mat.set_shader_parameter("primary_color", Color(0.95, 0.36, 0.14, 1.0))
-		mat.set_shader_parameter("secondary_color", Color(1.0, 0.72, 0.28, 1.0))
+		mat.set_shader_parameter("primary_color", Color(1.0, 0.32, 0.14, 1.0))
+		mat.set_shader_parameter("secondary_color", Color(1.0, 0.88, 0.42, 1.0))
 	else:
 		mat.set_shader_parameter("zone_mode", 1)
-		mat.set_shader_parameter("primary_color", Color(0.18, 0.54, 0.92, 1.0))
-		mat.set_shader_parameter("secondary_color", Color(0.76, 0.94, 1.0, 1.0))
+		mat.set_shader_parameter("primary_color", Color(0.14, 0.46, 0.98, 1.0))
+		mat.set_shader_parameter("secondary_color", Color(0.84, 0.96, 1.0, 1.0))
 	mat.set_shader_parameter("alpha_scale", 1.0)
 
 
@@ -200,6 +202,10 @@ func _process(delta: float) -> void:
 	elif zone_type == ZONE_TORNADO:
 		_pull_tornado_targets(delta)
 		_check_tornado_infusion_burst()
+		_spark_timer += delta
+		if _spark_timer >= 0.20:
+			_spark_timer -= 0.20
+			_spawn_tornado_debris_particle()
 
 	_tick_timer += delta
 	while _tick_timer >= _tick_interval:
@@ -480,16 +486,52 @@ func _check_tornado_infusion_burst() -> void:
 	if _infused_element != ElementalComponent.Element.NONE and _infused_element != _prev_infused_element:
 		_prev_infused_element = _infused_element
 		if is_inside_tree() and VFXManager != null:
+			var inf_col := ElementalComponent.get_element_color(_infused_element)
+			var inf_core := ElementalComponent.get_element_core_color(_infused_element)
 			VFXManager.spawn_burst_ring(
 				global_position,
 				radius * 0.25,
 				radius * 1.05,
-				ElementalComponent.get_element_color(_infused_element),
+				inf_col,
 				0.34,
 				1.0,
 				12,
 				false
 			)
+			VFXManager.spawn_shader_burst(
+				global_position,
+				3,
+				minf(radius * 0.85, 240.0),
+				inf_col,
+				inf_core,
+				0.42,
+				12,
+				0.82
+			)
+
+
+func _spawn_tornado_debris_particle() -> void:
+	if not is_inside_tree() or VFXManager == null:
+		return
+	var ang := randf_range(0.0, TAU)
+	var dist := randf_range(radius * 0.25, radius * 0.85)
+	var pos := global_position + Vector2.from_angle(ang) * dist
+	var tangent := Vector2(-sin(ang), cos(ang)) * randf_range(125.0, 215.0)
+	var elem := _infused_element if _infused_element != ElementalComponent.Element.NONE else ElementalComponent.Element.ANEMO
+	var col := ElementalComponent.get_element_color(elem)
+	var shape_k := 7 # CRESCENT
+	match elem:
+		ElementalComponent.Element.PYRO:
+			shape_k = 4 # FLAME
+		ElementalComponent.Element.CRYO:
+			shape_k = 3 # CRYSTAL
+		ElementalComponent.Element.HYDRO:
+			shape_k = 5 # DROPLET
+		ElementalComponent.Element.ELECTRO:
+			shape_k = 1 # SPARK
+		_:
+			shape_k = 7 # CRESCENT
+	VFXManager.spawn_shard(pos, tangent, randf_range(3.8, 5.8), col, 0.30, shape_k, 3.2, randf_range(-9.0, 9.0), 12)
 
 
 func _draw() -> void:
@@ -512,34 +554,50 @@ func _draw() -> void:
 				draw_polyline(pts, Color(0.95, 0.92, 1.0, 0.96 * fade), 1.0, true)
 
 		ZONE_TORNADO:
-			var tint := ElementalComponent.get_element_color(_infused_element) if _infused_element != ElementalComponent.Element.NONE else ElementalComponent.get_element_color(ElementalComponent.Element.ANEMO)
-			var light_tint := Color(minf(1.0, tint.r + 0.32), minf(1.0, tint.g + 0.32), minf(1.0, tint.b + 0.32), 1.0)
-			draw_arc(Vector2.ZERO, radius, 0.0, TAU, 48, Color(tint.r, tint.g, tint.b, 0.20 * fade), 1.2, true)
+			var elem_id := _infused_element if _infused_element != ElementalComponent.Element.NONE else ElementalComponent.Element.ANEMO
+			var tint := ElementalComponent.get_element_color(elem_id)
+			var light_tint := ElementalComponent.get_element_core_color(elem_id)
+			# 中心低气压暗核 + 边界吸风虚环
+			draw_circle(Vector2.ZERO, radius * 0.24, Color(0.06, 0.05, 0.09, 0.34 * fade))
+			draw_circle(Vector2.ZERO, radius * 0.14, Color(tint.r, tint.g, tint.b, 0.22 * fade))
+			draw_arc(Vector2.ZERO, radius, 0.0, TAU, 48, Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, 0.28 * fade), 2.8, true)
+			draw_arc(Vector2.ZERO, radius, 0.0, TAU, 48, Color(tint.r, tint.g, tint.b, 0.32 * fade), 1.4, true)
 
-			if _tornado_outer_pts.size() != _TORNADO_ARC_SEGS + 1:
-				_tornado_outer_pts.resize(_TORNADO_ARC_SEGS + 1)
-			if _tornado_core_pts.size() != _TORNADO_ARC_SEGS + 1:
-				_tornado_core_pts.resize(_TORNADO_ARC_SEGS + 1)
+			var pt_n := _TORNADO_ARC_SEGS + 1
+			if _tornado_ribbon_poly.size() != pt_n * 2:
+				_tornado_ribbon_poly.resize(pt_n * 2)
+			if _tornado_ribbon_loop.size() != pt_n * 2 + 1:
+				_tornado_ribbon_loop.resize(pt_n * 2 + 1)
+			if _tornado_core_pts.size() != pt_n:
+				_tornado_core_pts.resize(pt_n)
 
+			# 3 层锥度弯月多边形风带（头粗尾尖 + 深墨轮廓 + 亮白前缘高光）
 			for layer_idx in range(3):
 				var base_r := radius * _TORNADO_LAYER_SCALES[layer_idx]
 				var omega := _TORNADO_LAYER_SPEEDS[layer_idx]
 				var base_ang := _elapsed * omega + float(layer_idx) * 2.094
-				var layer_alpha := (0.78 - float(layer_idx) * 0.14) * fade
-				var blade_w := 3.6 - float(layer_idx) * 0.5
-				var ink_col := Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, layer_alpha * 0.82)
-				var main_col := Color(tint.r, tint.g, tint.b, layer_alpha)
-				var core_col := Color(light_tint.r, light_tint.g, light_tint.b, layer_alpha * 0.78)
+				var layer_alpha := (0.82 - float(layer_idx) * 0.14) * fade
+				var max_half_w := 5.8 - float(layer_idx) * 0.9
+				var ink_col := Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, layer_alpha * 0.85)
+				var main_col := Color(tint.r, tint.g, tint.b, layer_alpha * 0.88)
+				var core_col := Color(light_tint.r, light_tint.g, light_tint.b, layer_alpha * 0.92)
 
 				for arm in range(2):
 					var start_a := base_ang + float(arm) * PI
-					for s in range(_TORNADO_ARC_SEGS + 1):
+					for s in range(pt_n):
 						var u := float(s) / float(_TORNADO_ARC_SEGS)
-						var a := start_a + u * (PI * 0.88)
-						var r_u := base_r * (0.90 + 0.16 * u)
+						var a := start_a + u * (PI * 0.92)
+						var r_u := base_r * (0.88 + 0.18 * u)
+						var half_w := max_half_w * sin(u * PI) * (0.45 + 0.55 * u)
 						var dir_v := Vector2.from_angle(a)
-						_tornado_outer_pts[s] = dir_v * r_u
-						_tornado_core_pts[s] = dir_v * (r_u * 0.96)
-					draw_polyline(_tornado_outer_pts, ink_col, blade_w + 2.0, true)
-					draw_polyline(_tornado_outer_pts, main_col, blade_w, true)
-					draw_polyline(_tornado_core_pts, core_col, maxf(1.0, blade_w * 0.42), true)
+						var outer_p := dir_v * (r_u + half_w)
+						var inner_p := dir_v * maxf(6.0, r_u - half_w)
+						_tornado_ribbon_poly[s] = outer_p
+						_tornado_ribbon_poly[pt_n * 2 - 1 - s] = inner_p
+						_tornado_ribbon_loop[s] = outer_p
+						_tornado_ribbon_loop[pt_n * 2 - 1 - s] = inner_p
+						_tornado_core_pts[s] = dir_v * (r_u + half_w * 0.35)
+					_tornado_ribbon_loop[pt_n * 2] = _tornado_ribbon_poly[0]
+					draw_colored_polygon(_tornado_ribbon_poly, main_col)
+					draw_polyline(_tornado_ribbon_loop, ink_col, 1.6, true)
+					draw_polyline(_tornado_core_pts, core_col, maxf(1.1, max_half_w * 0.34), true)

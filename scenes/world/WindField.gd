@@ -38,12 +38,14 @@ var _elapsed_time: float = 0.0
 var _base_vortex_radius: float = -1.0
 var _swirled_enemies: Dictionary = {}
 var _hit_pylons: Dictionary = {}
-var _outer_arc_scratch: PackedVector2Array = PackedVector2Array()
+var _ribbon_poly_scratch: PackedVector2Array = PackedVector2Array()
+var _ribbon_loop_scratch: PackedVector2Array = PackedVector2Array()
 var _inner_arc_scratch: PackedVector2Array = PackedVector2Array()
 
 
 func _init() -> void:
-	_outer_arc_scratch.resize(_SWIRL_ARC_SEGMENTS)
+	_ribbon_poly_scratch.resize(_SWIRL_ARC_SEGMENTS * 2)
+	_ribbon_loop_scratch.resize(_SWIRL_ARC_SEGMENTS * 2 + 1)
 	_inner_arc_scratch.resize(_SWIRL_ARC_SEGMENTS)
 
 
@@ -273,34 +275,48 @@ func _try_infuse_element(candidate: int) -> void:
 				infused_element = candidate
 				changed = true
 	if changed and VFXManager != null:
+		var inf_col := ElementalComponent.get_element_color(infused_element)
+		var inf_core := ElementalComponent.get_element_core_color(infused_element)
 		VFXManager.spawn_burst_ring(
 			global_position,
 			18.0,
 			vortex_radius * 1.15,
-			ElementalComponent.get_element_color(infused_element),
+			inf_col,
 			0.30,
 			1.0,
 			12,
 			false
 		)
+		VFXManager.spawn_shader_burst(
+			global_position,
+			3,
+			vortex_radius * 1.15,
+			inf_col,
+			inf_core,
+			0.36,
+			12,
+			0.84
+		)
 
 
 func _draw() -> void:
-	var base_col := (
-		ElementalComponent.get_element_color(infused_element)
-		if infused_element != ElementalComponent.Element.NONE
-		else ElementalComponent.get_element_color(ElementalComponent.Element.ANEMO)
-	)
+	var elem_id := infused_element if infused_element != ElementalComponent.Element.NONE else ElementalComponent.Element.ANEMO
+	var base_col := ElementalComponent.get_element_color(elem_id)
+	var hi_src := ElementalComponent.get_element_core_color(elem_id)
 	var fade := clampf(_linger_timer / maxf(0.01, linger_duration), 0.0, 1.0) if _is_lingering else 1.0
-	var hi_col := Color(0.95, 0.99, 1.0, 0.84 * fade)
+	var hi_col := Color(hi_src.r, hi_src.g, hi_src.b, 0.92 * fade)
 
-	draw_circle(Vector2.ZERO, vortex_radius * 0.40, Color(base_col.r, base_col.g, base_col.b, 0.08 * fade))
-	draw_arc(Vector2.ZERO, vortex_radius, 0.0, TAU, 36, Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, 0.34 * fade), 2.8, true)
-	draw_arc(Vector2.ZERO, vortex_radius, 0.0, TAU, 36, Color(base_col.r, base_col.g, base_col.b, 0.42 * fade), 1.5, true)
+	# 中心真空暗核 + 旋涡吸力边界圈
+	draw_circle(Vector2.ZERO, vortex_radius * 0.24, Color(0.06, 0.05, 0.09, 0.30 * fade))
+	draw_circle(Vector2.ZERO, vortex_radius * 0.38, Color(base_col.r, base_col.g, base_col.b, 0.12 * fade))
+	draw_arc(Vector2.ZERO, vortex_radius, 0.0, TAU, 36, Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, 0.36 * fade), 3.0, true)
+	draw_arc(Vector2.ZERO, vortex_radius, 0.0, TAU, 36, Color(base_col.r, base_col.g, base_col.b, 0.46 * fade), 1.6, true)
 
-	# 3 层错速螺旋风刃（内/中/外不同半径区间与角速度倍率），含深墨底衬 + 主色外刃 + 浅白高光细刃
-	if _outer_arc_scratch.size() != _SWIRL_ARC_SEGMENTS:
-		_outer_arc_scratch.resize(_SWIRL_ARC_SEGMENTS)
+	# 3 层错速锥度弯月多边形风带（头粗尾尖 + 深墨轮廓 + 亮白前缘）
+	if _ribbon_poly_scratch.size() != _SWIRL_ARC_SEGMENTS * 2:
+		_ribbon_poly_scratch.resize(_SWIRL_ARC_SEGMENTS * 2)
+	if _ribbon_loop_scratch.size() != _SWIRL_ARC_SEGMENTS * 2 + 1:
+		_ribbon_loop_scratch.resize(_SWIRL_ARC_SEGMENTS * 2 + 1)
 	if _inner_arc_scratch.size() != _SWIRL_ARC_SEGMENTS:
 		_inner_arc_scratch.resize(_SWIRL_ARC_SEGMENTS)
 
@@ -311,23 +327,30 @@ func _draw() -> void:
 		var speed := _SWIRL_LAYER_SPEED[layer_idx]
 		var blade_count := _SWIRL_LAYER_BLADES[layer_idx]
 		var sweep := _SWIRL_LAYER_SWEEP[layer_idx]
-		var stroke := _SWIRL_LAYER_WIDTH[layer_idx]
+		var max_hw := _SWIRL_LAYER_WIDTH[layer_idx] * 1.45
 		var phase := _SWIRL_LAYER_PHASE[layer_idx]
 		var layer_alpha := _SWIRL_LAYER_ALPHA[layer_idx] * fade
 
-		var outer_col := Color(base_col.r, base_col.g, base_col.b, layer_alpha)
-		var layer_ink := Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, layer_alpha * 0.72)
-		var layer_hi := Color(hi_col.r, hi_col.g, hi_col.b, layer_alpha * 0.92)
+		var outer_col := Color(base_col.r, base_col.g, base_col.b, layer_alpha * 0.90)
+		var layer_ink := Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, layer_alpha * 0.80)
+		var layer_hi := Color(hi_col.r, hi_col.g, hi_col.b, layer_alpha * 0.94)
 
 		for b in range(blade_count):
 			var start_ang := _anim_time * speed + phase + (TAU / float(blade_count)) * float(b)
 			for s in range(_SWIRL_ARC_SEGMENTS):
-				var t := float(s) / 9.0
+				var t := float(s) / float(_SWIRL_ARC_SEGMENTS - 1)
 				var r := lerpf(r_min, r_max, t)
 				var ang := start_ang + t * sweep
+				var hw := max_hw * sin(t * PI) * (0.45 + 0.55 * t)
 				var dir_v := Vector2.from_angle(ang)
-				_outer_arc_scratch[s] = dir_v * r
-				_inner_arc_scratch[s] = dir_v * maxf(8.0, r - 2.2)
-			draw_polyline(_outer_arc_scratch, layer_ink, stroke + 1.8, true)
-			draw_polyline(_outer_arc_scratch, outer_col, stroke, true)
-			draw_polyline(_inner_arc_scratch, layer_hi, maxf(1.0, stroke * 0.44), true)
+				var out_p := dir_v * (r + hw)
+				var in_p := dir_v * maxf(6.0, r - hw)
+				_ribbon_poly_scratch[s] = out_p
+				_ribbon_poly_scratch[_SWIRL_ARC_SEGMENTS * 2 - 1 - s] = in_p
+				_ribbon_loop_scratch[s] = out_p
+				_ribbon_loop_scratch[_SWIRL_ARC_SEGMENTS * 2 - 1 - s] = in_p
+				_inner_arc_scratch[s] = dir_v * (r + hw * 0.35)
+			_ribbon_loop_scratch[_SWIRL_ARC_SEGMENTS * 2] = _ribbon_poly_scratch[0]
+			draw_colored_polygon(_ribbon_poly_scratch, outer_col)
+			draw_polyline(_ribbon_loop_scratch, layer_ink, 1.5, true)
+			draw_polyline(_inner_arc_scratch, layer_hi, maxf(1.0, max_hw * 0.32), true)

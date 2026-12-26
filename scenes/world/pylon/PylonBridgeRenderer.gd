@@ -77,15 +77,15 @@ static func _draw_hyperbloom_line(bridge: Node2D, a: Vector2, b: Vector2, seg_le
 		_scratch_poly_a[i] = base_pt + offset
 		_scratch_poly_b[i] = base_pt - offset
 
-	var dendro_col := Color(0.36, 0.84, 0.44, 0.92 * fade)
-	var electro_col := Color(0.68, 0.48, 0.96, 0.90 * fade)
-	bridge.draw_polyline(_scratch_poly_a, ink, 4.0, true)
-	bridge.draw_polyline(_scratch_poly_a, dendro_col, 2.2, true)
-	bridge.draw_polyline(_scratch_poly_b, ink, 4.0, true)
-	bridge.draw_polyline(_scratch_poly_b, electro_col, 2.2, true)
+	var dendro_col := Color(0.32, 0.88, 0.28, 0.94 * fade)
+	var electro_col := Color(0.70, 0.34, 1.0, 0.94 * fade)
+	bridge.draw_polyline(_scratch_poly_a, ink, 4.4, true)
+	bridge.draw_polyline(_scratch_poly_a, dendro_col, 2.4, true)
+	bridge.draw_polyline(_scratch_poly_b, ink, 4.4, true)
+	bridge.draw_polyline(_scratch_poly_b, electro_col, 2.4, true)
 
-	var bud_fill := Color(0.46, 0.92, 0.54, 0.95 * fade)
-	var bud_core := Color(0.84, 0.72, 1.0, 0.95 * fade)
+	var bud_fill := Color(0.42, 0.96, 0.38, 0.96 * fade)
+	var bud_core := Color(1.0, 0.94, 0.62, 0.96 * fade)
 	for k in range(3):
 		var u := 0.25 * float(k + 1)
 		var bud_pos := a.lerp(b, u)
@@ -102,8 +102,8 @@ static func _draw_vaporize_overload(bridge: Node2D, a: Vector2, b: Vector2, fade
 	bridge.draw_line(a, b, Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, 0.62 * fade), 4.0)
 	bridge.draw_line(a, b, Color(0.95, 0.93, 0.90, 0.74 * fade), 2.0)
 
-	var orange_col := Color(0.98, 0.52, 0.22, 0.95 * fade)
-	var blue_col := Color(0.32, 0.74, 0.98, 0.95 * fade)
+	var orange_col := Color(1.0, 0.36, 0.14, 0.96 * fade)
+	var blue_col := Color(0.14, 0.48, 1.0, 0.96 * fade)
 	var dot_count := 5
 	for i in range(dot_count):
 		var u := fmod((float(i) / float(dot_count)) + anim_time * 1.45, 1.0)
@@ -174,8 +174,8 @@ static func _draw_permafrost_shatter(bridge: Node2D, a: Vector2, b: Vector2, seg
 			pt += perp * jitter
 		_scratch_poly_a[i] = pt
 
-	var ice_cyan := Color(0.42, 0.84, 0.96, 0.94 * fade)
-	var frost_white := Color(0.92, 0.98, 1.0, 0.95 * fade)
+	var ice_cyan := Color(0.74, 0.94, 1.0, 0.96 * fade)
+	var frost_white := Color(0.98, 1.0, 1.0, 0.98 * fade)
 	bridge.draw_polyline(_scratch_poly_a, ink, 5.2, true)
 	bridge.draw_polyline(_scratch_poly_a, ice_cyan, 3.0, true)
 	bridge.draw_polyline(_scratch_poly_a, frost_white, 1.2, true)
@@ -226,8 +226,8 @@ static func _draw_thermal_melt_burst(bridge: Node2D, a: Vector2, b: Vector2, seg
 
 	var mid := (a + b) * 0.5
 	var speed := lerpf(1.8, 3.6, charge_ratio)
-	var orb_col_a := Color(1.0, 0.52, 0.24, 0.96 * fade)
-	var orb_col_b := Color(0.56, 0.88, 1.0, 0.96 * fade)
+	var orb_col_a := Color(1.0, 0.34, 0.14, 0.98 * fade)
+	var orb_col_b := Color(0.74, 0.94, 1.0, 0.98 * fade)
 	for k in range(3):
 		var t_stream := fmod(anim_time * speed + float(k) / 3.0, 1.0)
 		var p_from_a := a.lerp(mid, t_stream)
@@ -258,8 +258,8 @@ static func _draw_thermal_melt_burst(bridge: Node2D, a: Vector2, b: Vector2, seg
 
 static func _draw_rime_spore_array(bridge: Node2D, a: Vector2, b: Vector2, seg_len: float, dir: Vector2, perp: Vector2, fade: float, ink: Color, anim_time: float) -> void:
 	var rail_offset := perp * 6.0
-	var ice_col := Color(0.48, 0.84, 0.96, 0.92 * fade)
-	var green_col := Color(0.46, 0.90, 0.50, 0.92 * fade)
+	var ice_col := Color(0.74, 0.94, 1.0, 0.94 * fade)
+	var green_col := Color(0.34, 0.90, 0.30, 0.94 * fade)
 
 	# 冰蓝实线轨
 	bridge.draw_line(a + rail_offset, b + rail_offset, ink, 3.8)
