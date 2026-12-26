@@ -25,6 +25,7 @@ var _superconduct_timer: float = 0.0
 var _shield_cracked_timer: float = 0.0
 var all_res_shred_timer: float = 0.0
 var _is_dead: bool = false
+var _max_stacks_announced: bool = false
 var _cached_elem_comp: ElementalComponent = null
 var _cached_icd_tracker: IcdTracker = null
 var _cached_parent: Node = null
@@ -33,6 +34,7 @@ var _process_active: bool = false
 
 func _ready() -> void:
 	_is_dead = false
+	_max_stacks_announced = false
 	current_health = max_health
 	_refresh_sibling_caches()
 	_process_active = false
@@ -109,6 +111,7 @@ func apply_all_res_shred(duration: float = 6.0) -> void:
 
 func reset_for_pool() -> void:
 	_is_dead = false
+	_max_stacks_announced = false
 	current_health = max_health
 	shock_stacks = 0
 	_stack_float = 0.0
@@ -166,7 +169,27 @@ func apply_electro_damage(raw_dmg: float, add_stacks: int, is_lightning: bool, i
 
 	var parent_node := get_parent() as Node2D
 	var hit_pos := parent_node.global_position if parent_node else Vector2.ZERO
-	EventBus.enemy_damaged.emit(hit_pos, final_dmg, is_lightning, icd_applied)
+	var is_max_shock := shock_stacks >= max_shock_stacks
+	if is_max_shock and not _max_stacks_announced:
+		_max_stacks_announced = true
+		if EventBus != null:
+			EventBus.shock_overcapped.emit(hit_pos, get_parent())
+		if is_inside_tree():
+			var vfx_mgr := get_node_or_null("/root/VFXManager")
+			if vfx_mgr != null:
+				if vfx_mgr.has_method("spawn_burst_ring"):
+					vfx_mgr.call("spawn_burst_ring", hit_pos, 10.0, 48.0, Color(1.0, 0.84, 0.38, 0.96), 0.28, 1.0, 8, true)
+				if vfx_mgr.has_method("spawn_fractal_arc"):
+					for i in range(4):
+						var ang := (TAU * 0.25) * float(i) + randf_range(-0.28, 0.28)
+						var dir := Vector2.from_angle(ang)
+						var arc_col := Color(0.84, 0.54, 1.0, 0.96) if (i % 2 == 0) else Color(1.0, 0.86, 0.42, 0.96)
+						vfx_mgr.call("spawn_fractal_arc", hit_pos + dir * 8.0, hit_pos + dir * 34.0, arc_col, 0.18, 2.0, 10.0, 8)
+
+	if EventBus != null:
+		EventBus._next_damage_is_max_shock = is_max_shock
+		EventBus.enemy_damaged.emit(hit_pos, final_dmg, is_lightning, icd_applied)
+		EventBus._next_damage_is_max_shock = false
 
 	if current_health <= 0.0:
 		if auto_reset_on_zero:
@@ -221,9 +244,14 @@ func apply_elemental_damage(
 	var hit_pos := parent_node.global_position if parent_node else Vector2.ZERO
 	# 月感电信号去重：is_lunar 时仅发射 lunar_bolt_struck，避免与 enemy_damaged 双重飘字
 	if is_lunar:
-		EventBus.lunar_bolt_struck.emit(hit_pos, final_dmg, is_crit)
+		if EventBus != null:
+			EventBus.lunar_bolt_struck.emit(hit_pos, final_dmg, is_crit)
 	else:
-		EventBus.enemy_damaged.emit(hit_pos, final_dmg, is_lightning, icd_applied)
+		var is_max_shock := (element == ElementalComponent.Element.ELECTRO) and (shock_stacks >= max_shock_stacks)
+		if EventBus != null:
+			EventBus._next_damage_is_max_shock = is_max_shock
+			EventBus.enemy_damaged.emit(hit_pos, final_dmg, is_lightning, icd_applied)
+			EventBus._next_damage_is_max_shock = false
 
 	if current_health <= 0.0:
 		if auto_reset_on_zero:

@@ -49,6 +49,7 @@ var _hit_flash_timer: float = 0.0
 var _hit_flash_max: float = 0.14
 var _knockback_vel: Vector2 = Vector2.ZERO
 var _contact_cd_timer: float = 0.0
+var _electro_stun_timer: float = 0.0
 var _is_dying: bool = false
 var _initialized_signals: bool = false
 var _grid_registered: bool = false
@@ -424,6 +425,7 @@ func setup(p_data: EnemyData = null) -> void:
 	_is_dying = false
 	_knockback_vel = Vector2.ZERO
 	_contact_cd_timer = 0.0
+	_electro_stun_timer = 0.0
 	velocity = Vector2.ZERO
 	_visual_scale = Vector2.ONE
 	_kill_spawn_bounce_tween()
@@ -498,6 +500,7 @@ func on_pool_acquire() -> void:
 	_is_dying = false
 	_knockback_vel = Vector2.ZERO
 	_contact_cd_timer = 0.0
+	_electro_stun_timer = 0.0
 	velocity = Vector2.ZERO
 	_visual_scale = Vector2.ONE
 	_kill_spawn_bounce_tween()
@@ -528,6 +531,7 @@ func on_pool_release() -> void:
 		remove_from_group("enemies")
 	velocity = Vector2.ZERO
 	_knockback_vel = Vector2.ZERO
+	_electro_stun_timer = 0.0
 	_last_overlay_sig = -1
 	_overlay_dirty = false
 	_reset_hit_flash_visuals()
@@ -563,6 +567,8 @@ func _physics_process(delta: float) -> void:
 	_update_hit_flash_shader()
 	if _contact_cd_timer > 0.0:
 		_contact_cd_timer = maxf(0.0, _contact_cd_timer - delta)
+	if _electro_stun_timer > 0.0:
+		_electro_stun_timer = maxf(0.0, _electro_stun_timer - delta)
 
 	if _knockback_vel.length_squared() > 1.0:
 		_knockback_vel = _knockback_vel.move_toward(Vector2.ZERO, 960.0 * delta)
@@ -594,6 +600,8 @@ func apply_movement_and_knockback(desired_vel: Vector2, respect_element_speed: b
 	if respect_element_speed and elemental_comp != null:
 		speed_mult = elemental_comp.get_move_speed_multiplier()
 	var move_v := desired_vel * speed_mult
+	if _electro_stun_timer > 0.0:
+		move_v = Vector2.ZERO
 	if move_v.length_squared() > 1.0:
 		_facing_angle = move_v.angle()
 
@@ -695,6 +703,8 @@ func apply_rope_tick(raw_dmg: float, hit_nodes: int) -> void:
 	_hit_flash_max = 0.08
 	_update_hit_flash_shader()
 	trigger_squash_stretch(Vector2(1.08, 0.93))
+	if hit_nodes >= 3 and not is_boss and not _is_dying:
+		_electro_stun_timer = maxf(_electro_stun_timer, 0.08)
 	if health_comp != null and not _is_dying:
 		health_comp.apply_electro_damage(raw_dmg, mini(2, hit_nodes), false, icd_ok)
 
