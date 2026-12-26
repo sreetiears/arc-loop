@@ -104,6 +104,9 @@ var run_player_hp: float = -1.0
 var suppress_next_room_heal: bool = false
 var rope_hold_mode: bool = true
 var screen_shake_scale: float = 1.0
+var hud_compact_mode: bool = false
+var audio_muted_pref: bool = false
+var master_volume_pref: float = 1.0
 
 var _hitstop_token: int = 0
 var _slowmo_active: bool = false
@@ -146,6 +149,7 @@ func _ready() -> void:
 	EventBus.enemy_killed.connect(_on_enemy_killed)
 	EventBus.reaction_triggered.connect(_on_reaction_triggered)
 	EventBus.loop_triggered.connect(_on_loop_triggered)
+	EventBus.audio_mute_changed.connect(_on_audio_mute_synced)
 
 
 func _process(delta: float) -> void:
@@ -618,6 +622,12 @@ func _on_reaction_triggered(_world_pos: Vector2, _reaction_id: String, _display_
 		run_reactions += 1
 
 
+func _on_audio_mute_synced(muted: bool) -> void:
+	if audio_muted_pref != muted:
+		audio_muted_pref = muted
+		save_user_settings()
+
+
 func _on_loop_triggered(
 	_polygon: PackedVector2Array,
 	_quality: float,
@@ -825,7 +835,16 @@ func _load_user_settings(path: String = SETTINGS_PATH, force_in_headless: bool =
 	if cfg.load(path) == OK:
 		rope_hold_mode = bool(cfg.get_value("controls", "rope_hold_mode", true))
 		screen_shake_scale = clampf(float(cfg.get_value("gameplay", "screen_shake_scale", 1.0)), 0.0, 1.5)
+		hud_compact_mode = bool(cfg.get_value("gameplay", "hud_compact_mode", false))
+		audio_muted_pref = bool(cfg.get_value("audio", "muted", false))
+		master_volume_pref = clampf(float(cfg.get_value("audio", "master_volume", 1.0)), 0.0, 1.0)
 		KeybindConfigScript.load_from_config(cfg)
+		var am := _get_audio_manager()
+		if am != null:
+			if am.has_method("set_master_volume"):
+				am.call("set_master_volume", master_volume_pref)
+			if am.has_method("set_muted"):
+				am.call("set_muted", audio_muted_pref)
 
 
 func save_user_settings(path: String = SETTINGS_PATH, force_in_headless: bool = false) -> void:
@@ -835,6 +854,9 @@ func save_user_settings(path: String = SETTINGS_PATH, force_in_headless: bool = 
 	cfg.load(path)
 	cfg.set_value("controls", "rope_hold_mode", rope_hold_mode)
 	cfg.set_value("gameplay", "screen_shake_scale", screen_shake_scale)
+	cfg.set_value("gameplay", "hud_compact_mode", hud_compact_mode)
+	cfg.set_value("audio", "muted", audio_muted_pref)
+	cfg.set_value("audio", "master_volume", master_volume_pref)
 	KeybindConfigScript.save_to_config(cfg)
 	cfg.save(path)
 
@@ -851,6 +873,44 @@ func set_screen_shake_scale(scale_val: float) -> void:
 	screen_shake_scale = clamped
 	save_user_settings()
 	EventBus.screen_shake_scale_changed.emit(screen_shake_scale)
+
+
+func set_hud_compact_mode(compact: bool) -> void:
+	if hud_compact_mode == compact:
+		return
+	hud_compact_mode = compact
+	save_user_settings()
+	EventBus.hud_compact_changed.emit(hud_compact_mode)
+
+
+func set_audio_muted_pref(muted: bool) -> void:
+	audio_muted_pref = muted
+	var am := _get_audio_manager()
+	if am != null and am.has_method("set_muted"):
+		am.call("set_muted", muted)
+	save_user_settings()
+
+
+func set_master_volume_pref(vol: float) -> void:
+	var clamped := clampf(vol, 0.0, 1.0)
+	master_volume_pref = clamped
+	var am := _get_audio_manager()
+	if am != null and am.has_method("set_master_volume"):
+		am.call("set_master_volume", clamped)
+	save_user_settings()
+	EventBus.master_volume_changed.emit(master_volume_pref)
+
+
+func reset_gameplay_settings_to_defaults() -> void:
+	set_screen_shake_scale(1.0)
+	set_rope_hold_mode(true)
+	EventBus.rope_mode_changed.emit(true)
+	set_hud_compact_mode(false)
+
+
+func reset_audio_settings_to_defaults() -> void:
+	set_master_volume_pref(1.0)
+	set_audio_muted_pref(false)
 
 
 func rebind_action_slot(action_name: String, slot_idx: int, raw_event: InputEvent) -> Dictionary:

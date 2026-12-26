@@ -56,6 +56,9 @@ func _ready() -> void:
 	_build_all_streams()
 	_init_voice_pool()
 	_init_ambient_loops()
+	if DisplayServer.get_name() != "headless" and GameManager != null:
+		_master_volume = clampf(float(GameManager.master_volume_pref), 0.0, 1.0)
+		_muted = bool(GameManager.audio_muted_pref)
 	_sync_audio_server()
 	_connect_signals()
 	_sync_ambient_playback_state()
