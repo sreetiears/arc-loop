@@ -3,6 +3,7 @@ extends Node
 
 const MAX_DECALS: int = 24
 const MAX_BURST_RINGS: int = 18
+const MAX_SHADER_BURSTS: int = 14
 const MAX_SHARDS: int = 96
 const MAX_DASH_GHOSTS: int = 16
 const MAX_FRACTAL_ARCS: int = 24
@@ -20,6 +21,7 @@ const VfxShardNode := preload("res://scenes/vfx/VfxShardNode.gd")
 const VfxDashGhostNode := preload("res://scenes/vfx/VfxDashGhostNode.gd")
 const VfxFractalArcNode := preload("res://scenes/vfx/VfxFractalArcNode.gd")
 const VfxBurstRingScript := preload("res://scenes/vfx/VfxBurstRing.gd")
+const VfxShaderBurstNode := preload("res://scenes/vfx/VfxShaderBurstNode.gd")
 const VfxResourceCache := preload("res://scenes/vfx/VfxResourceCache.gd")
 const VfxPresets := preload("res://scenes/vfx/VfxPresets.gd")
 const VfxPoolOps := preload("res://scenes/vfx/VfxPoolOps.gd")
@@ -30,12 +32,14 @@ var _world_layer_scene: Node = null
 
 var _idle_decals: Array[VfxDecalNode] = []
 var _idle_burst_rings: Array[Node2D] = []
+var _idle_shader_bursts: Array[VfxShaderBurstNode] = []
 var _idle_shards: Array[VfxShardNode] = []
 var _idle_dash_ghosts: Array[VfxDashGhostNode] = []
 var _idle_fractal_arcs: Array[VfxFractalArcNode] = []
 
 var _active_decals: Array[VfxDecalNode] = []
 var _active_burst_rings: Array[Node2D] = []
+var _active_shader_bursts: Array[VfxShaderBurstNode] = []
 var _active_shards: Array[VfxShardNode] = []
 var _active_dash_ghosts: Array[VfxDashGhostNode] = []
 var _active_fractal_arcs: Array[VfxFractalArcNode] = []
@@ -46,6 +50,7 @@ var _external_fractal_counts: Dictionary = {}
 var _peak_fx: int = 0
 var _peak_decals: int = 0
 var _peak_burst_rings: int = 0
+var _peak_shader_bursts: int = 0
 var _peak_shards: int = 0
 var _peak_dash_ghosts: int = 0
 var _peak_fractal_arcs: int = 0
@@ -121,6 +126,7 @@ func _process(delta: float) -> void:
 
 	_step_active_decals(delta)
 	_step_active_burst_rings(fx_dt)
+	_step_active_shader_bursts(fx_dt)
 	_step_active_shards(fx_dt)
 	_step_active_dash_ghosts(delta)
 	_step_active_fractal_arcs(fx_dt)
@@ -239,6 +245,7 @@ func _on_world_layer_tree_exiting(exiting_layer: Node2D) -> void:
 	# 场景直接 queue_free() 销毁时，不调用非法 remove_child，安全重置状态与引用
 	_active_decals.clear()
 	_active_burst_rings.clear()
+	_active_shader_bursts.clear()
 	_active_shards.clear()
 	_active_dash_ghosts.clear()
 	_active_fractal_arcs.clear()
@@ -269,6 +276,10 @@ func get_hazard_zone_shader() -> Shader:
 
 func get_lightning_zone_shader() -> Shader:
 	return _resource_cache.get_lightning_zone_shader()
+
+
+func get_energy_burst_shader() -> Shader:
+	return _resource_cache.get_energy_burst_shader()
 
 
 func get_impact_post_fx_shader() -> Shader:
@@ -376,6 +387,35 @@ func spawn_burst_ring(
 		ring.setup_ring(world_pos, start_radius, end_radius, color, duration, scale_y, z_layer, with_starburst)
 
 
+func spawn_shader_burst(
+	world_pos: Vector2,
+	burst_mode: int,
+	max_radius: float,
+	primary_color: Color,
+	core_color: Color,
+	duration: float = 0.36,
+	z_layer: int = 8,
+	max_alpha: float = 0.86
+) -> void:
+	var world := _ensure_world_layer()
+	if world == null:
+		return
+	var node := _acquire_shader_burst(world)
+	if node != null:
+		node.setup(
+			world_pos,
+			burst_mode,
+			max_radius,
+			primary_color,
+			core_color,
+			duration,
+			z_layer,
+			max_alpha,
+			get_energy_burst_shader(),
+			get_shared_noise_texture(0)
+		)
+
+
 func spawn_scorch_decal(
 	world_pos: Vector2,
 	radius: float = 36.0,
@@ -424,13 +464,14 @@ func get_active_fractal_arc_count() -> int:
 
 
 func get_active_fx_count() -> int:
-	return _active_decals.size() + _active_burst_rings.size() + _active_shards.size() + _active_dash_ghosts.size() + get_active_fractal_arc_count()
+	return _active_decals.size() + _active_burst_rings.size() + _active_shader_bursts.size() + _active_shards.size() + _active_dash_ghosts.size() + get_active_fractal_arc_count()
 
 
 func reset_debug_peaks() -> void:
 	_peak_fx = 0
 	_peak_decals = 0
 	_peak_burst_rings = 0
+	_peak_shader_bursts = 0
 	_peak_shards = 0
 	_peak_dash_ghosts = 0
 	_peak_fractal_arcs = 0
@@ -439,12 +480,14 @@ func reset_debug_peaks() -> void:
 func _update_debug_peaks() -> void:
 	var cur_decals := _active_decals.size()
 	var cur_rings := _active_burst_rings.size()
+	var cur_shader_bursts := _active_shader_bursts.size()
 	var cur_shards := _active_shards.size()
 	var cur_ghosts := _active_dash_ghosts.size()
 	var cur_arcs := get_active_fractal_arc_count()
-	var cur_fx := cur_decals + cur_rings + cur_shards + cur_ghosts + cur_arcs
+	var cur_fx := cur_decals + cur_rings + cur_shader_bursts + cur_shards + cur_ghosts + cur_arcs
 	_peak_decals = maxi(_peak_decals, cur_decals)
 	_peak_burst_rings = maxi(_peak_burst_rings, cur_rings)
+	_peak_shader_bursts = maxi(_peak_shader_bursts, cur_shader_bursts)
 	_peak_shards = maxi(_peak_shards, cur_shards)
 	_peak_dash_ghosts = maxi(_peak_dash_ghosts, cur_ghosts)
 	_peak_fractal_arcs = maxi(_peak_fractal_arcs, cur_arcs)
@@ -454,6 +497,7 @@ func _update_debug_peaks() -> void:
 func clear_all_active() -> void:
 	VfxPoolOps.recycle_active_list(_active_decals, _idle_decals, _idle_pool)
 	VfxPoolOps.recycle_active_list(_active_burst_rings, _idle_burst_rings, _idle_pool)
+	VfxPoolOps.recycle_active_list(_active_shader_bursts, _idle_shader_bursts, _idle_pool)
 	VfxPoolOps.recycle_active_list(_active_shards, _idle_shards, _idle_pool)
 	VfxPoolOps.recycle_active_list(_active_dash_ghosts, _idle_dash_ghosts, _idle_pool)
 	VfxPoolOps.recycle_active_list(_active_fractal_arcs, _idle_fractal_arcs, _idle_pool)
@@ -489,6 +533,7 @@ func get_debug_stats() -> Dictionary:
 	return {
 		"active_decals": _active_decals.size(),
 		"active_burst_rings": _active_burst_rings.size(),
+		"active_shader_bursts": _active_shader_bursts.size(),
 		"active_shards": _active_shards.size(),
 		"active_dash_ghosts": _active_dash_ghosts.size(),
 		"active_fractal_arcs": get_active_fractal_arc_count(),
@@ -496,6 +541,7 @@ func get_debug_stats() -> Dictionary:
 		"peak_fx": _peak_fx,
 		"peak_decals": _peak_decals,
 		"peak_burst_rings": _peak_burst_rings,
+		"peak_shader_bursts": _peak_shader_bursts,
 		"peak_shards": _peak_shards,
 		"peak_dash_ghosts": _peak_dash_ghosts,
 		"peak_fractal_arcs": _peak_fractal_arcs,
@@ -871,6 +917,12 @@ func _acquire_burst_ring(world: Node2D) -> Node2D:
 	return node
 
 
+func _acquire_shader_burst(world: Node2D) -> VfxShaderBurstNode:
+	var node := VfxPoolOps.acquire_capped(_active_shader_bursts, _idle_shader_bursts, MAX_SHADER_BURSTS, world, VfxShaderBurstNode) as VfxShaderBurstNode
+	_update_debug_peaks()
+	return node
+
+
 func _acquire_shard(world: Node2D) -> VfxShardNode:
 	var node := VfxPoolOps.acquire_capped(_active_shards, _idle_shards, MAX_SHARDS, world, VfxShardNode) as VfxShardNode
 	_update_debug_peaks()
@@ -914,6 +966,10 @@ func _step_active_decals(dt: float) -> void:
 
 func _step_active_burst_rings(dt: float) -> void:
 	VfxPoolOps.step_active_list(_active_burst_rings, _idle_burst_rings, _idle_pool, dt)
+
+
+func _step_active_shader_bursts(dt: float) -> void:
+	VfxPoolOps.step_active_list(_active_shader_bursts, _idle_shader_bursts, _idle_pool, dt)
 
 
 func _step_active_shards(dt: float) -> void:
