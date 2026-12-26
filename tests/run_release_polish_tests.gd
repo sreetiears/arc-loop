@@ -54,6 +54,7 @@ func _run_all() -> void:
 	await _test_r2_4_multi_bead_paralysis_and_cutter_counter()
 	await _test_r2_5_procedural_ambient_loops()
 	await _test_r3_visuals_and_shader_pulse()
+	await _test_r4_audit_rework_regressions()
 
 	await _cleanup_current_scene()
 	_reset_global_state(true)
@@ -1088,6 +1089,11 @@ func _test_r3_visuals_and_shader_pulse() -> void:
 			var perf_col := mat.get_shader_parameter("pulse_color") as Color
 			_assert(perf_col.is_equal_approx(Color(0.86, 0.66, 0.98, 1.0)), "R3.4 (%s): PERFECT 落雷传入亮紫金色 pulse_color" % scene.name)
 
+			# GREAT 落雷染色
+			_eb().emit_signal("loop_triggered", PackedVector2Array([Vector2.ZERO, Vector2(60, 0), Vector2(0, 60)]), 0.78, 0.78, 1.0, "GREAT", 1.4, 1.0)
+			var great_col := mat.get_shader_parameter("pulse_color") as Color
+			_assert(great_col.is_equal_approx(Color(0.36, 0.88, 1.0, 1.0)), "R3.4 (%s): GREAT 落雷传入清冽电青色 pulse_color" % scene.name)
+
 			# 普通落雷复原默认暖石色
 			_eb().emit_signal("loop_triggered", PackedVector2Array([Vector2.ZERO, Vector2(60, 0), Vector2(0, 60)]), 0.65, 0.65, 1.0, "OK", 1.0, 0.6)
 			var ok_col := mat.get_shader_parameter("pulse_color") as Color
@@ -1105,3 +1111,127 @@ func _test_r3_visuals_and_shader_pulse() -> void:
 			_assert((mat.get_shader_parameter("pulse_color") as Color).is_equal_approx(def_col), "R3.4 (%s): _reset_visual_feedback() 恢复默认 pulse_color" % scene.name)
 
 		await _cleanup_current_scene()
+
+
+# ------------------------------------------------------------------------------
+# R4 Audit 回归：180°折返无侧漂、披风不穿脸不畸变、压轴震屏曲线、不断线冲刺反拉与飘字高点悬停
+# ------------------------------------------------------------------------------
+func _test_r4_audit_rework_regressions() -> void:
+	print("[R4-Audit] 验证视觉与手感重做专项回归断言...")
+	var host := await _create_host("R4AuditHost")
+	var eb := _eb()
+	var player := _spawn_player(host, Vector2.ZERO)
+	await _step_frames(2)
+
+	# 1. 180° 急折返直线制动，绝无侧漂 (abs(vel.y) < 0.5)
+	_send_action("move_right", true)
+	_step_subtree(player, 0.06, 0.02)
+	_send_action("move_right", false)
+	_send_action("move_left", true)
+	var max_lat_drift := 0.0
+	for _step in range(5):
+		_step_subtree(player, 0.015, 0.015)
+		max_lat_drift = maxf(max_lat_drift, absf((player.get("velocity") as Vector2).y))
+	_send_action("move_left", false)
+	_assert(max_lat_drift < 0.5, "R4-Audit: 180° 急折返零侧漂 (max_lat_drift=%.3f)" % max_lat_drift)
+	_assert((player.get("velocity") as Vector2).x < -200.0, "R4-Audit: 180° 折返迅速转为向左满速")
+
+	# 2. 披风 180° 转身后自动绕回背后（绝不穿脸），且冲刺期间 CapeVisual 保持等比无畸变
+	player.set("_facing_dir", Vector2.RIGHT)
+	_step_subtree(player, 0.30, 0.03)
+	var cape_nodes: Array = player.get("_cape_nodes")
+	var tail_vec := (cape_nodes[cape_nodes.size() - 1] as Vector2) - player.global_position
+	_assert(tail_vec.dot(Vector2.RIGHT) < 0.0, "R4-Audit: 180° 转身后披风尾端自然绕回骑士背后 (dot=%.2f)" % tail_vec.dot(Vector2.RIGHT))
+
+	var cape_vis := player.get_node_or_null("CapeVisual") as Node2D
+	_assert(cape_vis != null, "R4-Audit: Player 包含独立 CapeVisual 节点避免冲刺非等比畸变")
+	_send_action("dash", true)
+	await _step_frames(1)
+	_send_action("dash", false)
+	_step_subtree(player, 0.02, 0.02)
+	if cape_vis != null:
+		_assert(cape_vis.scale.is_equal_approx(Vector2.ONE) and absf(cape_vis.rotation) < 0.001, "R4-Audit: 冲刺拉伸期间 CapeVisual 保持 scale=(1,1), rot=0")
+
+	# 3. 暂停清理 PylonCaster 缓冲
+	var caster := player.get_node_or_null("PylonCaster")
+	if caster != null:
+		caster.set("_cast_buffer_timer", 0.14)
+		eb.emit_signal("pause_toggled", true)
+		_assert_approx(float(caster.get("_cast_buffer_timer")), 0.0, 0.001, "R4-Audit: 暂停时清零 PylonCaster 预输入缓冲")
+		eb.emit_signal("pause_toggled", false)
+
+	# 4. LightningZone 分形缺口电弧、真实元素色共鸣束与渐强震屏曲线（中段轻震 < 首击 < 压轴重雷）
+	var shakes: Array[float] = []
+	var on_shake := func(power: float, _dur: float) -> void:
+		shakes.append(power)
+	eb.connect("camera_shake_requested", on_shake)
+	var lz_script := load(LIGHTNING_ZONE_SCRIPT_PATH) as Script
+	var zone := lz_script.new() as Node2D
+	var poly := PackedVector2Array([Vector2(-80, -80), Vector2(80, -80), Vector2(80, 80), Vector2(-80, 80)])
+	var p_pos: Array[Vector2] = [Vector2(-40, 0), Vector2(40, 0)]
+	var p_elems: Array[int] = [ELEM["PYRO"], ELEM["HYDRO"]]
+	zone.call("setup", poly, 0.92, 0.92, "PERFECT", 2.0, 1.0, 0.30)
+	zone.set("enclosed_pylon_count", 2)
+	zone.call("configure_closure_fx", true, Vector2(80, 0), Vector2(80, 50), p_pos, p_elems)
+	host.add_child(zone)
+	_assert((zone.get("_closure_gap_arc_pts") as PackedVector2Array).size() >= 3, "R4-Audit: 闭环缺口生成分形电弧折线")
+	_assert((zone.get("_enclosed_pylon_elements") as Array).size() == 2, "R4-Audit: 多桩共鸣束保存各入阵桩真实元素属性")
+	_step_subtree(zone, 0.90, 0.05)
+	_assert(shakes.size() >= 4 and shakes[1] < shakes[0] and shakes[shakes.size() - 1] > shakes[0], "R4-Audit: 落雷震屏呈 首击→轻中段→最强压轴 曲线 (%s)" % [str(shakes)])
+	eb.disconnect("camera_shake_requested", on_shake)
+	zone.queue_free()
+
+	# 5. CutterEnemy 不断线相位冲刺拉开即可触发破刃反拉 (Counter B)
+	_step_subtree(player, 0.8, 0.05)
+	var rope := player.get_node_or_null("ArcRopeSystem") as Node2D
+	rope.set("hold_mode", true)
+	player.global_position = Vector2.ZERO
+	_send_action("rope_hold", true)
+	for i in range(5):
+		player.global_position = Vector2(float(i) * 45.0, 0.0)
+		_step_subtree(player, 0.05, 0.05)
+	var arc_nodes: Array = rope.get("arc_nodes")
+	var mid_node: Vector2 = arc_nodes[arc_nodes.size() / 2]
+	var cutter := _spawn_enemy_by_id(host, "cutter", mid_node + Vector2(0.0, 12.0))
+	await _step_frames(1)
+	_step_subtree(cutter, 0.04, 0.02)
+	_step_subtree(cutter, 0.04, 0.02)
+	_assert(bool(cutter.get("is_biting_rope")) == true, "R4-Audit: Cutter 进入 BiteWarn 窗口")
+	player.set("is_invulnerable", true)
+	player.global_position += Vector2(65.0, 0.0) # 保持雷绳激活，仅冲刺拉开 >=42px
+	_step_subtree(cutter, 0.02, 0.02)
+	_assert(bool(cutter.get("is_blade_broken")) == true and bool(rope.call("is_rope_active")) == true, "R4-Audit: 不断线冲刺拉开即触发破刃反拉且保住雷绳")
+	_send_action("rope_hold", false)
+
+	# 6. DamagePopup 重击抛物线确保横向发散且全程不跌落至起点下方
+	var dp_script := load(DAMAGE_POPUP_SCRIPT_PATH) as Script
+	var dp := dp_script.new() as Node2D
+	host.add_child(dp)
+	dp.call("setup_lunar", Vector2(200, 200), 180.0, true)
+	var start_y := dp.position.y
+	var vx0 := absf((dp.get("_vel") as Vector2).x)
+	_assert(vx0 >= 32.0, "R4-Audit: 重击抛物线保证明显横向发散 (|vx|=%.1f)" % vx0)
+	_step_subtree(dp, 0.70, 0.05)
+	_assert(dp.position.y < start_y, "R4-Audit: 月感电暴击 0.70s 后仍悬停于起点上方 (y=%.1f < %.1f)" % [dp.position.y, start_y])
+
+	await _cleanup_host(host)
+
+	# 7. DungeonRoom 收到 cutter_counter 的 shield_broken 时不误弹「护盾击破!」
+	_reset_global_state(true)
+	_gm().call("start_new_run", 1, false)
+	for _f in range(4):
+		await process_frame
+	await physics_frame
+	var room := current_scene
+	if room != null:
+		_eb().emit_signal("shield_broken", Vector2(80, 80), null, "cutter_counter")
+		await _step_frames(1)
+		var spurious_shield_popup := false
+		for ch in room.get_children():
+			if ch.get_script() == dp_script:
+				var lbl := ch.get("_label") as Label
+				if lbl != null and lbl.visible and lbl.text == "护盾击破!":
+					spurious_shield_popup = true
+					break
+		_assert(not spurious_shield_popup, "R4-Audit: cutter_counter 不在无盾剪线者头上误弹「护盾击破!」")
+	await _cleanup_current_scene()
