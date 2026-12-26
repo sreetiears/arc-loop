@@ -15,6 +15,11 @@ enum Mode {
 	LEAF_VEIN,
 	BLOOM_PETALS,
 	IMPACT_FLARE,
+	FREEZE_COFFIN,
+	SHATTER_CRACK,
+	ABSOLUTE_ZERO_SPIKES,
+	STEAM_PLUME,
+	HYPERBLOOM_LOCK,
 }
 
 const INK_COLOR: Color = Color(0.07, 0.06, 0.09, 1.0)
@@ -316,6 +321,125 @@ func setup_impact_flare(
 	queue_redraw()
 
 
+func setup_freeze_coffin(
+	world_pos: Vector2,
+	p_radius: float = 42.0,
+	p_color: Color = Color(0.74, 0.94, 1.0, 0.96),
+	p_duration: float = 0.36,
+	p_z_index: int = 8
+) -> void:
+	mode = Mode.FREEZE_COFFIN
+	global_position = world_pos
+	start_radius = maxf(10.0, p_radius * 0.45)
+	end_radius = maxf(18.0, p_radius)
+	ring_color = p_color
+	secondary_color = Color(0.98, 1.0, 1.0, 0.98)
+	detail_count = 6
+	duration = maxf(0.10, p_duration)
+	ring_scale_y = 1.0
+	z_index = p_z_index
+	with_starburst = false
+	base_rotation = randf_range(-0.2, 0.2)
+	elapsed = 0.0
+	queue_redraw()
+
+
+func setup_shatter_crack(
+	world_pos: Vector2,
+	p_radius: float = 78.0,
+	p_color: Color = Color(0.80, 0.96, 1.0, 0.96),
+	p_duration: float = 0.34,
+	p_z_index: int = 8
+) -> void:
+	mode = Mode.SHATTER_CRACK
+	global_position = world_pos
+	start_radius = maxf(12.0, p_radius * 0.22)
+	end_radius = maxf(28.0, p_radius)
+	ring_color = p_color
+	secondary_color = Color(0.98, 1.0, 1.0, 0.98)
+	detail_count = 7
+	duration = maxf(0.10, p_duration)
+	ring_scale_y = 1.0
+	z_index = p_z_index
+	with_starburst = false
+	base_rotation = randf_range(0.0, TAU)
+	elapsed = 0.0
+	queue_redraw()
+
+
+func setup_absolute_zero_spikes(
+	world_pos: Vector2,
+	p_radius: float = 210.0,
+	p_color: Color = Color(0.74, 0.94, 1.0, 0.96),
+	p_duration: float = 0.54,
+	p_z_index: int = 8
+) -> void:
+	mode = Mode.ABSOLUTE_ZERO_SPIKES
+	global_position = world_pos
+	start_radius = maxf(24.0, p_radius * 0.20)
+	end_radius = maxf(48.0, p_radius)
+	ring_color = p_color
+	secondary_color = Color(0.98, 1.0, 1.0, 0.98)
+	detail_count = 8
+	duration = maxf(0.15, p_duration)
+	ring_scale_y = 1.0
+	z_index = p_z_index
+	with_starburst = false
+	base_rotation = randf_range(0.0, PI * 0.25)
+	elapsed = 0.0
+	queue_redraw()
+
+
+func setup_steam_plume(
+	world_pos: Vector2,
+	p_radius: float = 54.0,
+	p_primary: Color = Color(1.0, 0.56, 0.26, 0.92),
+	p_secondary: Color = Color(0.24, 0.64, 1.0, 0.92),
+	p_duration: float = 0.42,
+	p_z_index: int = 8
+) -> void:
+	mode = Mode.STEAM_PLUME
+	global_position = world_pos
+	start_radius = maxf(10.0, p_radius * 0.35)
+	end_radius = maxf(24.0, p_radius)
+	ring_color = p_primary
+	secondary_color = p_secondary
+	accent_color = Color(0.96, 0.97, 0.98, 0.94)
+	detail_count = 5
+	duration = maxf(0.12, p_duration)
+	ring_scale_y = 1.0
+	z_index = p_z_index
+	with_starburst = false
+	base_rotation = randf_range(-0.35, 0.35)
+	elapsed = 0.0
+	queue_redraw()
+
+
+func setup_hyperbloom_lock(
+	world_pos: Vector2,
+	p_radius: float = 68.0,
+	p_primary: Color = Color(0.32, 0.92, 0.36, 0.96),
+	p_accent: Color = Color(0.72, 0.36, 1.0, 0.98),
+	p_duration: float = 0.32,
+	p_z_index: int = 9
+) -> void:
+	mode = Mode.HYPERBLOOM_LOCK
+	global_position = world_pos
+	start_radius = maxf(14.0, p_radius * 0.28)
+	end_radius = maxf(28.0, p_radius)
+	ring_color = p_primary
+	accent_color = p_accent
+	secondary_color = Color(0.96, 1.0, 0.72, 0.98)
+	detail_count = 4
+	duration = maxf(0.10, p_duration)
+	ring_scale_y = 1.0
+	z_index = p_z_index
+	with_starburst = false
+	base_rotation = PI * 0.25 + randf_range(-0.15, 0.15)
+	elapsed = 0.0
+	queue_redraw()
+
+
 func reset_pool_state() -> void:
 	mode = Mode.RING
 	elapsed = 0.0
@@ -379,6 +503,16 @@ func _draw() -> void:
 			_draw_bloom_petals_mode(t, ease_out, alpha, ink, col)
 		Mode.IMPACT_FLARE:
 			_draw_impact_flare_mode(t, ease_out, alpha, ink, col)
+		Mode.FREEZE_COFFIN:
+			_draw_freeze_coffin_mode(t, ease_out, alpha, ink, col)
+		Mode.SHATTER_CRACK:
+			_draw_shatter_crack_mode(t, ease_out, alpha, ink, col)
+		Mode.ABSOLUTE_ZERO_SPIKES:
+			_draw_absolute_zero_spikes_mode(t, ease_out, alpha, ink, col)
+		Mode.STEAM_PLUME:
+			_draw_steam_plume_mode(t, ease_out, alpha, ink, col)
+		Mode.HYPERBLOOM_LOCK:
+			_draw_hyperbloom_lock_mode(t, ease_out, alpha, ink, col)
 
 
 func _draw_ring_mode(t: float, ease_out: float, alpha: float, ink: Color, col: Color) -> void:
@@ -762,3 +896,172 @@ func _draw_impact_flare_mode(t: float, ease_out: float, alpha: float, ink: Color
 				-side * (half_w * 0.42),
 			])
 			draw_colored_polygon(inner_poly, c_core)
+
+
+func _draw_freeze_coffin_mode(t: float, ease_out: float, alpha: float, ink: Color, col: Color) -> void:
+	# 瞬间从脚底向上合拢锁紧的 3 枚立体冰棱柱 + 顶部高光切面
+	var clamp_in := 1.0 - pow(1.0 - minf(1.0, t * 2.4), 3.0)
+	var r := lerpf(end_radius * 1.15, end_radius * 0.62, clamp_in)
+	var rise := lerpf(4.0, end_radius * 0.92, clamp_in)
+	var ice_white := Color(secondary_color.r, secondary_color.g, secondary_color.b, alpha * 0.94)
+	var ice_fill := Color(col.r, col.g, col.b, alpha * 0.58)
+
+	# 地面六角霜环快速收缩锁住目标
+	var hex_pts := PackedVector2Array()
+	for i in range(6):
+		var a := base_rotation + float(i) * (TAU / 6.0)
+		hex_pts.append(Vector2(cos(a) * r, sin(a) * r * 0.56 + end_radius * 0.25))
+	hex_pts.append(hex_pts[0])
+	draw_polyline(hex_pts, ink, 3.6, true)
+	draw_polyline(hex_pts, ice_white, 1.8, true)
+
+	# 3 根斜向上刺出的棱角冰棺尖刺
+	var spike_xs: Array[float] = [-r * 0.62, 0.0, r * 0.62]
+	var spike_hs: Array[float] = [rise * 0.82, rise * 1.15, rise * 0.82]
+	for idx in range(3):
+		var bx: float = spike_xs[idx]
+		var h: float = spike_hs[idx]
+		var w := maxf(5.0, end_radius * (0.24 if idx == 1 else 0.18))
+		var base_y := end_radius * 0.34
+		var tilt := (-5.0 if idx == 0 else (5.0 if idx == 2 else 0.0))
+		var poly := PackedVector2Array([
+			Vector2(bx - w, base_y),
+			Vector2(bx - w * 0.65 + tilt * 0.5, base_y - h * 0.62),
+			Vector2(bx + tilt, base_y - h),
+			Vector2(bx + w * 0.65 + tilt * 0.5, base_y - h * 0.62),
+			Vector2(bx + w, base_y),
+		])
+		var loop := PackedVector2Array(poly)
+		loop.append(poly[0])
+		draw_colored_polygon(poly, ice_fill)
+		draw_line(Vector2(bx + tilt, base_y - h), Vector2(bx - w * 0.2, base_y - h * 0.25), ice_white, 1.6)
+		draw_polyline(loop, ink, 2.0, true)
+
+
+func _draw_shatter_crack_mode(t: float, ease_out: float, alpha: float, ink: Color, col: Color) -> void:
+	# 碎冰爆发：多条锐利锯齿冰裂射线 + 中心棱镜闪爆
+	var r := lerpf(start_radius, end_radius, ease_out)
+	var ice_white := Color(secondary_color.r, secondary_color.g, secondary_color.b, alpha)
+	var rays := clampi(detail_count, 5, 9)
+	for i in range(rays):
+		var ang := base_rotation + (TAU / float(rays)) * float(i)
+		var dir := Vector2.from_angle(ang)
+		var perp := Vector2(-dir.y, dir.x)
+		var seg_r := r * (1.05 if (i % 2 == 0) else 0.78)
+		var p0 := dir * (seg_r * 0.16)
+		var p1 := dir * (seg_r * 0.54) + perp * (6.5 if (i % 2 == 0) else -6.5)
+		var p2 := dir * seg_r
+		var pts := PackedVector2Array([p0, p1, p2])
+		draw_polyline(pts, ink, lerpf(4.4, 1.8, t), true)
+		draw_polyline(pts, col, lerpf(2.6, 1.0, t), true)
+		draw_polyline(pts, ice_white, lerpf(1.2, 0.5, t), true)
+
+	if t < 0.35:
+		var ft := 1.0 - (t / 0.35)
+		var cr := end_radius * 0.30 * ft
+		var flash_poly := PackedVector2Array([
+			Vector2(0.0, -cr),
+			Vector2(cr * 0.85, 0.0),
+			Vector2(0.0, cr),
+			Vector2(-cr * 0.85, 0.0),
+		])
+		var flash_loop := PackedVector2Array(flash_poly)
+		flash_loop.append(flash_poly[0])
+		draw_colored_polygon(flash_poly, Color(0.98, 1.0, 1.0, ft))
+		draw_polyline(flash_loop, Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, ft), 2.0, true)
+
+
+func _draw_absolute_zero_spikes_mode(t: float, ease_out: float, alpha: float, ink: Color, col: Color) -> void:
+	# 冰桩终极「绝对零度」：沿圆周破土升起的 8 根巨型冰锥阵列 + 外扩冰霜法阵
+	var wave_r := lerpf(start_radius, end_radius, ease_out)
+	var ice_white := Color(secondary_color.r, secondary_color.g, secondary_color.b, alpha)
+	var fill_col := Color(col.r, col.g, col.b, alpha * 0.80)
+
+	# 地面六角扩展法阵线
+	var hex_ring := PackedVector2Array()
+	for i in range(6):
+		var ang := base_rotation + float(i) * (TAU / 6.0) + t * 0.18
+		hex_ring.append(Vector2.from_angle(ang) * wave_r)
+	hex_ring.append(hex_ring[0])
+	draw_polyline(hex_ring, ink, 4.4, true)
+	draw_polyline(hex_ring, col, 2.4, true)
+
+	# 8 根沿波前破土升起再碎散的立体冰锥
+	var spike_n := clampi(detail_count, 6, 10)
+	var grow := sin(minf(1.0, t * 1.45) * PI)
+	var spike_len := clampf(end_radius * 0.24, 18.0, 52.0) * maxf(0.2, grow)
+	var spike_w := spike_len * 0.34
+	var ring_pos_r := lerpf(end_radius * 0.38, end_radius * 0.92, ease_out)
+	for i in range(spike_n):
+		var ang := base_rotation + (TAU / float(spike_n)) * float(i)
+		var out_dir := Vector2.from_angle(ang)
+		var base_c := out_dir * ring_pos_r
+		var up_dir := (Vector2.UP * 0.72 + out_dir * 0.28).normalized()
+		var side := Vector2(-up_dir.y, up_dir.x)
+		var tip := base_c + up_dir * spike_len
+		var left := base_c - side * spike_w
+		var right := base_c + side * spike_w
+		var poly := PackedVector2Array([left, tip, right, base_c - up_dir * (spike_len * 0.15)])
+		var loop := PackedVector2Array([poly[0], poly[1], poly[2], poly[3], poly[0]])
+		draw_colored_polygon(poly, fill_col)
+		draw_line(base_c, tip, ice_white, 1.6)
+		draw_polyline(loop, ink, 2.0, true)
+
+
+func _draw_steam_plume_mode(t: float, ease_out: float, alpha: float, ink: Color, col: Color) -> void:
+	# 蒸发专属：向上翻涌膨胀的冷热双色高压蒸汽漫画云柱
+	var count := clampi(detail_count, 4, 6)
+	var steam_white := Color(accent_color.r, accent_color.g, accent_color.b, alpha * 0.90)
+	var sec_col := Color(secondary_color.r, secondary_color.g, secondary_color.b, alpha * 0.78)
+	var warm_col := Color(col.r, col.g, col.b, alpha * 0.78)
+
+	# 底部冷热撞击椭圆波
+	var base_r := lerpf(start_radius * 0.7, end_radius * 0.95, ease_out)
+	draw_set_transform(Vector2(0.0, 6.0), 0.0, Vector2(1.0, 0.52))
+	draw_arc(Vector2.ZERO, base_r, 0.0, TAU, 24, ink, 3.8)
+	draw_arc(Vector2.ZERO, base_r, -PI, 0.0, 12, warm_col, 2.2)
+	draw_arc(Vector2.ZERO, base_r, 0.0, PI, 12, sec_col, 2.2)
+	draw_set_transform(Vector2.ZERO)
+
+	# 5 团错位升腾的漫画风蒸汽云球
+	for i in range(count):
+		var frac := float(i) / float(maxi(1, count - 1))
+		var lt := clampf(t * 1.15 - frac * 0.12, 0.0, 1.0)
+		var le := 1.0 - pow(1.0 - lt, 2.0)
+		var sway_x := sin(base_rotation + float(i) * 1.9) * lerpf(4.0, end_radius * 0.42, le)
+		var rise_y := -lerpf(4.0, end_radius * 0.95, le) - float(i) * 4.5
+		var puff_r := lerpf(6.5, end_radius * (0.28 + 0.08 * (1.0 - frac)), le) * (1.0 - lt * 0.25)
+		var pos := Vector2(sway_x, rise_y)
+		var tint_col := steam_white.lerp(warm_col if (i % 2 == 0) else sec_col, 0.28)
+		draw_circle(pos, puff_r + 1.8, ink)
+		draw_circle(pos, puff_r, tint_col)
+		draw_circle(pos + Vector2(-puff_r * 0.25, -puff_r * 0.25), puff_r * 0.42, steam_white)
+
+
+func _draw_hyperbloom_lock_mode(t: float, ease_out: float, alpha: float, ink: Color, col: Color) -> void:
+	# 超绽放专属：紫绿收束十字锁星 + 旋转四象限准星环
+	var r := lerpf(end_radius * 0.95, end_radius * 0.36, ease_out)
+	var rot := base_rotation + t * 2.2
+	var vio := Color(accent_color.r, accent_color.g, accent_color.b, alpha)
+	var bright := Color(secondary_color.r, secondary_color.g, secondary_color.b, alpha)
+
+	# 外圈 4 段紫绿交错锁定弧
+	for i in range(4):
+		var a0 := rot + float(i) * (PI * 0.5) + 0.14
+		var a1 := a0 + (PI * 0.5) - 0.28
+		var seg_col := col if (i % 2 == 0) else vio
+		draw_arc(Vector2.ZERO, r, a0, a1, 8, ink, 4.2)
+		draw_arc(Vector2.ZERO, r, a0, a1, 8, seg_col, 2.4)
+
+	# 4 向锋利追踪交叉斩星
+	var arm_len := lerpf(end_radius * 0.35, end_radius * 1.05, ease_out) * (1.0 - t * 0.35)
+	var arm_w := maxf(2.2, end_radius * 0.12 * (1.0 - t * 0.45))
+	for axis in range(2):
+		var a := base_rotation + float(axis) * (PI * 0.5)
+		var fwd := Vector2.from_angle(a)
+		var side := Vector2(-fwd.y, fwd.x)
+		var blade := PackedVector2Array([fwd * arm_len, side * arm_w, -fwd * arm_len, -side * arm_w])
+		var loop := PackedVector2Array([blade[0], blade[1], blade[2], blade[3], blade[0]])
+		draw_colored_polygon(blade, col if axis == 0 else vio)
+		draw_polyline(loop, ink, 1.8, true)
+	draw_circle(Vector2.ZERO, maxf(3.0, 8.5 * (1.0 - t * 0.6)), bright)

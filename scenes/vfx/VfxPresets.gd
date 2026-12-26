@@ -1,262 +1,678 @@
 extends RefCounted
-## VFX 预设编排库：元素反应爆发、敌人死亡、玩家冲刺残影、破盾与断线特效。
+## VFX 预设编排库：全元素反应去重专属复合演出（Shader 能量爆发 + 物理弹跳碎屑 + 6 类元素地表贴花 + 真实链式感电）。
 
 const VfxDecalNode := preload("res://scenes/vfx/VfxDecalNode.gd")
 const VfxShardNode := preload("res://scenes/vfx/VfxShardNode.gd")
+const VfxShaderBurstNode := preload("res://scenes/vfx/VfxShaderBurstNode.gd")
 
 
-static func spawn_reaction_burst(vfx: Node, world: Node2D, world_pos: Vector2, reaction_id: String, color: Color, _target: Node = null) -> void:
+static func spawn_reaction_burst(vfx: Node, world: Node2D, world_pos: Vector2, reaction_id: String, color: Color, target: Node = null) -> void:
 	match reaction_id:
-		"overload", "pylon_pyro_normal", "pylon_pyro_ult", "nuclear_overload", "vaporize_overload":
-			var is_ult := (reaction_id == "pylon_pyro_ult" or reaction_id == "nuclear_overload")
-			var is_vap_over := (reaction_id == "vaporize_overload")
-			var fill_col := Color(1.0, 0.56, 0.24, 0.94) if is_vap_over else Color(1.0, 0.44, 0.16, 0.94)
-			var core_col := Color(1.0, 0.88, 0.36, 0.98)
-			var star_pts := 10 if is_ult else (9 if is_vap_over else 8)
-			var end_r := 68.0 if is_ult else (52.0 if is_vap_over else 46.0)
-			var dur := 0.38 if is_ult else 0.30
-
+		# ------------------------------------------------------------------
+		# 火系：普通超载 vs 火桩普攻 vs 核爆超载 vs 蒸汽过载（彻底拆开层级与构图）
+		# ------------------------------------------------------------------
+		"overload":
+			vfx.spawn_shader_burst(
+				world_pos,
+				VfxShaderBurstNode.BurstMode.FIRE_CLOUD,
+				78.0,
+				Color(1.0, 0.32, 0.14, 1.0),
+				Color(1.0, 0.92, 0.46, 1.0),
+				0.34,
+				8,
+				0.84
+			)
 			var burst: Node2D = vfx._acquire_burst_ring(world)
 			if burst != null:
-				burst.call("setup_star_burst", world_pos, 14.0, end_r, fill_col, core_col, star_pts, dur, 8)
-
-			var smoke_col := Color(0.95, 0.40, 0.20, 0.78) if not is_vap_over else Color(0.96, 0.74, 0.56, 0.78)
-			vfx.spawn_burst_ring(world_pos, 12.0, end_r * 1.15, smoke_col, dur + 0.04, 1.0, 7, false)
-
-			var spark_count := 6 if is_ult else 4
-			for i in range(spark_count):
-				var ang := (TAU / float(spark_count)) * float(i) + randf_range(-0.3, 0.3)
-				var col_s := Color(1.0, 0.76, 0.28, 0.96) if (i % 2 == 0) else Color(1.0, 0.42, 0.18, 0.95)
+				burst.call("setup_star_burst", world_pos, 16.0, 62.0, Color(1.0, 0.36, 0.14, 0.96), Color(1.0, 0.92, 0.44, 0.98), 8, 0.28, 8)
+			for i in range(5):
+				var ang := (TAU / 5.0) * float(i) + randf_range(-0.32, 0.32)
+				var is_flame := (i % 2 == 0)
 				vfx.spawn_shard(
 					world_pos + Vector2.from_angle(ang) * 8.0,
-					Vector2.from_angle(ang) * randf_range(135.0, 230.0 if is_ult else 195.0),
-					randf_range(4.2, 6.2),
-					col_s,
-					randf_range(0.24, 0.34),
+					Vector2.from_angle(ang) * randf_range(155.0, 235.0),
+					randf_range(4.6, 6.6),
+					Color(1.0, 0.40, 0.14, 0.96) if is_flame else Color(1.0, 0.88, 0.38, 0.98),
+					randf_range(0.26, 0.36),
+					VfxShardNode.Shape.FLAME if is_flame else VfxShardNode.Shape.SPARK,
+					5.5,
+					0.0,
+					8,
+					randf_range(95.0, 155.0) if not is_flame else 0.0
+				)
+			vfx.spawn_elemental_decal(world_pos, VfxDecalNode.Kind.EMBER_CRATER, 28.0, Color(0.12, 0.08, 0.08, 0.68), 3.6, -7)
+
+		"pylon_pyro_normal":
+			vfx.spawn_shader_burst(
+				world_pos,
+				VfxShaderBurstNode.BurstMode.FIRE_CLOUD,
+				104.0,
+				Color(1.0, 0.34, 0.14, 1.0),
+				Color(1.0, 0.94, 0.50, 1.0),
+				0.38,
+				8,
+				0.86
+			)
+			var p_burst: Node2D = vfx._acquire_burst_ring(world)
+			if p_burst != null:
+				p_burst.call("setup_star_burst", world_pos, 18.0, 76.0, Color(1.0, 0.38, 0.14, 0.96), Color(1.0, 0.92, 0.46, 0.98), 9, 0.32, 8)
+			for i in range(6):
+				var ang := (TAU / 6.0) * float(i) + randf_range(-0.28, 0.28)
+				vfx.spawn_shard(
+					world_pos + Vector2.from_angle(ang) * 10.0,
+					Vector2.from_angle(ang) * randf_range(160.0, 250.0),
+					randf_range(4.8, 7.0),
+					Color(1.0, 0.44, 0.16, 0.96) if (i % 2 == 0) else Color(1.0, 0.90, 0.40, 0.98),
+					randf_range(0.28, 0.40),
 					VfxShardNode.Shape.SPARK,
-					6.2,
+					5.2,
+					0.0,
+					8,
+					randf_range(115.0, 175.0)
+				)
+			vfx.spawn_elemental_decal(world_pos, VfxDecalNode.Kind.EMBER_CRATER, 36.0, Color(0.12, 0.08, 0.08, 0.72), 4.0, -7)
+
+		"pylon_pyro_ult", "nuclear_overload":
+			# Tier 3 终极核爆：双层巨幅翻滚火云 + 强冲击星芒 + 弹跳熔岩碎块 + 持久红热龟裂炭坑
+			vfx.spawn_shader_burst(
+				world_pos,
+				VfxShaderBurstNode.BurstMode.FIRE_CLOUD,
+				235.0,
+				Color(1.0, 0.28, 0.10, 1.0),
+				Color(1.0, 0.94, 0.52, 1.0),
+				0.58,
+				8,
+				0.88
+			)
+			vfx.spawn_shader_burst(
+				world_pos,
+				VfxShaderBurstNode.BurstMode.FIRE_CLOUD,
+				125.0,
+				Color(1.0, 0.70, 0.22, 1.0),
+				Color(1.0, 0.99, 0.86, 1.0),
+				0.34,
+				9,
+				0.88
+			)
+			var ult_flare: Node2D = vfx._acquire_burst_ring(world)
+			if ult_flare != null:
+				ult_flare.call("setup_impact_flare", world_pos, 145.0, Color(1.0, 0.46, 0.16, 0.98), 0.34, 9)
+			vfx.spawn_burst_ring(world_pos, 26.0, 290.0, Color(1.0, 0.42, 0.16, 0.84), 0.48, 0.82, 7, false)
+			for i in range(10):
+				var ang := (TAU / 10.0) * float(i) + randf_range(-0.22, 0.22)
+				var is_puff := (i % 3 == 0)
+				var shape_k := VfxShardNode.Shape.PUFF if is_puff else (VfxShardNode.Shape.POLYGON_SHARD if (i % 3 == 1) else VfxShardNode.Shape.SPARK)
+				var s_col := Color(0.28, 0.18, 0.16, 0.85) if is_puff else (Color(1.0, 0.38, 0.12, 0.98) if (i % 2 == 0) else Color(1.0, 0.90, 0.42, 0.98))
+				vfx.spawn_shard(
+					world_pos + Vector2.from_angle(ang) * 14.0,
+					Vector2.from_angle(ang) * randf_range(190.0, 340.0),
+					randf_range(6.0, 10.0) if is_puff else randf_range(5.2, 8.2),
+					s_col,
+					randf_range(0.36, 0.54),
+					shape_k,
+					4.4,
+					randf_range(-10.0, 10.0),
+					9,
+					randf_range(155.0, 240.0) if not is_puff else 0.0
+				)
+			vfx.spawn_elemental_decal(world_pos, VfxDecalNode.Kind.EMBER_CRATER, 76.0, Color(0.11, 0.07, 0.07, 0.82), 4.0, -7)
+
+		"vaporize_overload":
+			# 蒸汽过载：火云 + 高压水汽双波交爆 + 漫画白烟团
+			vfx.spawn_shader_burst(
+				world_pos,
+				VfxShaderBurstNode.BurstMode.FIRE_CLOUD,
+				96.0,
+				Color(1.0, 0.42, 0.16, 1.0),
+				Color(1.0, 0.92, 0.52, 1.0),
+				0.38,
+				8,
+				0.84
+			)
+			vfx.spawn_shader_burst(
+				world_pos,
+				VfxShaderBurstNode.BurstMode.HYDRO_WAVE,
+				118.0,
+				Color(0.20, 0.58, 0.98, 1.0),
+				Color(0.96, 0.98, 1.0, 1.0),
+				0.42,
+				7,
+				0.78
+			)
+			var vo_plume: Node2D = vfx._acquire_burst_ring(world)
+			if vo_plume != null:
+				vo_plume.call("setup_steam_plume", world_pos, 64.0, Color(1.0, 0.48, 0.18, 0.94), Color(0.20, 0.58, 0.98, 0.94), 0.40, 8)
+			for i in range(5):
+				var ang := (TAU / 5.0) * float(i) + randf_range(-0.3, 0.3)
+				var is_steam := (i % 2 == 0)
+				vfx.spawn_shard(
+					world_pos + Vector2.from_angle(ang) * 8.0,
+					Vector2.from_angle(ang) * randf_range(120.0, 210.0) + (Vector2(0.0, -55.0) if is_steam else Vector2.ZERO),
+					randf_range(6.0, 8.8) if is_steam else randf_range(4.5, 6.2),
+					Color(0.94, 0.96, 0.98, 0.88) if is_steam else Color(1.0, 0.72, 0.26, 0.98),
+					randf_range(0.30, 0.42),
+					VfxShardNode.Shape.PUFF if is_steam else VfxShardNode.Shape.SPARK,
+					4.8,
 					0.0,
 					8
 				)
 
-			if is_ult:
-				vfx.spawn_scorch_decal(world_pos, 48.0, Color(0.10, 0.08, 0.10, 0.72), 4.0)
-
-		"superconduct", "freeze", "shatter", "permafrost_shatter", "pylon_cryo_normal", "pylon_cryo_ult":
-			var is_ult_ice := (reaction_id == "pylon_cryo_ult" or reaction_id == "permafrost_shatter")
-			var is_superconduct := (reaction_id == "superconduct")
-			var is_cryo_pylon_normal := (reaction_id == "pylon_cryo_normal")
-			var ice_col := Color(0.70, 0.86, 1.0, 0.95) if is_superconduct else Color(0.56, 0.90, 1.0, 0.95)
-			var end_r_ice := 46.0
-			if reaction_id == "pylon_cryo_ult":
-				end_r_ice = 112.0
-			elif is_cryo_pylon_normal:
-				end_r_ice = 92.0
-			elif is_superconduct:
-				end_r_ice = 84.0
-			elif is_ult_ice:
-				end_r_ice = 64.0
-			var dur_ice := 0.36 if (is_ult_ice or is_superconduct or is_cryo_pylon_normal) else 0.30
-
-			var hex_ring: Node2D = vfx._acquire_burst_ring(world)
-			if hex_ring != null:
-				hex_ring.call("setup_ice_hex", world_pos, 14.0, end_r_ice, ice_col, dur_ice, 8)
-
-			if is_superconduct:
-				# 与 125px 超导寒雾破甲范围对齐的外圈霜电波 + 1 道短促霜紫电弧
-				vfx.spawn_burst_ring(world_pos, 22.0, 122.0, Color(0.72, 0.78, 1.0, 0.72), 0.34, 1.0, 7, false)
-				var sc_ang := randf_range(0.0, TAU)
-				var sc_dir := Vector2.from_angle(sc_ang)
-				vfx.spawn_fractal_arc(world_pos - sc_dir * 24.0, world_pos + sc_dir * 34.0, Color(0.76, 0.66, 1.0, 0.94), 0.16, 1.9, 8.5, 8)
-			elif is_cryo_pylon_normal:
-				vfx.spawn_burst_ring(world_pos, 24.0, 155.0, Color(0.58, 0.88, 1.0, 0.66), 0.36, 1.0, 7, false)
-			elif reaction_id == "pylon_cryo_ult":
-				vfx.spawn_burst_ring(world_pos, 30.0, 212.0, Color(0.50, 0.92, 1.0, 0.76), 0.42, 1.0, 7, false)
-
-			var spd_mult := 1.28 if (reaction_id == "shatter" or reaction_id == "permafrost_shatter" or is_ult_ice) else 1.0
-			for i in range(6):
-				var ang := (TAU / 6.0) * float(i) + randf_range(-0.22, 0.22)
-				var c_col := ice_col if (i % 2 == 0) else Color(0.88, 0.96, 1.0, 0.96)
-				if is_superconduct and i % 3 == 0:
-					c_col = Color(0.74, 0.64, 1.0, 0.94)
+		# ------------------------------------------------------------------
+		# 冰系：超导 vs 冻结 vs 碎冰 vs 冰桩普攻 vs 绝对零度（5 种彻底独立造型）
+		# ------------------------------------------------------------------
+		"superconduct":
+			# 超导破甲：125px 紫霜电浆波 + 4 道放射破甲紫电弧 + 霜裂贴花
+			vfx.spawn_shader_burst(
+				world_pos,
+				VfxShaderBurstNode.BurstMode.ELECTRO_PLASMA,
+				124.0,
+				Color(0.68, 0.36, 1.0, 1.0),
+				Color(0.86, 0.98, 1.0, 1.0),
+				0.38,
+				8,
+				0.84
+			)
+			var sc_hex: Node2D = vfx._acquire_burst_ring(world)
+			if sc_hex != null:
+				sc_hex.call("setup_ice_hex", world_pos, 18.0, 118.0, Color(0.76, 0.92, 1.0, 0.94), 0.34, 8)
+			var base_a := randf_range(0.0, TAU)
+			for k in range(3):
+				var a := base_a + (TAU / 3.0) * float(k) + randf_range(-0.22, 0.22)
+				var d := Vector2.from_angle(a)
+				vfx.spawn_fractal_arc(world_pos + d * 12.0, world_pos + d * randf_range(76.0, 118.0), Color(0.74, 0.40, 1.0, 0.96), 0.20, 2.2, 10.5, 8)
+			for i in range(5):
+				var ang := (TAU / 5.0) * float(i) + randf_range(-0.25, 0.25)
 				vfx.spawn_shard(
-					world_pos + Vector2.from_angle(ang) * 8.0,
-					Vector2.from_angle(ang) * randf_range(120.0, 190.0) * spd_mult,
-					randf_range(4.5, 6.8),
-					c_col,
-					randf_range(0.28, 0.40),
+					world_pos + Vector2.from_angle(ang) * 10.0,
+					Vector2.from_angle(ang) * randf_range(135.0, 215.0),
+					randf_range(4.4, 6.4),
+					Color(0.82, 0.96, 1.0, 0.96) if (i % 2 == 0) else Color(0.74, 0.40, 1.0, 0.96),
+					0.32,
 					VfxShardNode.Shape.CRYSTAL,
 					5.5,
-					randf_range(-9.0, 9.0),
+					randf_range(-8.0, 8.0),
+					8,
+					randf_range(100.0, 155.0)
+				)
+			vfx.spawn_elemental_decal(world_pos, VfxDecalNode.Kind.FROST_CRACK, 34.0, Color(0.68, 0.90, 1.0, 0.42), 3.8, -7)
+
+		"freeze":
+			# 冻结：自下而上瞬间合拢的立体棱角冰棺
+			var coffin: Node2D = vfx._acquire_burst_ring(world)
+			if coffin != null:
+				coffin.call("setup_freeze_coffin", world_pos, 40.0, Color(0.74, 0.94, 1.0, 0.96), 0.38, 8)
+			for i in range(4):
+				var ang := (TAU / 4.0) * float(i) + randf_range(-0.2, 0.2)
+				vfx.spawn_shard(
+					world_pos + Vector2.from_angle(ang) * 14.0,
+					Vector2(randf_range(-35.0, 35.0), -randf_range(45.0, 85.0)),
+					randf_range(4.0, 5.8),
+					Color(0.86, 0.98, 1.0, 0.96),
+					0.30,
+					VfxShardNode.Shape.CRYSTAL,
+					4.5,
+					randf_range(-7.0, 7.0),
 					8
 				)
+			vfx.spawn_elemental_decal(world_pos, VfxDecalNode.Kind.FROST_CRACK, 26.0, Color(0.74, 0.94, 1.0, 0.40), 3.6, -7)
 
+		"shatter", "permafrost_shatter":
+			# 碎冰：冰棺炸碎 + 尖锐裂纹星爆 + 7 块大冰棱抛物线弹跳横飞
+			var is_perma := (reaction_id == "permafrost_shatter")
+			vfx.spawn_shader_burst(
+				world_pos,
+				VfxShaderBurstNode.BurstMode.FROST_NOVA,
+				112.0 if is_perma else 82.0,
+				Color(0.76, 0.95, 1.0, 1.0),
+				Color(1.0, 1.0, 1.0, 1.0),
+				0.38,
+				8,
+				0.86
+			)
+			var crack_ring: Node2D = vfx._acquire_burst_ring(world)
+			if crack_ring != null:
+				crack_ring.call("setup_shatter_crack", world_pos, 96.0 if is_perma else 72.0, Color(0.80, 0.96, 1.0, 0.98), 0.34, 9)
+			var chunk_n := 8 if is_perma else 6
+			for i in range(chunk_n):
+				var ang := (TAU / float(chunk_n)) * float(i) + randf_range(-0.24, 0.24)
+				vfx.spawn_shard(
+					world_pos + Vector2.from_angle(ang) * 8.0,
+					Vector2.from_angle(ang) * randf_range(165.0, 275.0),
+					randf_range(5.6, 8.2),
+					Color(0.76, 0.95, 1.0, 0.98) if (i % 2 == 0) else Color(0.95, 0.99, 1.0, 0.98),
+					randf_range(0.34, 0.48),
+					VfxShardNode.Shape.CRYSTAL,
+					4.6,
+					randf_range(-12.0, 12.0),
+					9,
+					randf_range(155.0, 235.0)
+				)
+			vfx.spawn_elemental_decal(world_pos, VfxDecalNode.Kind.FROST_CRACK, 42.0 if is_perma else 32.0, Color(0.72, 0.92, 1.0, 0.44), 4.0, -7)
+
+		"pylon_cryo_normal":
+			vfx.spawn_shader_burst(
+				world_pos,
+				VfxShaderBurstNode.BurstMode.FROST_NOVA,
+				155.0,
+				Color(0.74, 0.94, 1.0, 1.0),
+				Color(0.98, 1.0, 1.0, 1.0),
+				0.42,
+				8,
+				0.84
+			)
+			var cn_hex: Node2D = vfx._acquire_burst_ring(world)
+			if cn_hex != null:
+				cn_hex.call("setup_ice_hex", world_pos, 22.0, 148.0, Color(0.76, 0.95, 1.0, 0.92), 0.38, 8)
+			for i in range(6):
+				var ang := (TAU / 6.0) * float(i) + randf_range(-0.2, 0.2)
+				vfx.spawn_shard(
+					world_pos + Vector2.from_angle(ang) * 14.0,
+					Vector2.from_angle(ang) * randf_range(150.0, 230.0),
+					randf_range(5.0, 7.2),
+					Color(0.80, 0.96, 1.0, 0.96),
+					0.38,
+					VfxShardNode.Shape.CRYSTAL,
+					4.8,
+					randf_range(-10.0, 10.0),
+					8,
+					randf_range(120.0, 190.0)
+				)
+			vfx.spawn_elemental_decal(world_pos, VfxDecalNode.Kind.FROST_CRACK, 46.0, Color(0.72, 0.93, 1.0, 0.44), 3.8, -7)
+
+		"pylon_cryo_ult":
+			# Tier 3 冰桩终极「绝对零度」：220px 寒潮霜星波 + 8 根破土冰锥阵 + 大面积霜裂地表
+			vfx.spawn_shader_burst(
+				world_pos,
+				VfxShaderBurstNode.BurstMode.FROST_NOVA,
+				224.0,
+				Color(0.72, 0.94, 1.0, 1.0),
+				Color(1.0, 1.0, 1.0, 1.0),
+				0.56,
+				8,
+				0.88
+			)
+			var spikes: Node2D = vfx._acquire_burst_ring(world)
+			if spikes != null:
+				spikes.call("setup_absolute_zero_spikes", world_pos, 212.0, Color(0.76, 0.95, 1.0, 0.98), 0.54, 8)
+			for i in range(10):
+				var ang := (TAU / 10.0) * float(i) + randf_range(-0.2, 0.2)
+				vfx.spawn_shard(
+					world_pos + Vector2.from_angle(ang) * 18.0,
+					Vector2.from_angle(ang) * randf_range(185.0, 310.0),
+					randf_range(5.8, 8.6),
+					Color(0.76, 0.95, 1.0, 0.98) if (i % 2 == 0) else Color(0.98, 1.0, 1.0, 0.98),
+					randf_range(0.40, 0.56),
+					VfxShardNode.Shape.CRYSTAL,
+					4.2,
+					randf_range(-12.0, 12.0),
+					9,
+					randf_range(165.0, 245.0)
+				)
+			vfx.spawn_elemental_decal(world_pos, VfxDecalNode.Kind.FROST_CRACK, 74.0, Color(0.74, 0.94, 1.0, 0.50), 4.0, -7)
+
+		# ------------------------------------------------------------------
+		# 雷系：真实索敌链式跳电感电
+		# ------------------------------------------------------------------
 		"electro_charged":
-			var arc_count := randi_range(2, 3)
-			var ec_col := Color(0.74, 0.52, 1.0, 0.96)
-			for i in range(arc_count):
+			vfx.spawn_shader_burst(
+				world_pos,
+				VfxShaderBurstNode.BurstMode.ELECTRO_PLASMA,
+				62.0,
+				Color(0.68, 0.34, 1.0, 1.0),
+				Color(1.0, 0.96, 0.72, 1.0),
+				0.28,
+				8,
+				0.82
+			)
+			var ec_col := Color(0.72, 0.36, 1.0, 0.98)
+			var chained := 0
+			if EnemySpatialGrid != null:
+				var ec_buf: Array[Node2D] = EnemySpatialGrid.acquire_query_buffer()
+				var cand_n: int = EnemySpatialGrid.query_radius_into(world_pos, 185.0, ec_buf)
+				for i in range(cand_n):
+					if chained >= 2:
+						break
+					var cand := ec_buf[i]
+					if cand == null or not is_instance_valid(cand) or cand == target:
+						continue
+					if cand.global_position.distance_squared_to(world_pos) < 400.0:
+						continue
+					vfx.spawn_fractal_arc(world_pos, cand.global_position, ec_col, 0.20, 2.4, 12.0, 8)
+					chained += 1
+				EnemySpatialGrid.release_query_buffer(ec_buf)
+			var local_arcs := maxi(1, 3 - chained)
+			for i in range(local_arcs):
 				var a0 := randf_range(0.0, TAU)
 				var a1 := a0 + randf_range(PI * 0.45, PI * 1.25)
 				var p0 := world_pos + Vector2.from_angle(a0) * randf_range(10.0, 22.0)
-				var p1 := world_pos + Vector2.from_angle(a1) * randf_range(18.0, 36.0)
-				vfx.spawn_fractal_arc(p0, p1, ec_col, 0.16, 2.0, 9.0, 8)
-
-		"vaporize", "pylon_hydro_normal", "pylon_hydro_ult":
-			var is_hydro_ult := (reaction_id == "pylon_hydro_ult")
-			var prim_v := Color(1.0, 0.62, 0.32, 0.90) if reaction_id == "vaporize" else Color(0.42, 0.82, 1.0, 0.92)
-			var sec_v := Color(0.45, 0.82, 1.0, 0.90) if reaction_id == "vaporize" else Color(0.84, 0.96, 1.0, 0.92)
-			var end_r_v := 54.0 if is_hydro_ult else 40.0
-			var dur_v := 0.40 if is_hydro_ult else 0.34
-
-			var vap_ring: Node2D = vfx._acquire_burst_ring(world)
-			if vap_ring != null:
-				vap_ring.call("setup_vapor_rings", world_pos, 10.0, end_r_v, prim_v, sec_v, dur_v, 8)
-
-			if is_hydro_ult:
-				for i in range(2):
-					var ang := randf_range(0.0, TAU)
-					vfx.spawn_shard(
-						world_pos,
-						Vector2.from_angle(ang) * randf_range(110.0, 165.0),
-						4.8,
-						Color(0.75, 0.92, 1.0, 0.95),
-						0.26,
-						VfxShardNode.Shape.SPARK,
-						6.0,
-						0.0,
-						8
-					)
-
-		"melt", "thermal_melt_burst":
-			var is_melt_burst := (reaction_id == "thermal_melt_burst")
-			var end_r_m := 74.0 if is_melt_burst else 46.0
-			var dur_m := 0.36 if is_melt_burst else 0.28
-
-			var melt_ring: Node2D = vfx._acquire_burst_ring(world)
-			if melt_ring != null:
-				melt_ring.call("setup_melt_slash", world_pos, 14.0, end_r_m, Color(1.0, 0.38, 0.22, 0.96), Color(1.0, 0.88, 0.42, 0.98), dur_m, 8)
-
-			var melt_sparks := 4 if is_melt_burst else 2
-			for i in range(melt_sparks):
-				var ang := (TAU / float(melt_sparks)) * float(i) + randf_range(-0.25, 0.25)
-				vfx.spawn_shard(
-					world_pos + Vector2.from_angle(ang) * 10.0,
-					Vector2.from_angle(ang) * randf_range(140.0, 220.0),
-					randf_range(4.4, 6.2),
-					Color(1.0, 0.82, 0.34, 0.96),
-					0.30,
-					VfxShardNode.Shape.SPARK,
-					5.8,
-					0.0,
-					8
-				)
-
-		"swirl", "pylon_anemo_normal", "pylon_anemo_ult":
-			var is_anemo_ult := (reaction_id == "pylon_anemo_ult")
-			var swirl_col := color if color.a > 0.05 else Color(0.42, 0.94, 0.78, 0.95)
-			swirl_col.a = clampf(maxf(swirl_col.a, 0.90), 0.0, 1.0)
-			var end_r_s := 66.0 if is_anemo_ult else 46.0
-			var dur_s := 0.38 if is_anemo_ult else 0.32
-
-			var swirl_ring: Node2D = vfx._acquire_burst_ring(world)
-			if swirl_ring != null:
-				swirl_ring.call("setup_swirl_blades", world_pos, 14.0, end_r_s, swirl_col, dur_s, 8)
-
+				var p1 := world_pos + Vector2.from_angle(a1) * randf_range(22.0, 42.0)
+				vfx.spawn_fractal_arc(p0, p1, ec_col, 0.18, 2.2, 10.0, 8)
 			for i in range(3):
-				var ang := (TAU / 3.0) * float(i) + randf_range(-0.3, 0.3)
+				var a := randf_range(0.0, TAU)
+				vfx.spawn_shard(world_pos, Vector2.from_angle(a) * randf_range(120.0, 195.0), randf_range(3.6, 5.2), Color(1.0, 0.95, 0.68, 0.96), 0.22, VfxShardNode.Shape.SPARK, 6.5, 0.0, 8)
+
+		# ------------------------------------------------------------------
+		# 水系：蒸发高压蒸汽云柱 vs 水桩波浪 vs 月感电召唤月阵
+		# ------------------------------------------------------------------
+		"vaporize":
+			vfx.spawn_shader_burst(
+				world_pos,
+				VfxShaderBurstNode.BurstMode.HYDRO_WAVE,
+				74.0,
+				Color(0.24, 0.62, 1.0, 1.0),
+				Color(1.0, 0.78, 0.46, 1.0),
+				0.38,
+				8,
+				0.82
+			)
+			var plume: Node2D = vfx._acquire_burst_ring(world)
+			if plume != null:
+				plume.call("setup_steam_plume", world_pos, 56.0, Color(1.0, 0.48, 0.20, 0.92), Color(0.18, 0.56, 0.98, 0.92), 0.42, 8)
+			for i in range(4):
+				var is_puff := (i < 2)
 				vfx.spawn_shard(
-					world_pos + Vector2.from_angle(ang) * 12.0,
-					Vector2.from_angle(ang + 0.55) * randf_range(115.0, 175.0),
-					randf_range(3.8, 5.2),
-					swirl_col,
-					0.30,
-					VfxShardNode.Shape.DUST,
-					5.5,
-					randf_range(-8.0, 8.0),
-					8
-				)
-
-		"aggravate":
-			var agg_col := Color(0.45, 0.96, 0.56, 0.96)
-			var vein_ring: Node2D = vfx._acquire_burst_ring(world)
-			if vein_ring != null:
-				vein_ring.call("setup_leaf_vein", world_pos, 40.0, agg_col, 0.28, 8)
-
-			var a_dir := Vector2.from_angle(randf_range(0.0, TAU))
-			vfx.spawn_fractal_arc(world_pos - a_dir * 16.0, world_pos + a_dir * 22.0, Color(0.62, 1.0, 0.64, 0.94), 0.14, 1.8, 8.0, 8)
-
-		"burning":
-			var flame_count := 3
-			for i in range(flame_count):
-				var off_x := (float(i) - 1.0) * 9.0 + randf_range(-3.0, 3.0)
-				var up_vel := Vector2(randf_range(-24.0, 24.0), -randf_range(58.0, 96.0))
-				var f_col := Color(1.0, 0.46, 0.16, 0.95) if (i % 2 == 0) else Color(1.0, 0.68, 0.22, 0.95)
-				vfx.spawn_shard(
-					world_pos + Vector2(off_x, randf_range(-4.0, 6.0)),
-					up_vel,
-					randf_range(4.2, 6.0),
-					f_col,
-					randf_range(0.28, 0.38),
-					VfxShardNode.Shape.FLAME,
+					world_pos + Vector2(randf_range(-14.0, 14.0), randf_range(-4.0, 6.0)),
+					Vector2(randf_range(-38.0, 38.0), -randf_range(75.0, 130.0)),
+					randf_range(6.2, 8.8) if is_puff else randf_range(4.0, 5.6),
+					Color(0.96, 0.97, 0.99, 0.88) if is_puff else Color(0.26, 0.68, 1.0, 0.94),
+					randf_range(0.32, 0.44),
+					VfxShardNode.Shape.PUFF if is_puff else VfxShardNode.Shape.DROPLET,
 					3.8,
 					0.0,
 					8
 				)
 
-		"bloom", "hyperbloom", "pylon_dendro_normal", "pylon_dendro_ult", "rime_spore_array":
-			var is_dendro_ult := (reaction_id == "pylon_dendro_ult")
-			var is_hyper := (reaction_id == "hyperbloom")
-			var is_rime := (reaction_id == "rime_spore_array")
-
-			var prim_b := Color(0.42, 0.92, 0.48, 0.95)
-			var sec_b := Color(0.76, 0.98, 0.52, 0.95)
-			if is_hyper:
-				prim_b = color if color.a > 0.05 else Color(0.38, 0.95, 0.56, 0.96)
-				prim_b.a = clampf(maxf(prim_b.a, 0.92), 0.0, 1.0)
-				sec_b = Color(0.76, 0.52, 1.0, 0.95)
-			elif is_rime:
-				prim_b = Color(0.54, 0.90, 1.0, 0.95)
-				sec_b = Color(0.56, 0.96, 0.52, 0.95)
-
-			var end_r_b := 58.0 if is_dendro_ult else 42.0
-			var dur_b := 0.36 if is_dendro_ult else 0.32
-			var bloom_ring: Node2D = vfx._acquire_burst_ring(world)
-			if bloom_ring != null:
-				bloom_ring.call("setup_bloom_petals", world_pos, 10.0, end_r_b, prim_b, sec_b, dur_b, 8)
-
-			for i in range(4):
-				var ang := (TAU / 4.0) * float(i) + randf_range(-0.32, 0.32)
-				var sp_col := prim_b if (i % 2 == 0) else sec_b
+		"pylon_hydro_normal":
+			vfx.spawn_shader_burst(
+				world_pos,
+				VfxShaderBurstNode.BurstMode.HYDRO_WAVE,
+				142.0,
+				Color(0.14, 0.46, 0.98, 1.0),
+				Color(0.88, 0.97, 1.0, 1.0),
+				0.42,
+				8,
+				0.84
+			)
+			for i in range(6):
+				var ang := (TAU / 6.0) * float(i) + randf_range(-0.25, 0.25)
 				vfx.spawn_shard(
-					world_pos + Vector2.from_angle(ang) * 6.0,
-					Vector2.from_angle(ang) * randf_range(85.0, 145.0),
-					randf_range(3.6, 5.2),
-					sp_col,
-					randf_range(0.28, 0.38),
-					VfxShardNode.Shape.DUST,
-					5.5,
-					randf_range(-6.0, 6.0),
+					world_pos + Vector2.from_angle(ang) * 12.0,
+					Vector2.from_angle(ang) * randf_range(135.0, 215.0),
+					randf_range(4.8, 6.8),
+					Color(0.18, 0.54, 1.0, 0.96) if (i % 2 == 0) else Color(0.84, 0.96, 1.0, 0.96),
+					randf_range(0.30, 0.42),
+					VfxShardNode.Shape.DROPLET,
+					4.8,
+					0.0,
+					8,
+					randf_range(110.0, 165.0)
+				)
+			vfx.spawn_elemental_decal(world_pos, VfxDecalNode.Kind.WATER_SLICK, 48.0, Color(0.14, 0.44, 0.86, 0.42), 3.8, -7)
+
+		"pylon_hydro_ult":
+			# Tier 3 月感电雷暴云降临：银月双环法阵 + 紫蓝电浆 + 弯月银刃
+			vfx.spawn_shader_burst(
+				world_pos,
+				VfxShaderBurstNode.BurstMode.LUNAR_CRESCENT,
+				168.0,
+				Color(0.58, 0.78, 1.0, 1.0),
+				Color(0.96, 0.99, 1.0, 1.0),
+				0.54,
+				9,
+				0.88
+			)
+			vfx.spawn_shader_burst(
+				world_pos,
+				VfxShaderBurstNode.BurstMode.ELECTRO_PLASMA,
+				118.0,
+				Color(0.56, 0.42, 0.96, 1.0),
+				Color(0.90, 0.96, 1.0, 1.0),
+				0.40,
+				8,
+				0.80
+			)
+			for i in range(6):
+				var ang := (TAU / 6.0) * float(i)
+				vfx.spawn_shard(
+					world_pos + Vector2.from_angle(ang) * 14.0,
+					Vector2.from_angle(ang) * randf_range(145.0, 225.0),
+					randf_range(5.4, 7.6),
+					Color(0.76, 0.88, 1.0, 0.96) if (i % 2 == 0) else Color(0.96, 0.99, 1.0, 0.98),
+					0.40,
+					VfxShardNode.Shape.CRESCENT,
+					4.5,
+					randf_range(-9.0, 9.0),
+					9
+				)
+
+		# ------------------------------------------------------------------
+		# 融化 vs 极温融化震爆（热熔斜斩 + 冰火太极双波）
+		# ------------------------------------------------------------------
+		"melt":
+			vfx.spawn_shader_burst(
+				world_pos,
+				VfxShaderBurstNode.BurstMode.FIRE_CLOUD,
+				64.0,
+				Color(1.0, 0.28, 0.16, 1.0),
+				Color(1.0, 0.94, 0.56, 1.0),
+				0.30,
+				8,
+				0.82
+			)
+			var melt_ring: Node2D = vfx._acquire_burst_ring(world)
+			if melt_ring != null:
+				melt_ring.call("setup_melt_slash", world_pos, 16.0, 74.0, Color(1.0, 0.28, 0.16, 0.98), Color(1.0, 0.94, 0.54, 0.98), 0.30, 9)
+			for i in range(4):
+				var ang := (TAU / 4.0) * float(i) + randf_range(-0.3, 0.3)
+				vfx.spawn_shard(
+					world_pos + Vector2.from_angle(ang) * 10.0,
+					Vector2.from_angle(ang) * randf_range(150.0, 235.0),
+					randf_range(4.6, 6.4),
+					Color(1.0, 0.84, 0.34, 0.98) if (i % 2 == 0) else Color(1.0, 0.34, 0.16, 0.96),
+					0.32,
+					VfxShardNode.Shape.DROPLET,
+					5.2,
+					0.0,
+					8,
+					randf_range(115.0, 170.0)
+				)
+
+		"thermal_melt_burst":
+			# Tier 3 极温融爆：冰火双层 Shader 对撞 + 巨型十字热熔斩 + 冰火弹跳碎屑
+			vfx.spawn_shader_burst(
+				world_pos,
+				VfxShaderBurstNode.BurstMode.FIRE_CLOUD,
+				158.0,
+				Color(1.0, 0.30, 0.14, 1.0),
+				Color(1.0, 0.94, 0.52, 1.0),
+				0.48,
+				8,
+				0.86
+			)
+			vfx.spawn_shader_burst(
+				world_pos,
+				VfxShaderBurstNode.BurstMode.FROST_NOVA,
+				132.0,
+				Color(0.74, 0.94, 1.0, 1.0),
+				Color(1.0, 1.0, 1.0, 1.0),
+				0.42,
+				8,
+				0.82
+			)
+			var tm_slash: Node2D = vfx._acquire_burst_ring(world)
+			if tm_slash != null:
+				tm_slash.call("setup_melt_slash", world_pos, 22.0, 118.0, Color(1.0, 0.34, 0.18, 0.98), Color(1.0, 0.94, 0.56, 0.98), 0.38, 9)
+			for i in range(8):
+				var ang := (TAU / 8.0) * float(i) + randf_range(-0.2, 0.2)
+				var is_ice := (i % 2 == 0)
+				vfx.spawn_shard(
+					world_pos + Vector2.from_angle(ang) * 12.0,
+					Vector2.from_angle(ang) * randf_range(175.0, 290.0),
+					randf_range(5.4, 7.6),
+					Color(0.78, 0.96, 1.0, 0.98) if is_ice else Color(1.0, 0.56, 0.18, 0.98),
+					randf_range(0.34, 0.48),
+					VfxShardNode.Shape.CRYSTAL if is_ice else VfxShardNode.Shape.SPARK,
+					4.6,
+					randf_range(-10.0, 10.0),
+					9,
+					randf_range(145.0, 220.0)
+				)
+			vfx.spawn_elemental_decal(world_pos, VfxDecalNode.Kind.EMBER_CRATER, 58.0, Color(0.12, 0.08, 0.10, 0.78), 4.0, -7)
+
+		# ------------------------------------------------------------------
+		# 风系：扩散 / 风桩普攻 / 染色风暴
+		# ------------------------------------------------------------------
+		"swirl", "pylon_anemo_normal", "pylon_anemo_ult":
+			var is_anemo_ult := (reaction_id == "pylon_anemo_ult")
+			var is_anemo_norm := (reaction_id == "pylon_anemo_normal")
+			var swirl_col := color if color.a > 0.05 else Color(0.18, 0.90, 0.72, 1.0)
+			swirl_col.a = 1.0
+			var core_s := swirl_col.lerp(Color(0.95, 1.0, 0.98, 1.0), 0.65)
+			var shader_r := 215.0 if is_anemo_ult else (138.0 if is_anemo_norm else 68.0)
+			var dur_s := 0.52 if is_anemo_ult else (0.40 if is_anemo_norm else 0.34)
+			vfx.spawn_shader_burst(
+				world_pos,
+				VfxShaderBurstNode.BurstMode.SWIRL_VORTEX,
+				shader_r,
+				swirl_col,
+				core_s,
+				dur_s,
+				8,
+				0.84
+			)
+			var swirl_ring: Node2D = vfx._acquire_burst_ring(world)
+			if swirl_ring != null:
+				swirl_ring.call("setup_swirl_blades", world_pos, 16.0, shader_r * 0.85, swirl_col, dur_s, 8)
+			var blade_n := 6 if is_anemo_ult else 4
+			for i in range(blade_n):
+				var ang := (TAU / float(blade_n)) * float(i) + randf_range(-0.25, 0.25)
+				vfx.spawn_shard(
+					world_pos + Vector2.from_angle(ang) * 14.0,
+					Vector2.from_angle(ang + 0.65) * randf_range(135.0, 235.0 if is_anemo_ult else 185.0),
+					randf_range(4.8, 7.0),
+					swirl_col if (i % 2 == 0) else core_s,
+					0.34,
+					VfxShardNode.Shape.CRESCENT,
+					4.8,
+					randf_range(-10.0, 10.0),
 					8
 				)
 
-			if is_hyper:
-				for i in range(2):
-					var ang := randf_range(0.0, TAU)
-					vfx.spawn_shard(
-						world_pos,
-						Vector2.from_angle(ang) * randf_range(150.0, 215.0),
-						4.8,
-						Color(0.78, 0.50, 1.0, 0.96),
-						0.26,
-						VfxShardNode.Shape.SPARK,
-						6.5,
-						0.0,
-						8
-					)
+		# ------------------------------------------------------------------
+		# 草系：原激化/超激化 vs 燃烧 vs 绽放/繁茂 vs 超绽放 vs 霜华孢子
+		# ------------------------------------------------------------------
+		"aggravate":
+			var agg_col := Color(0.36, 0.94, 0.34, 1.0)
+			var agg_core := Color(0.96, 1.0, 0.54, 1.0)
+			vfx.spawn_shader_burst(
+				world_pos,
+				VfxShaderBurstNode.BurstMode.DENDRO_BLOOM,
+				56.0,
+				agg_col,
+				agg_core,
+				0.30,
+				8,
+				0.80
+			)
+			var vein_ring: Node2D = vfx._acquire_burst_ring(world)
+			if vein_ring != null:
+				vein_ring.call("setup_leaf_vein", world_pos, 52.0, agg_col, 0.30, 8)
+			var a_dir := Vector2.from_angle(randf_range(0.0, TAU))
+			vfx.spawn_fractal_arc(world_pos - a_dir * 22.0, world_pos + a_dir * 28.0, Color(0.76, 1.0, 0.42, 0.98), 0.16, 2.2, 9.5, 8)
+
+		"burning":
+			for i in range(4):
+				var is_smoke := (i == 3)
+				var off_x := (float(i % 3) - 1.0) * 10.0 + randf_range(-3.0, 3.0)
+				var up_vel := Vector2(randf_range(-26.0, 26.0), -randf_range(64.0, 112.0))
+				var f_col := Color(0.24, 0.18, 0.18, 0.78) if is_smoke else (Color(1.0, 0.34, 0.12, 0.96) if (i % 2 == 0) else Color(1.0, 0.82, 0.28, 0.96))
+				vfx.spawn_shard(
+					world_pos + Vector2(off_x, randf_range(-4.0, 6.0)),
+					up_vel,
+					randf_range(5.4, 7.2) if is_smoke else randf_range(4.6, 6.6),
+					f_col,
+					randf_range(0.30, 0.42),
+					VfxShardNode.Shape.PUFF if is_smoke else VfxShardNode.Shape.FLAME,
+					3.4,
+					0.0,
+					8
+				)
+
+		"hyperbloom":
+			# 超绽放：紫绿收束十字锁星 + 紫绿电浆爆发 + 高速电火花
+			var hb_col := color if color.a > 0.05 else Color(0.32, 0.92, 0.34, 1.0)
+			hb_col.a = 1.0
+			var hb_vio := Color(0.72, 0.36, 1.0, 1.0)
+			vfx.spawn_shader_burst(
+				world_pos,
+				VfxShaderBurstNode.BurstMode.ELECTRO_PLASMA,
+				76.0,
+				hb_vio,
+				hb_col.lerp(Color(0.96, 1.0, 0.64, 1.0), 0.45),
+				0.34,
+				8,
+				0.84
+			)
+			var hb_lock: Node2D = vfx._acquire_burst_ring(world)
+			if hb_lock != null:
+				hb_lock.call("setup_hyperbloom_lock", world_pos, 72.0, hb_col, hb_vio, 0.34, 9)
+			for i in range(5):
+				var ang := (TAU / 5.0) * float(i) + randf_range(-0.25, 0.25)
+				var is_leaf := (i % 2 == 0)
+				vfx.spawn_shard(
+					world_pos + Vector2.from_angle(ang) * 6.0,
+					Vector2.from_angle(ang) * randf_range(145.0, 235.0),
+					randf_range(4.6, 6.4),
+					hb_col if is_leaf else hb_vio,
+					0.30,
+					VfxShardNode.Shape.LEAF if is_leaf else VfxShardNode.Shape.SPARK,
+					5.8,
+					randf_range(-9.0, 9.0),
+					9
+				)
+
+		"bloom", "pylon_dendro_normal", "pylon_dendro_ult", "rime_spore_array":
+			var is_dendro_ult := (reaction_id == "pylon_dendro_ult")
+			var is_rime := (reaction_id == "rime_spore_array")
+			var prim_b := Color(0.72, 0.94, 1.0, 1.0) if is_rime else Color(0.32, 0.88, 0.28, 1.0)
+			var sec_b := Color(0.42, 0.94, 0.38, 1.0) if is_rime else Color(0.92, 1.0, 0.48, 1.0)
+			var shader_r_b := 168.0 if is_dendro_ult else (94.0 if reaction_id == "pylon_dendro_normal" else (84.0 if is_rime else 58.0))
+			var dur_b := 0.48 if is_dendro_ult else 0.36
+			vfx.spawn_shader_burst(
+				world_pos,
+				VfxShaderBurstNode.BurstMode.DENDRO_BLOOM,
+				shader_r_b,
+				prim_b,
+				sec_b,
+				dur_b,
+				8,
+				0.84
+			)
+			var bloom_ring: Node2D = vfx._acquire_burst_ring(world)
+			if bloom_ring != null:
+				bloom_ring.call("setup_bloom_petals", world_pos, 14.0, shader_r_b * 0.78, prim_b, sec_b, dur_b, 8)
+			var leaf_n := 8 if is_dendro_ult else 5
+			for i in range(leaf_n):
+				var ang := (TAU / float(leaf_n)) * float(i) + randf_range(-0.28, 0.28)
+				var sp_shape := VfxShardNode.Shape.CRYSTAL if (is_rime and i % 2 == 0) else VfxShardNode.Shape.LEAF
+				vfx.spawn_shard(
+					world_pos + Vector2.from_angle(ang) * 8.0,
+					Vector2.from_angle(ang) * randf_range(105.0, 200.0 if is_dendro_ult else 155.0),
+					randf_range(4.4, 6.6),
+					prim_b if (i % 2 == 0) else sec_b,
+					randf_range(0.32, 0.44),
+					sp_shape,
+					4.8,
+					randf_range(-8.0, 8.0),
+					8,
+					randf_range(85.0, 140.0) if is_dendro_ult else 0.0
+				)
+			if is_dendro_ult or reaction_id == "pylon_dendro_normal":
+				vfx.spawn_elemental_decal(world_pos, VfxDecalNode.Kind.MOSS_BLOOM, 58.0 if is_dendro_ult else 34.0, Color(0.24, 0.62, 0.24, 0.44), 4.0, -7)
 
 		_:
 			var fallback_col := color if color.a > 0.05 else Color(0.78, 0.90, 1.0, 0.92)
-			vfx.spawn_burst_ring(world_pos, 10.0, 42.0, fallback_col, 0.28, 1.0, 8, false)
+			vfx.spawn_burst_ring(world_pos, 10.0, 46.0, fallback_col, 0.28, 1.0, 8, false)
 
 
 static func spawn_enemy_death(vfx: Node, world: Node2D, world_pos: Vector2, body_color: Color, hit_radius: float, is_boss: bool = false) -> void:
@@ -265,41 +681,52 @@ static func spawn_enemy_death(vfx: Node, world: Node2D, world_pos: Vector2, body
 	# 1. 地面暗斑贴花（z = -8, 3.5s 平滑淡出）
 	var decal: Node2D = vfx._acquire_decal(world)
 	if decal != null:
-		var stain_r := clampf(eff_r * (1.55 if is_boss else 1.25), 16.0, 72.0)
-		decal.call("setup", VfxDecalNode.Kind.DEATH_STAIN, world_pos, stain_r, Color(0.08, 0.07, 0.10, 0.60), 3.5, -8)
+		var stain_r := clampf(eff_r * (1.65 if is_boss else 1.28), 16.0, 76.0)
+		decal.call("setup", VfxDecalNode.Kind.DEATH_STAIN, world_pos, stain_r, Color(0.08, 0.07, 0.10, 0.62), 3.5, -8)
 
-	# 2. 扩散烟环（z = 7）
+	# 2. 扩散烟环 + Boss 专属能量爆破波（z = 7）
 	var smoke_col := Color(
-		lerpf(body_color.r, 0.88, 0.36),
-		lerpf(body_color.g, 0.85, 0.36),
-		lerpf(body_color.b, 0.90, 0.36),
-		0.82
+		lerpf(body_color.r, 0.90, 0.34),
+		lerpf(body_color.g, 0.86, 0.34),
+		lerpf(body_color.b, 0.92, 0.34),
+		0.86
 	)
 	var ring: Node2D = vfx._acquire_burst_ring(world)
 	if ring != null:
 		ring.call(
 			"setup_ring",
 			world_pos,
-			eff_r * 0.55,
-			eff_r * (2.45 if is_boss else 1.95),
+			eff_r * 0.50,
+			eff_r * (2.65 if is_boss else 2.05),
 			smoke_col,
-			0.34 if is_boss else 0.26,
+			0.38 if is_boss else 0.28,
 			1.0,
 			7,
-			is_boss
+			true if is_boss else false
+		)
+	if is_boss:
+		vfx.spawn_shader_burst(
+			world_pos,
+			VfxShaderBurstNode.BurstMode.ELECTRO_PLASMA,
+			eff_r * 3.2,
+			Color(0.84, 0.34, 0.96, 1.0),
+			Color(1.0, 0.92, 0.56, 1.0),
+			0.55,
+			8,
+			0.88
 		)
 
-	# 3. 5~8 块带深墨描边的多边形碎片（带速度阻尼与旋转, z = 7）
-	var shard_count := 8 if is_boss else randi_range(5, 8)
+	# 3. 5~8 块带伪 3D 抛物线弹跳的深墨描边碎片 + 2 团漫画烟雾泡（z = 7）
+	var shard_count := 8 if is_boss else randi_range(5, 7)
 	var base_angle := randf_range(0.0, TAU)
-	var shard_fill := Color(body_color.r, body_color.g, body_color.b, 0.96)
+	var shard_fill := Color(body_color.r, body_color.g, body_color.b, 0.98)
 	for i in range(shard_count):
 		var shard: Node2D = vfx._acquire_shard(world)
 		if shard == null:
 			continue
 		var ang := base_angle + (TAU / float(shard_count)) * float(i) + randf_range(-0.28, 0.28)
-		var spd := randf_range(135.0, 245.0) * (1.28 if is_boss else 1.0)
-		var sz := clampf(eff_r * randf_range(0.24, 0.40), 4.0, 14.0)
+		var spd := randf_range(140.0, 255.0) * (1.30 if is_boss else 1.0)
+		var sz := clampf(eff_r * randf_range(0.25, 0.42), 4.2, 14.5)
 		shard.call(
 			"setup",
 			VfxShardNode.Shape.POLYGON_SHARD,
@@ -307,9 +734,28 @@ static func spawn_enemy_death(vfx: Node, world: Node2D, world_pos: Vector2, body
 			Vector2.from_angle(ang) * spd,
 			sz,
 			shard_fill,
-			randf_range(0.30, 0.46),
-			5.8,
-			randf_range(-10.5, 10.5),
+			randf_range(0.36, 0.52),
+			4.6,
+			randf_range(-11.5, 11.5),
+			7,
+			randf_range(135.0, 225.0) * (1.25 if is_boss else 1.0)
+		)
+
+	for p_i in range(2):
+		var puff: Node2D = vfx._acquire_shard(world)
+		if puff == null:
+			continue
+		var p_ang := randf_range(0.0, TAU)
+		puff.call(
+			"setup",
+			VfxShardNode.Shape.PUFF,
+			world_pos + Vector2.from_angle(p_ang) * (eff_r * 0.35),
+			Vector2.from_angle(p_ang) * randf_range(35.0, 75.0) + Vector2(0.0, -24.0),
+			clampf(eff_r * 0.38, 5.5, 13.0),
+			Color(0.36, 0.32, 0.40, 0.72),
+			0.36,
+			4.2,
+			0.0,
 			7
 		)
 
@@ -325,21 +771,21 @@ static func spawn_player_dash(vfx: Node, world: Node2D, world_pos: Vector2, dir:
 			var g_alpha := 0.72 - float(i) * 0.10
 			ghost.call("setup", g_pos, dash_dir, g_dur, g_alpha)
 
-	# 脚底微尘与电火花（z = 8）
+	# 脚底微尘泡与电紫白金火花（z = 8）
 	for i in range(3):
 		var dust: Node2D = vfx._acquire_shard(world)
 		if dust != null:
 			var spread := (-dash_dir).rotated(randf_range(-0.65, 0.65))
 			dust.call(
 				"setup",
-				VfxShardNode.Shape.DUST,
+				VfxShardNode.Shape.PUFF,
 				world_pos + Vector2(0.0, 9.0) + Vector2(randf_range(-6.0, 6.0), randf_range(-3.0, 3.0)),
 				spread * randf_range(45.0, 95.0),
-				randf_range(3.5, 5.5),
-				Color(0.60, 0.58, 0.62, 0.84),
+				randf_range(4.2, 6.2),
+				Color(0.56, 0.52, 0.62, 0.78),
 				randf_range(0.24, 0.34),
-				6.5,
-				randf_range(-5.0, 5.0),
+				6.2,
+				0.0,
 				8
 			)
 
@@ -347,16 +793,16 @@ static func spawn_player_dash(vfx: Node, world: Node2D, world_pos: Vector2, dir:
 		var spark: Node2D = vfx._acquire_shard(world)
 		if spark != null:
 			var spread := (-dash_dir).rotated(randf_range(-0.85, 0.85))
-			var s_col := Color(0.76, 0.44, 1.0, 0.96) if (i % 2 == 0) else Color(1.0, 0.94, 0.68, 0.96)
+			var s_col := Color(0.76, 0.42, 1.0, 0.96) if (i % 2 == 0) else Color(1.0, 0.94, 0.68, 0.98)
 			spark.call(
 				"setup",
 				VfxShardNode.Shape.SPARK,
 				world_pos + dash_dir * randf_range(0.0, 36.0),
-				spread * randf_range(95.0, 175.0),
-				randf_range(3.5, 5.2),
+				spread * randf_range(115.0, 205.0),
+				randf_range(3.8, 5.4),
 				s_col,
 				randf_range(0.18, 0.26),
-				7.0,
+				6.8,
 				0.0,
 				8
 			)
@@ -370,12 +816,22 @@ static func spawn_shield_broken(vfx: Node, world: Node2D, world_pos: Vector2, en
 		elif "hit_radius" in enemy_node:
 			radius = clampf(float(enemy_node.get("hit_radius")), 12.0, 96.0)
 
-	var hex_col := Color(0.62, 0.90, 1.0, 0.95) if source_tag == "boss_elemental_shield" else Color(0.94, 0.76, 0.34, 0.95)
+	var hex_col := Color(0.74, 0.94, 1.0, 0.96) if source_tag == "boss_elemental_shield" else Color(1.0, 0.82, 0.34, 0.96)
+	vfx.spawn_shader_burst(
+		world_pos,
+		VfxShaderBurstNode.BurstMode.FROST_NOVA if source_tag == "boss_elemental_shield" else VfxShaderBurstNode.BurstMode.ELECTRO_PLASMA,
+		radius * 2.4,
+		hex_col,
+		Color(1.0, 0.98, 0.90, 1.0),
+		0.36,
+		9,
+		0.84
+	)
 	var ring: Node2D = vfx._acquire_burst_ring(world)
 	if ring != null:
-		ring.call("setup_shield_hex", world_pos, radius, hex_col, 0.30, 9)
+		ring.call("setup_shield_hex", world_pos, radius, hex_col, 0.32, 9)
 
-	# 6 块护盾晶格碎片（z = 9）
+	# 6 块弹跳护盾晶格碎片（z = 9）
 	for i in range(6):
 		var shard: Node2D = vfx._acquire_shard(world)
 		if shard == null:
@@ -383,19 +839,30 @@ static func spawn_shield_broken(vfx: Node, world: Node2D, world_pos: Vector2, en
 		var ang := (TAU / 6.0) * float(i) + randf_range(-0.18, 0.18)
 		shard.call(
 			"setup",
-			VfxShardNode.Shape.POLYGON_SHARD,
+			VfxShardNode.Shape.CRYSTAL,
 			world_pos + Vector2.from_angle(ang) * (radius * 0.75),
-			Vector2.from_angle(ang) * randf_range(150.0, 230.0),
-			clampf(radius * 0.28, 4.5, 11.0),
+			Vector2.from_angle(ang) * randf_range(165.0, 255.0),
+			clampf(radius * 0.30, 4.8, 11.5),
 			hex_col,
-			randf_range(0.28, 0.42),
-			5.2,
-			randf_range(-11.0, 11.0),
-			9
+			randf_range(0.32, 0.46),
+			4.6,
+			randf_range(-11.5, 11.5),
+			9,
+			randf_range(140.0, 210.0)
 		)
 
 
 static func spawn_rope_cut(vfx: Node, world: Node2D, world_pos: Vector2) -> void:
+	vfx.spawn_shader_burst(
+		world_pos,
+		VfxShaderBurstNode.BurstMode.ELECTRO_PLASMA,
+		62.0,
+		Color(1.0, 0.26, 0.44, 1.0),
+		Color(1.0, 0.88, 0.72, 1.0),
+		0.28,
+		9,
+		0.84
+	)
 	var ring: Node2D = vfx._acquire_burst_ring(world)
 	if ring != null:
 		ring.call("setup_rope_cut", world_pos, 0.28, 9)
@@ -406,16 +873,16 @@ static func spawn_rope_cut(vfx: Node, world: Node2D, world_pos: Vector2) -> void
 		if spark == null:
 			continue
 		var ang := (TAU / 6.0) * float(i) + randf_range(-0.30, 0.30)
-		var col := Color(1.0, 0.34, 0.48, 0.96) if i % 2 == 0 else Color(0.84, 0.38, 0.96, 0.94)
+		var col := Color(1.0, 0.30, 0.44, 0.98) if i % 2 == 0 else Color(0.78, 0.36, 1.0, 0.96)
 		spark.call(
 			"setup",
 			VfxShardNode.Shape.SPARK,
 			world_pos,
-			Vector2.from_angle(ang) * randf_range(130.0, 225.0),
-			randf_range(4.2, 6.2),
+			Vector2.from_angle(ang) * randf_range(145.0, 240.0),
+			randf_range(4.4, 6.4),
 			col,
-			randf_range(0.20, 0.30),
-			6.5,
+			randf_range(0.22, 0.32),
+			6.2,
 			0.0,
 			9
 		)

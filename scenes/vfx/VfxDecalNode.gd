@@ -56,7 +56,7 @@ func _build_geometry() -> void:
 
 	match kind:
 		Kind.SCORCH, Kind.EMBER_CRATER:
-			var crack_count := 6 if kind == Kind.EMBER_CRATER else 5
+			var crack_count := 6 if kind == Kind.EMBER_CRATER else 4
 			for c in range(crack_count):
 				var c_ang := (TAU / float(crack_count)) * float(c) + randf_range(-0.28, 0.28)
 				var p0 := Vector2.from_angle(c_ang) * (radius * 0.16)

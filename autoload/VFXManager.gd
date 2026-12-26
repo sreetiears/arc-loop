@@ -28,6 +28,7 @@ const VfxPoolOps := preload("res://scenes/vfx/VfxPoolOps.gd")
 
 var _idle_pool: Node2D = null
 var _world_layer: Node2D = null
+var _shader_layer: Node2D = null
 var _world_layer_scene: Node = null
 
 var _idle_decals: Array[VfxDecalNode] = []
@@ -222,6 +223,16 @@ func _ensure_world_layer() -> Node2D:
 	if scene == null or not is_instance_valid(scene) or scene.is_queued_for_deletion():
 		return null
 
+	if _shader_layer != null:
+		var old_shader := _shader_layer
+		_shader_layer = null
+		if is_instance_valid(old_shader) and not old_shader.is_queued_for_deletion():
+			for ch in old_shader.get_children():
+				old_shader.remove_child(ch)
+				if is_instance_valid(ch) and not ch.is_queued_for_deletion():
+					ch.queue_free()
+			old_shader.queue_free()
+
 	if _world_layer != null:
 		if not is_instance_valid(_world_layer) or _world_layer.is_queued_for_deletion() or _world_layer.get_parent() != scene or _world_layer_scene != scene:
 			clear_all_active()
@@ -236,7 +247,22 @@ func _ensure_world_layer() -> Node2D:
 	layer.tree_exiting.connect(_on_world_layer_tree_exiting.bind(layer))
 	_world_layer = layer
 	_world_layer_scene = scene
+
+	var s_layer := Node2D.new()
+	s_layer.name = "VFXShaderLayer"
+	s_layer.z_index = 0
+	s_layer.z_as_relative = true
+	scene.add_child(s_layer)
+	_shader_layer = s_layer
 	return _world_layer
+
+
+func _ensure_shader_layer() -> Node2D:
+	if _ensure_world_layer() == null:
+		return null
+	if _shader_layer != null and is_instance_valid(_shader_layer) and not _shader_layer.is_queued_for_deletion():
+		return _shader_layer
+	return null
 
 
 func _on_world_layer_tree_exiting(exiting_layer: Node2D) -> void:
@@ -254,6 +280,7 @@ func _on_world_layer_tree_exiting(exiting_layer: Node2D) -> void:
 	_reset_reaction_frame_state()
 	reset_debug_peaks()
 	_world_layer = null
+	_shader_layer = null
 	_world_layer_scene = null
 	_vignette_elapsed = 0.0
 	_vignette_duration = 0.0
@@ -398,10 +425,10 @@ func spawn_shader_burst(
 	z_layer: int = 8,
 	max_alpha: float = 0.86
 ) -> void:
-	var world := _ensure_world_layer()
-	if world == null:
+	var layer := _ensure_shader_layer()
+	if layer == null:
 		return
-	var node := _acquire_shader_burst(world)
+	var node := _acquire_shader_burst(layer)
 	if node != null:
 		node.setup(
 			world_pos,
@@ -476,7 +503,7 @@ func get_active_fractal_arc_count() -> int:
 
 
 func get_active_fx_count() -> int:
-	return _active_decals.size() + _active_burst_rings.size() + _active_shader_bursts.size() + _active_shards.size() + _active_dash_ghosts.size() + get_active_fractal_arc_count()
+	return _active_decals.size() + _active_burst_rings.size() + _active_shards.size() + _active_dash_ghosts.size() + get_active_fractal_arc_count()
 
 
 func reset_debug_peaks() -> void:
@@ -496,7 +523,7 @@ func _update_debug_peaks() -> void:
 	var cur_shards := _active_shards.size()
 	var cur_ghosts := _active_dash_ghosts.size()
 	var cur_arcs := get_active_fractal_arc_count()
-	var cur_fx := cur_decals + cur_rings + cur_shader_bursts + cur_shards + cur_ghosts + cur_arcs
+	var cur_fx := cur_decals + cur_rings + cur_shards + cur_ghosts + cur_arcs
 	_peak_decals = maxi(_peak_decals, cur_decals)
 	_peak_burst_rings = maxi(_peak_burst_rings, cur_rings)
 	_peak_shader_bursts = maxi(_peak_shader_bursts, cur_shader_bursts)
@@ -525,6 +552,16 @@ func clear_all_active() -> void:
 	if _vignette_layer != null and is_instance_valid(_vignette_layer):
 		_vignette_layer.visible = false
 	_reset_post_fx()
+
+	if _shader_layer != null:
+		var old_shader := _shader_layer
+		_shader_layer = null
+		if is_instance_valid(old_shader) and not old_shader.is_queued_for_deletion():
+			for ch in old_shader.get_children():
+				old_shader.remove_child(ch)
+				if is_instance_valid(ch) and not ch.is_queued_for_deletion():
+					ch.queue_free()
+			old_shader.queue_free()
 
 	if _world_layer != null:
 		var old_layer := _world_layer
