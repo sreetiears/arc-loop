@@ -415,16 +415,16 @@ func _draw() -> void:
 	draw_colored_polygon(_core_poly, crystal_fill)
 	draw_polyline(_core_loop, INK_COLOR, 2.2)
 
-	# 临爆预警环（差 1 格满充能引爆大招：高亮金白脉冲双弧 + 外射短刻度）
+	# 临爆预警环（克制纤细：差 1 格满充能时给出温和金白脉冲，不扎眼）
 	if near_ult:
-		var warn_pulse := 0.5 + 0.5 * sin(_anim_time * 12.0)
-		var ult_r := 32.5 + warn_pulse * 2.5
-		var ult_col := elem_col.lerp(Color(1.0, 0.96, 0.68, 1.0), 0.55)
-		ult_col.a = 0.65 + 0.30 * warn_pulse
+		var warn_pulse := 0.5 + 0.5 * sin(_anim_time * 9.5)
+		var ult_r := 32.0 + warn_pulse * 1.8
+		var ult_col := elem_col.lerp(Color(1.0, 0.94, 0.68, 1.0), 0.42)
+		ult_col.a = 0.36 + 0.22 * warn_pulse
 		for k in range(4):
-			var sa := _anim_time * 2.2 + float(k) * (PI * 0.5)
-			draw_arc(Vector2.ZERO, ult_r, sa, sa + 0.85, 8, Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, ult_col.a * 0.85), 3.6)
-			draw_arc(Vector2.ZERO, ult_r, sa, sa + 0.85, 8, ult_col, 1.9)
+			var sa := _anim_time * 1.8 + float(k) * (PI * 0.5)
+			draw_arc(Vector2.ZERO, ult_r, sa, sa + 0.70, 8, Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, ult_col.a * 0.58), 2.4)
+			draw_arc(Vector2.ZERO, ult_r, sa, sa + 0.70, 8, ult_col, 1.3)
 
 	# 元素桩专属环绕微生态（5 元素一眼区分，非冷却状态显示）
 	if not on_cd:
@@ -459,87 +459,84 @@ func _draw() -> void:
 		draw_arc(Vector2.ZERO, ripple_r, 0.0, TAU, 28, ripple_ink, 3.2)
 		draw_arc(Vector2.ZERO, ripple_r, 0.0, TAU, 28, ripple_col, 1.8)
 
-	# 火桩超载 / 大范围爆炸哑光地牢视觉反馈（熔岩连线 + 锯齿爆边）
+	# 火桩超载 / 大范围爆炸克制视觉反馈（细轮廓 + 低透明内域，不刺眼）
 	for vfx in _blast_vfx:
 		var local_c := to_local(vfx["world_pos"] as Vector2)
 		var max_ttl := float(vfx["max_ttl"])
 		var ttl := float(vfx["ttl"])
 		var progress := clampf(1.0 - (ttl / maxf(0.01, max_ttl)), 0.0, 1.0)
-		var alpha := clampf(ttl / maxf(0.01, max_ttl), 0.0, 1.0)
+		var alpha := clampf(ttl / maxf(0.01, max_ttl), 0.0, 1.0) * 0.62
 		var target_r := float(vfx["radius"])
 		var is_ult := bool(vfx["is_ult"])
-		var cur_r := lerpf(target_r * 0.25, target_r, progress)
+		var cur_r := lerpf(target_r * 0.30, target_r, progress)
 
 		if not is_ult and local_c.length_squared() > 16.0:
-			var mid_p := local_c * 0.5 + Vector2(-local_c.y, local_c.x).normalized() * (sin(progress * 18.0) * 8.0)
+			var mid_p := local_c * 0.5 + Vector2(-local_c.y, local_c.x).normalized() * (sin(progress * 16.0) * 6.0)
 			var tether := PackedVector2Array([Vector2.ZERO, mid_p, local_c])
-			draw_polyline(tether, Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, alpha * 0.82), 4.6, true)
-			draw_polyline(tether, Color(1.0, 0.36, 0.14, alpha * 0.92), 2.4, true)
-			draw_polyline(tether, Color(1.0, 0.90, 0.44, alpha * 0.95), 1.0, true)
+			draw_polyline(tether, Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, alpha * 0.62), 3.0, true)
+			draw_polyline(tether, Color(0.96, 0.40, 0.16, alpha * 0.85), 1.6, true)
 
-		draw_circle(local_c, cur_r * 0.85, Color(1.0, 0.34, 0.14, alpha * (0.18 if is_ult else 0.14)))
-		draw_circle(local_c, cur_r * 0.36, Color(1.0, 0.90, 0.44, alpha * 0.42))
-		draw_arc(local_c, cur_r, 0.0, TAU, 36, Color(0.07, 0.06, 0.09, alpha * 0.88), 4.0 if is_ult else 3.0)
-		draw_arc(local_c, cur_r, 0.0, TAU, 36, Color(1.0, 0.38, 0.16, alpha * 0.94), 2.2 if is_ult else 1.7)
+		draw_circle(local_c, cur_r * 0.82, Color(0.96, 0.36, 0.16, alpha * (0.10 if is_ult else 0.07)))
+		draw_arc(local_c, cur_r, 0.0, TAU, 36, Color(0.07, 0.06, 0.09, alpha * 0.68), 2.8 if is_ult else 2.2)
+		draw_arc(local_c, cur_r, 0.0, TAU, 36, Color(0.96, 0.42, 0.18, alpha * 0.88), 1.6 if is_ult else 1.3)
 
 
 func _draw_element_ambient(elem_col: Color, elem_core: Color) -> void:
+	# 轻柔低对比微生态：保持 5 桩辨识度，同时彻底不抢主角与战斗焦点
 	var t := _anim_time
 	match element:
 		ElementalComponent.Element.PYRO:
 			for i in range(2):
-				var ph := fmod(t * 1.1 + float(i) * 0.5, 1.0)
-				var a := sin(ph * PI) * 0.92
+				var ph := fmod(t * 0.95 + float(i) * 0.5, 1.0)
+				var a := sin(ph * PI) * 0.52
 				if a <= 0.04:
 					continue
-				var px := (-13.0 if i == 0 else 13.0) + sin(t * 4.2 + float(i) * 2.0) * 3.5
-				var py := lerpf(8.0, -24.0, ph)
+				var px := (-12.0 if i == 0 else 12.0) + sin(t * 3.6 + float(i) * 2.0) * 2.8
+				var py := lerpf(6.0, -20.0, ph)
 				var pos := Vector2(px, py)
-				var sz := lerpf(3.2, 1.4, ph)
-				draw_circle(pos, sz + 1.1, Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, a * 0.85))
+				var sz := lerpf(2.4, 1.1, ph)
+				draw_circle(pos, sz + 0.8, Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, a * 0.55))
 				draw_circle(pos, sz, Color(elem_col.r, elem_col.g, elem_col.b, a))
-				draw_circle(pos, sz * 0.48, Color(elem_core.r, elem_core.g, elem_core.b, a))
 		ElementalComponent.Element.HYDRO:
-			var r_ph := fmod(t * 0.85, 1.0)
-			var rip_r := lerpf(19.0, 34.0, r_ph)
-			var rip_a := sin(r_ph * PI) * 0.46
-			draw_arc(Vector2.ZERO, rip_r, 0.0, TAU, 24, Color(elem_col.r, elem_col.g, elem_col.b, rip_a), 1.4)
+			var r_ph := fmod(t * 0.72, 1.0)
+			var rip_r := lerpf(19.0, 31.0, r_ph)
+			var rip_a := sin(r_ph * PI) * 0.28
+			draw_arc(Vector2.ZERO, rip_r, 0.0, TAU, 24, Color(elem_col.r, elem_col.g, elem_col.b, rip_a), 1.1)
 			for i in range(2):
-				var ang := t * 1.9 + float(i) * PI
-				var pos := Vector2.from_angle(ang) * 22.5
-				draw_circle(pos, 3.2, Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, 0.86))
-				draw_circle(pos, 2.2, Color(elem_col.r, elem_col.g, elem_col.b, 0.92))
-				draw_circle(pos + Vector2(-0.6, -0.6), 0.85, Color(elem_core.r, elem_core.g, elem_core.b, 0.95))
+				var ang := t * 1.6 + float(i) * PI
+				var pos := Vector2.from_angle(ang) * 21.5
+				draw_circle(pos, 2.3, Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, 0.48))
+				draw_circle(pos, 1.6, Color(elem_col.r, elem_col.g, elem_col.b, 0.58))
 		ElementalComponent.Element.CRYO:
 			for i in range(3):
-				var ang := -t * 1.35 + float(i) * (TAU / 3.0)
-				var pos := Vector2.from_angle(ang) * 23.0
-				var r := 3.4
+				var ang := -t * 1.15 + float(i) * (TAU / 3.0)
+				var pos := Vector2.from_angle(ang) * 21.5
+				var r := 2.6
 				var dia := PackedVector2Array([
 					pos + Vector2(0.0, -r),
-					pos + Vector2(r * 0.72, 0.0),
+					pos + Vector2(r * 0.70, 0.0),
 					pos + Vector2(0.0, r),
-					pos + Vector2(-r * 0.72, 0.0),
+					pos + Vector2(-r * 0.70, 0.0),
 				])
 				var loop := PackedVector2Array([dia[0], dia[1], dia[2], dia[3], dia[0]])
-				draw_colored_polygon(dia, Color(elem_core.r, elem_core.g, elem_core.b, 0.94))
-				draw_polyline(loop, INK_COLOR, 1.3)
+				draw_colored_polygon(dia, Color(elem_core.r, elem_core.g, elem_core.b, 0.56))
+				draw_polyline(loop, Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, 0.48), 1.0)
 		ElementalComponent.Element.DENDRO:
 			for i in range(3):
-				var ang := t * 1.4 + float(i) * (TAU / 3.0)
-				var pos := Vector2.from_angle(ang) * 22.5 + Vector2(0.0, sin(t * 3.0 + float(i)) * 2.2)
+				var ang := t * 1.2 + float(i) * (TAU / 3.0)
+				var pos := Vector2.from_angle(ang) * 21.0 + Vector2(0.0, sin(t * 2.6 + float(i)) * 1.8)
 				var rot := ang + PI * 0.45
 				var leaf := PackedVector2Array([
-					pos + Vector2(4.0, 0.0).rotated(rot),
-					pos + Vector2(0.0, 2.1).rotated(rot),
-					pos + Vector2(-2.8, 0.0).rotated(rot),
-					pos + Vector2(0.0, -2.1).rotated(rot),
+					pos + Vector2(3.1, 0.0).rotated(rot),
+					pos + Vector2(0.0, 1.6).rotated(rot),
+					pos + Vector2(-2.2, 0.0).rotated(rot),
+					pos + Vector2(0.0, -1.6).rotated(rot),
 				])
 				var loop := PackedVector2Array([leaf[0], leaf[1], leaf[2], leaf[3], leaf[0]])
-				draw_colored_polygon(leaf, Color(elem_col.r, elem_col.g, elem_col.b, 0.94))
-				draw_polyline(loop, INK_COLOR, 1.3)
+				draw_colored_polygon(leaf, Color(elem_col.r, elem_col.g, elem_col.b, 0.56))
+				draw_polyline(loop, Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, 0.46), 1.0)
 		ElementalComponent.Element.ANEMO:
 			for i in range(2):
-				var a0 := t * 3.4 + float(i) * PI
-				draw_arc(Vector2.ZERO, 22.5, a0, a0 + 1.05, 8, Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, 0.78), 3.0)
-				draw_arc(Vector2.ZERO, 22.5, a0, a0 + 1.05, 8, Color(elem_col.r, elem_col.g, elem_col.b, 0.90), 1.6)
+				var a0 := t * 2.8 + float(i) * PI
+				draw_arc(Vector2.ZERO, 21.5, a0, a0 + 0.90, 8, Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, 0.42), 2.2)
+				draw_arc(Vector2.ZERO, 21.5, a0, a0 + 0.90, 8, Color(elem_col.r, elem_col.g, elem_col.b, 0.56), 1.2)

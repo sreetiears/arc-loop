@@ -24,8 +24,8 @@ void fragment() {
 	float wisp = smoothstep(0.22, 0.82, cloud);
 	vec4 base_col = mix(color_deep, color_silver, wisp);
 	float core_glow = smoothstep(0.58, 0.90, cloud) * radial;
-	vec3 flash_rgb = vec3(0.86, 0.94, 1.0) * (bolt_vein * (0.28 + 0.95 * strike_flash) + strike_flash * radial * 0.22);
-	vec3 final_rgb = base_col.rgb + vec3(0.06, 0.09, 0.16) * core_glow + flash_rgb;
-	float final_alpha = clamp(base_col.a * radial * (0.48 + 0.52 * wisp) * alpha_scale * 0.76, 0.0, 0.74);
+	vec3 flash_rgb = vec3(0.84, 0.92, 1.0) * (bolt_vein * (0.16 + 0.75 * strike_flash) + strike_flash * radial * 0.16);
+	vec3 final_rgb = base_col.rgb + vec3(0.04, 0.06, 0.12) * core_glow + flash_rgb;
+	float final_alpha = clamp(base_col.a * radial * (0.36 + 0.44 * wisp) * alpha_scale * 0.56, 0.0, 0.46);
 	COLOR = vec4(clamp(final_rgb, 0.0, 1.0), final_alpha);
 }

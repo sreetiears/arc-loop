@@ -559,22 +559,22 @@ func _draw() -> void:
 		draw_circle(Vector2.ZERO, head_r * 0.52, bright_core)
 		return
 
-	var pulse := 1.0 + 0.06 * sin(_age * 4.5)
-	var base_r := (9.5 if is_enhanced else 7.0) * pulse
+	var pulse := 1.0 + 0.04 * sin(_age * 4.0)
+	var base_r := (8.4 if is_enhanced else 6.4) * pulse
 	var fill_col := (
-		Color(0.38, 0.85, 0.96, 0.94)
+		Color(0.36, 0.76, 0.88, 0.84)
 		if is_frost
-		else (Color(0.42, 0.95, 0.52, 0.95) if is_enhanced else Color(0.30, 0.82, 0.45, 0.92))
+		else (Color(0.30, 0.76, 0.40, 0.86) if is_enhanced else Color(0.24, 0.66, 0.36, 0.84))
 	)
 	var rim_col := (
-		Color(0.78, 0.97, 1.0, 0.96)
+		Color(0.72, 0.92, 0.98, 0.76)
 		if is_frost
-		else (Color(0.84, 1.0, 0.56, 0.98) if is_enhanced else Color(0.62, 1.0, 0.68, 0.94))
+		else (Color(0.68, 0.90, 0.46, 0.78) if is_enhanced else Color(0.50, 0.84, 0.54, 0.72))
 	)
 	var leaf_col := (
-		Color(0.62, 0.92, 1.0, 0.96)
+		Color(0.56, 0.86, 0.96, 0.84)
 		if is_frost
-		else (Color(0.66, 1.0, 0.46, 0.96) if is_enhanced else Color(0.40, 0.90, 0.48, 0.95))
+		else (Color(0.50, 0.84, 0.42, 0.86) if is_enhanced else Color(0.34, 0.74, 0.40, 0.84))
 	)
 
 	_ensure_leaf_cache()

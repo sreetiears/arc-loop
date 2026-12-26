@@ -576,30 +576,27 @@ func _spawn_bolt_visual(target_pos: Vector2, is_finisher: bool = false) -> void:
 			branches.append(_generate_fractal_bolt(branch_start, branch_end, 3, 15.0))
 			_sync_vfx_fractal_budget()
 
-	# 落点地面反馈：扁平透视椭圆冲击环 + 4 向微星芒 + 4.5s 焦痕贴花 + 雷火花碎屑
+	# 落点地面反馈：干脆的单层椭圆冲击环（仅压轴收束重雷追加金环，避免多道落雷叠成杂乱同心圈）
 	var vfx := _get_vfx_manager()
 	if vfx != null:
-		var end_r := 60.0 if _grade == "PERFECT" else (46.0 if _grade == "GREAT" else 34.0)
-		var ring_end_r := end_r * (1.42 if is_finisher else 1.0)
+		var end_r := 46.0 if _grade == "PERFECT" else (38.0 if _grade == "GREAT" else 30.0)
+		var ring_end_r := end_r * (1.35 if is_finisher else 1.0)
 		if vfx.has_method("spawn_burst_ring"):
-			vfx.call("spawn_burst_ring", target_pos, 10.0, ring_end_r, _accent_color, 0.28, 0.55, 7, true)
+			var ring_tint := Color(_accent_color.r, _accent_color.g, _accent_color.b, 0.62)
+			vfx.call("spawn_burst_ring", target_pos, 10.0, ring_end_r, ring_tint, 0.20, 0.55, 7, is_finisher or _grade == "PERFECT")
 			if is_finisher:
-				vfx.call("spawn_burst_ring", target_pos, 14.0, ring_end_r * 1.18, Color(1.0, 0.88, 0.40, 0.96), 0.36, 0.55, 7, false)
-			elif _grade == "GREAT":
-				vfx.call("spawn_burst_ring", target_pos, 14.0, end_r * 1.32, _core_gold_color, 0.34, 0.55, 7, false)
-			elif _grade == "PERFECT":
-				vfx.call("spawn_burst_ring", target_pos, 16.0, end_r * 1.36, Color(1.0, 0.88, 0.44, 0.94), 0.36, 0.55, 7, false)
+				vfx.call("spawn_burst_ring", target_pos, 14.0, ring_end_r * 1.15, Color(0.98, 0.84, 0.38, 0.72), 0.28, 0.55, 7, false)
 		if vfx.has_method("spawn_scorch_decal"):
-			var scorch_r := 42.0 if _grade == "PERFECT" else (34.0 if _grade == "GREAT" else 26.0)
+			var scorch_r := 38.0 if _grade == "PERFECT" else (30.0 if _grade == "GREAT" else 24.0)
 			if is_finisher:
-				scorch_r *= 1.22
-			vfx.call("spawn_scorch_decal", target_pos, scorch_r, Color(0.10, 0.08, 0.14, 0.76), 4.5)
+				scorch_r *= 1.18
+			vfx.call("spawn_scorch_decal", target_pos, scorch_r, Color(0.10, 0.08, 0.14, 0.64), 4.0)
 		if vfx.has_method("spawn_shard"):
-			var spark_n := 5 if (_grade == "PERFECT" or is_finisher) else (3 if _grade == "GREAT" else 2)
+			var spark_n := 4 if (_grade == "PERFECT" or is_finisher) else (2 if _grade == "GREAT" else 1)
 			for s_i in range(spark_n):
 				var s_ang := (TAU / float(spark_n)) * float(s_i) + randf_range(-0.35, 0.35)
 				var s_col := _core_gold_color if (s_i % 2 == 0) else _accent_color
-				vfx.call("spawn_shard", target_pos, Vector2.from_angle(s_ang) * randf_range(130.0, 240.0), randf_range(3.8, 5.8), s_col, randf_range(0.20, 0.30), 1, 6.2, 0.0, 8)
+				vfx.call("spawn_shard", target_pos, Vector2.from_angle(s_ang) * randf_range(120.0, 210.0), randf_range(3.2, 4.8), s_col, randf_range(0.18, 0.26), 1, 6.5, 0.0, 8)
 
 
 func _spawn_ember_arcs() -> void:
@@ -843,13 +840,13 @@ func _draw() -> void:
 			draw_polyline(c_pts, b_ink, 3.0, true)
 			draw_polyline(c_pts, c_col, 1.6, true)
 
-		# 2e. 落点前 0.05s 高反差初闪剪影星芒（街机动作感核心）
-		if life_elapsed < 0.055:
-			var ft := 1.0 - (life_elapsed / 0.055)
-			var flash_r := (26.0 if (_grade == "PERFECT" or is_finisher) else 18.0) * (0.65 + 0.45 * ft)
-			draw_circle(impact, flash_r + 2.4, Color(0.07, 0.06, 0.09, 0.92 * ft))
-			draw_circle(impact, flash_r, Color(mid_col.r, mid_col.g, mid_col.b, 0.95 * ft))
-			draw_circle(impact, flash_r * 0.56, Color(1.0, 0.99, 0.94, ft))
+		# 2e. 落点前 0.045s 干脆小幅初闪（突出劈中瞬间而不糊成亮球）
+		if life_elapsed < 0.045:
+			var ft := 1.0 - (life_elapsed / 0.045)
+			var flash_r := (18.0 if (_grade == "PERFECT" or is_finisher) else 13.0) * (0.65 + 0.35 * ft)
+			draw_circle(impact, flash_r + 1.8, Color(0.07, 0.06, 0.09, 0.78 * ft))
+			draw_circle(impact, flash_r, Color(mid_col.r, mid_col.g, mid_col.b, 0.85 * ft))
+			draw_circle(impact, flash_r * 0.52, Color(1.0, 0.99, 0.92, 0.92 * ft))
 
 	# 3. 余烬电网跳跃电弧（rope_ember_grid 专属）
 	for arc in _ember_arcs:

@@ -302,12 +302,12 @@ func _detonate_pyro_blast(
 		VFXManager.spawn_shader_burst(
 			center,
 			0,
-			radius * 1.05,
-			Color(1.0, 0.32, 0.14, 1.0),
-			Color(1.0, 0.92, 0.48, 1.0),
-			0.32,
+			radius * 0.88,
+			Color(0.96, 0.34, 0.14, 1.0),
+			Color(1.0, 0.86, 0.42, 1.0),
+			0.26,
 			8,
-			0.82
+			0.46
 		)
 
 

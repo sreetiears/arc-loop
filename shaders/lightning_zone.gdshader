@@ -40,10 +40,10 @@ void fragment() {
 	vec3 fill_rgb = mix(base_color.rgb * 0.62, accent_color.rgb, clamp(energy_band * 0.45 + flash * 0.55 + rune_node * 0.65, 0.0, 1.0));
 	fill_rgb = mix(fill_rgb, vec3(0.95, 0.65, 0.35), ember * 0.32);
 
-	float base_alpha = mix(0.08, 0.14, tier * 0.5);
-	float grid_alpha = grid_line * (0.10 + 0.07 * energy_band + 0.05 * tier);
-	float rune_alpha = rune_node * 0.12;
-	float total_alpha = clamp((base_alpha + grid_alpha + rune_alpha + flash * 0.14) * COLOR.a, 0.0, 0.30);
+	float base_alpha = mix(0.04, 0.075, tier * 0.5);
+	float grid_alpha = grid_line * (0.055 + 0.045 * energy_band + 0.025 * tier);
+	float rune_alpha = rune_node * 0.07;
+	float total_alpha = clamp((base_alpha + grid_alpha + rune_alpha + flash * 0.08) * COLOR.a, 0.0, 0.17);
 
 	COLOR = vec4(clamp(fill_rgb, 0.0, 1.0), total_alpha);
 }

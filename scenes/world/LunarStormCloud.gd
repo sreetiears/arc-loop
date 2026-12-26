@@ -168,8 +168,8 @@ func _ensure_visuals() -> void:
 		_crescent_halo = Polygon2D.new()
 		_crescent_halo.name = "CrescentHalo"
 		add_child(_crescent_halo)
-	_crescent_halo.polygon = _build_crescent_polygon(16.0, 13.0, 6.5)
-	_crescent_halo.color = Color(0.84, 0.90, 0.96, 0.88)
+	_crescent_halo.polygon = _build_crescent_polygon(14.0, 11.2, 5.8)
+	_crescent_halo.color = Color(0.80, 0.88, 0.96, 0.64)
 	_crescent_halo.z_index = 1
 
 
@@ -342,24 +342,24 @@ func _execute_lunar_bolt() -> void:
 		VFXManager.spawn_shader_burst(
 			impact_pos,
 			6,
-			104.0,
-			Color(0.62, 0.80, 1.0, 1.0),
-			Color(0.96, 0.99, 1.0, 1.0),
-			0.38,
+			80.0,
+			Color(0.58, 0.78, 0.98, 1.0),
+			Color(0.94, 0.98, 1.0, 1.0),
+			0.30,
 			17,
-			0.86
+			0.50
 		)
 		for s_i in range(4):
 			var sa := float(s_i) * (PI * 0.5) + randf_range(-0.2, 0.2)
 			VFXManager.spawn_shard(
 				impact_pos + Vector2.from_angle(sa) * 10.0,
-				Vector2.from_angle(sa) * randf_range(135.0, 210.0),
-				randf_range(4.8, 6.8),
-				Color(0.84, 0.92, 1.0, 0.96),
-				0.32,
+				Vector2.from_angle(sa) * randf_range(120.0, 185.0),
+				randf_range(4.0, 5.6),
+				Color(0.82, 0.90, 0.98, 0.84),
+				0.26,
 				7,
-				4.8,
-				randf_range(-9.0, 9.0),
+				5.2,
+				randf_range(-8.0, 8.0),
 				17
 			)
 	_active_impacts.append({
@@ -440,21 +440,21 @@ func _draw() -> void:
 		var alpha := clampf(ttl / max_ttl, 0.0, 1.0)
 		var is_crit := bool(impact["is_crit"])
 
-		# 1. 银白色深墨描边双层月相涟漪 (10px -> 54px over 0.32s)
-		var ring_radius := lerpf(10.0, 56.0 if is_crit else 42.0, progress)
-		var ring_ink := Color(0.08, 0.06, 0.14, alpha * 0.74)
-		var ring_col := Color(0.84, 0.92, 1.0, alpha * 0.84)
-		draw_arc(local_pos, ring_radius, 0.0, TAU, 32, ring_ink, 3.6, true)
-		draw_arc(local_pos, ring_radius, 0.0, TAU, 32, ring_col, 1.8, true)
+		# 1. 克制银白色月相涟漪
+		var ring_radius := lerpf(10.0, 48.0 if is_crit else 36.0, progress)
+		var ring_ink := Color(0.08, 0.06, 0.14, alpha * 0.48)
+		var ring_col := Color(0.82, 0.90, 0.98, alpha * 0.62)
+		draw_arc(local_pos, ring_radius, 0.0, TAU, 32, ring_ink, 2.4, true)
+		draw_arc(local_pos, ring_radius, 0.0, TAU, 32, ring_col, 1.4, true)
 
-		# 2. 暴击时绘制高辨识度双环月相法阵 + 4向银白十字星芒粒子
+		# 2. 暴击时绘制纤细双环月相 + 4向银白星芒（不糊中心）
 		if is_crit:
 			var inner_r := ring_radius * 0.68
-			draw_arc(local_pos, inner_r, progress * 2.5, progress * 2.5 + PI * 1.25, 20, ring_col, 1.6, true)
-			var glint_dist := lerpf(5.0, 32.0, progress)
-			var spike_len := lerpf(14.0, 6.0, progress)
-			var spike_half_w := lerpf(3.4, 1.2, progress)
-			var glint_col := Color(0.95, 0.98, 1.0, alpha * 0.92)
+			draw_arc(local_pos, inner_r, progress * 2.5, progress * 2.5 + PI * 1.15, 20, ring_col, 1.2, true)
+			var glint_dist := lerpf(6.0, 28.0, progress)
+			var spike_len := lerpf(11.0, 4.5, progress)
+			var spike_half_w := lerpf(2.4, 0.9, progress)
+			var glint_col := Color(0.92, 0.96, 1.0, alpha * 0.76)
 			if _diamond_scratch.size() != 4:
 				_diamond_scratch.resize(4)
 			for d: Vector2 in _GLINT_DIRS:
