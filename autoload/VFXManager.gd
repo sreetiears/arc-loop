@@ -311,14 +311,15 @@ func spawn_shard(
 	shape_kind: int = VfxShardNode.Shape.POLYGON_SHARD,
 	damping: float = 6.0,
 	ang_vel: float = 0.0,
-	z_layer: int = 8
+	z_layer: int = 8,
+	bounce_vz: float = 0.0
 ) -> void:
 	var world := _ensure_world_layer()
 	if world == null:
 		return
 	var shard := _acquire_shard(world)
 	if shard != null:
-		shard.setup(shape_kind, world_pos, vel, size, color, duration, damping, ang_vel, z_layer)
+		shard.setup(shape_kind, world_pos, vel, size, color, duration, damping, ang_vel, z_layer, bounce_vz)
 
 
 func spawn_fractal_arc(
@@ -422,12 +423,23 @@ func spawn_scorch_decal(
 	tint: Color = Color(0.10, 0.09, 0.12, 0.72),
 	duration: float = 4.5
 ) -> void:
+	spawn_elemental_decal(world_pos, VfxDecalNode.Kind.SCORCH, radius, tint, duration, -7)
+
+
+func spawn_elemental_decal(
+	world_pos: Vector2,
+	decal_kind: int,
+	radius: float = 36.0,
+	tint: Color = Color(0.10, 0.09, 0.12, 0.72),
+	duration: float = 4.2,
+	z_layer: int = -7
+) -> void:
 	var world := _ensure_world_layer()
 	if world == null:
 		return
 	var decal := _acquire_decal(world)
 	if decal != null:
-		decal.setup(VfxDecalNode.Kind.SCORCH, world_pos, radius, tint, duration, -7)
+		decal.setup(decal_kind, world_pos, radius, tint, duration, z_layer)
 
 
 func spawn_screen_vignette_pulse(duration: float = 0.08, intensity: float = 0.22) -> void:
