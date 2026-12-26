@@ -57,5 +57,7 @@ signal cinematic_closeup_started(world_pos: Vector2, zoom_mult: float, time_scal
 # Release Polish 新增信号与瞬态标记契约
 signal shock_overcapped(world_pos: Vector2, enemy_node: Node)
 signal phase_overload_triggered(world_pos: Vector2, dir: Vector2)
+signal keybinds_changed
+signal screen_shake_scale_changed(scale: float)
 
 var _next_damage_is_max_shock: bool = false

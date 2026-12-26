@@ -7,6 +7,7 @@ const RESULT_SCENE_PATH: String = "res://scenes/main/ResultScreen.tscn"
 const SANDBOX_SCENE_PATH: String = "res://scenes/main/Stage1Arena.tscn"
 const TUTORIAL_SCENE_PATH: String = "res://scenes/main/TutorialLevel.tscn"
 const SETTINGS_PATH: String = "user://settings.cfg"
+const KeybindConfigScript := preload("res://autoload/KeybindConfig.gd")
 const CURTAIN_COLOR_NORMAL: Color = Color(0.035, 0.030, 0.040, 1.0)
 const CURTAIN_COLOR_VICTORY: Color = Color(0.84, 0.67, 0.38, 0.85)
 const CURTAIN_COLOR_DEFEAT: Color = Color(0.64, 0.14, 0.16, 0.85)
@@ -102,6 +103,7 @@ var acquired_upgrade_list: Array[UpgradeData] = []
 var run_player_hp: float = -1.0
 var suppress_next_room_heal: bool = false
 var rope_hold_mode: bool = true
+var screen_shake_scale: float = 1.0
 
 var _hitstop_token: int = 0
 var _slowmo_active: bool = false
@@ -134,8 +136,8 @@ var _transition_tween: Tween = null
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
-	_load_user_settings()
 	_register_input_actions()
+	_load_user_settings()
 	_ensure_transition_curtain()
 	EventBus.hitstop_requested.connect(_on_hitstop_requested)
 	EventBus.impact_hitstop_requested.connect(_on_impact_hitstop_requested)
@@ -816,19 +818,70 @@ func _on_cinematic_closeup_requested(
 	EventBus.cinematic_closeup_started.emit(world_pos, clamped_zoom, clamped_scale, clamped_dur, clamped_prio, accent_color, label)
 
 
-func _load_user_settings() -> void:
-	if DisplayServer.get_name() == "headless":
+func _load_user_settings(path: String = SETTINGS_PATH, force_in_headless: bool = false) -> void:
+	if DisplayServer.get_name() == "headless" and not force_in_headless:
 		return
 	var cfg := ConfigFile.new()
-	if cfg.load(SETTINGS_PATH) == OK:
+	if cfg.load(path) == OK:
 		rope_hold_mode = bool(cfg.get_value("controls", "rope_hold_mode", true))
+		screen_shake_scale = clampf(float(cfg.get_value("gameplay", "screen_shake_scale", 1.0)), 0.0, 1.5)
+		KeybindConfigScript.load_from_config(cfg)
+
+
+func save_user_settings(path: String = SETTINGS_PATH, force_in_headless: bool = false) -> void:
+	if DisplayServer.get_name() == "headless" and not force_in_headless:
+		return
+	var cfg := ConfigFile.new()
+	cfg.load(path)
+	cfg.set_value("controls", "rope_hold_mode", rope_hold_mode)
+	cfg.set_value("gameplay", "screen_shake_scale", screen_shake_scale)
+	KeybindConfigScript.save_to_config(cfg)
+	cfg.save(path)
 
 
 func set_rope_hold_mode(hold: bool) -> void:
 	rope_hold_mode = hold
-	if DisplayServer.get_name() == "headless":
+	save_user_settings()
+
+
+func set_screen_shake_scale(scale_val: float) -> void:
+	var clamped := clampf(scale_val, 0.0, 1.5)
+	if is_equal_approx(screen_shake_scale, clamped):
 		return
-	var cfg := ConfigFile.new()
-	cfg.load(SETTINGS_PATH)
-	cfg.set_value("controls", "rope_hold_mode", hold)
-	cfg.save(SETTINGS_PATH)
+	screen_shake_scale = clamped
+	save_user_settings()
+	EventBus.screen_shake_scale_changed.emit(screen_shake_scale)
+
+
+func rebind_action_slot(action_name: String, slot_idx: int, raw_event: InputEvent) -> Dictionary:
+	var res := KeybindConfigScript.rebind_action_slot(action_name, slot_idx, raw_event)
+	if bool(res.get("ok", false)) and bool(res.get("changed", false)):
+		save_user_settings()
+		EventBus.keybinds_changed.emit()
+	return res
+
+
+func clear_action_secondary_slot(action_name: String) -> Dictionary:
+	var res := KeybindConfigScript.clear_secondary_slot(action_name)
+	if bool(res.get("ok", false)) and bool(res.get("changed", false)):
+		save_user_settings()
+		EventBus.keybinds_changed.emit()
+	return res
+
+
+func reset_keybinds_to_defaults() -> void:
+	KeybindConfigScript.reset_all_to_defaults()
+	save_user_settings()
+	EventBus.keybinds_changed.emit()
+
+
+func get_action_key_label(action_name: String, compact: bool = true) -> String:
+	return KeybindConfigScript.get_action_primary_label(action_name, compact)
+
+
+func get_action_keys_joined(action_name: String, compact: bool = true, max_count: int = 2) -> String:
+	return KeybindConfigScript.get_action_display_joined(action_name, compact, max_count)
+
+
+func get_movement_key_label() -> String:
+	return KeybindConfigScript.get_movement_compact_label()
