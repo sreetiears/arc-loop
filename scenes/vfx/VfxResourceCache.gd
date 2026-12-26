@@ -4,6 +4,7 @@ extends RefCounted
 var _cached_noise_tex_a: NoiseTexture2D = null
 var _cached_noise_tex_b: NoiseTexture2D = null
 var _cached_hazard_zone_shader: Shader = null
+var _cached_lightning_zone_shader: Shader = null
 var _cached_impact_post_fx_shader: Shader = null
 var _cached_radial_glow_tex: ImageTexture = null
 var _cached_additive_material: CanvasItemMaterial = null
@@ -13,6 +14,7 @@ func prewarm() -> void:
 	get_shared_noise_texture(0)
 	get_shared_noise_texture(1)
 	get_hazard_zone_shader()
+	get_lightning_zone_shader()
 	get_impact_post_fx_shader()
 	get_radial_glow_texture()
 	get_additive_material()
@@ -71,6 +73,14 @@ func get_hazard_zone_shader() -> Shader:
 		if ResourceLoader.exists(path):
 			_cached_hazard_zone_shader = ResourceLoader.load(path) as Shader
 	return _cached_hazard_zone_shader
+
+
+func get_lightning_zone_shader() -> Shader:
+	if _cached_lightning_zone_shader == null:
+		var path := "res://shaders/lightning_zone.gdshader"
+		if ResourceLoader.exists(path):
+			_cached_lightning_zone_shader = ResourceLoader.load(path) as Shader
+	return _cached_lightning_zone_shader
 
 
 func get_impact_post_fx_shader() -> Shader:

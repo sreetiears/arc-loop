@@ -29,13 +29,17 @@ var _ember_duration: float = 2.5
 var _ember_tick_timer: float = 0.0
 var _ember_tick_interval: float = 0.5
 var _ember_arc_timer: float = 0.0
-var _accent_color: Color = Color(0.38, 0.72, 1.0, 1.0)
+var _accent_color: Color = Color(0.68, 0.36, 0.98, 1.0)
+var _core_gold_color: Color = Color(1.0, 0.92, 0.56, 1.0)
+var _strike_flash_timer: float = 0.0
 
-# 每条闪电表现记录：{ "points": PackedVector2Array, "branches": Array[PackedVector2Array], "impact": Vector2, "ttl": float, "max_ttl": float }
+# 每条闪电表现记录：{ "points": PackedVector2Array, "branches": Array[PackedVector2Array], "claws": Array[PackedVector2Array], "sky_rift": PackedVector2Array, "impact": Vector2, "ttl": float, "max_ttl": float, "is_finisher": bool }
 var _active_bolts: Array[Dictionary] = []
 # 余烬电网跳跃电弧：{ "points": PackedVector2Array, "ttl": float, "max_ttl": float }
 var _ember_arcs: Array[Dictionary] = []
 var _poly_node: Polygon2D
+var _poly_mat: ShaderMaterial
+var _border_ink_line: Line2D
 var _border_line: Line2D
 var _grade_label: Label
 var _cached_vfx_manager: Node
@@ -73,11 +77,14 @@ func setup(
 
 	match _grade:
 		"PERFECT":
-			_accent_color = Color(0.86, 0.66, 0.96, 1.0)
+			_accent_color = Color(0.84, 0.44, 1.0, 1.0)
+			_core_gold_color = Color(1.0, 0.90, 0.44, 1.0)
 		"GREAT":
-			_accent_color = Color(0.36, 0.88, 1.0, 1.0)
+			_accent_color = Color(0.72, 0.38, 1.0, 1.0)
+			_core_gold_color = Color(1.0, 0.94, 0.64, 1.0)
 		_:
-			_accent_color = Color(0.42, 0.68, 0.88, 1.0)
+			_accent_color = Color(0.56, 0.42, 0.96, 1.0)
+			_core_gold_color = Color(0.92, 0.88, 1.0, 1.0)
 
 
 func configure_closure_fx(
@@ -110,13 +117,38 @@ func _exit_tree() -> void:
 func _build_visuals() -> void:
 	_poly_node = Polygon2D.new()
 	_poly_node.polygon = _polygon
-	_poly_node.color = Color(minf(_accent_color.r, 1.0) * 0.35, minf(_accent_color.g, 1.0) * 0.35, minf(_accent_color.b, 1.0) * 0.42, 0.11)
+	var vfx := _get_vfx_manager()
+	var zone_shader: Shader = null
+	if vfx != null and vfx.has_method("get_lightning_zone_shader"):
+		zone_shader = vfx.call("get_lightning_zone_shader") as Shader
+	if zone_shader != null:
+		_poly_mat = ShaderMaterial.new()
+		_poly_mat.shader = zone_shader
+		var tier_val := 2.0 if _grade == "PERFECT" else (1.0 if _grade == "GREAT" else 0.0)
+		_poly_mat.set_shader_parameter("base_color", _accent_color)
+		_poly_mat.set_shader_parameter("accent_color", _core_gold_color)
+		_poly_mat.set_shader_parameter("grade_tier", tier_val)
+		_poly_mat.set_shader_parameter("flash_boost", 1.0)
+		_poly_mat.set_shader_parameter("ember_mode", 0.0)
+		_poly_node.material = _poly_mat
+		_poly_node.color = Color(1.0, 1.0, 1.0, 1.0)
+	else:
+		_poly_node.color = Color(minf(_accent_color.r, 1.0) * 0.42, minf(_accent_color.g, 1.0) * 0.35, minf(_accent_color.b, 1.0) * 0.48, 0.14)
 	add_child(_poly_node)
+
+	_border_ink_line = Line2D.new()
+	_border_ink_line.closed = true
+	_border_ink_line.width = 5.4 if _grade == "PERFECT" else (4.6 if _grade == "GREAT" else 4.0)
+	_border_ink_line.joint_mode = Line2D.LINE_JOINT_ROUND
+	_border_ink_line.default_color = Color(0.07, 0.06, 0.09, 0.85)
+	_border_ink_line.points = _polygon
+	add_child(_border_ink_line)
 
 	_border_line = Line2D.new()
 	_border_line.closed = true
-	_border_line.width = 2.6 if _grade == "PERFECT" else 2.0
-	_border_line.default_color = _accent_color
+	_border_line.width = 3.0 if _grade == "PERFECT" else (2.4 if _grade == "GREAT" else 2.0)
+	_border_line.joint_mode = Line2D.LINE_JOINT_ROUND
+	_border_line.default_color = _accent_color.lerp(_core_gold_color, 0.35 if _grade == "PERFECT" else 0.12)
 	_border_line.points = _polygon
 	add_child(_border_line)
 
@@ -125,9 +157,10 @@ func _build_visuals() -> void:
 	_grade_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_grade_label.position = _centroid + Vector2(-110.0, -16.0)
 	_grade_label.size = Vector2(220.0, 28.0)
-	_grade_label.add_theme_font_size_override("font_size", 17 if _grade == "PERFECT" else 14)
-	_grade_label.add_theme_color_override("font_color", Color(minf(_accent_color.r, 1.0), minf(_accent_color.g, 1.0), minf(_accent_color.b, 1.0), 0.95))
-	_grade_label.add_theme_color_override("font_outline_color", Color(0.03, 0.03, 0.08, 1.0))
+	_grade_label.add_theme_font_size_override("font_size", 18 if _grade == "PERFECT" else 14)
+	var lbl_col := _core_gold_color if _grade == "PERFECT" else _accent_color.lerp(Color.WHITE, 0.25)
+	_grade_label.add_theme_color_override("font_color", Color(lbl_col.r, lbl_col.g, lbl_col.b, 0.96))
+	_grade_label.add_theme_color_override("font_outline_color", Color(0.04, 0.03, 0.07, 1.0))
 	_grade_label.add_theme_constant_override("outline_size", 4)
 	add_child(_grade_label)
 
@@ -150,6 +183,13 @@ func _process(delta: float) -> void:
 	if arcs_changed:
 		_sync_vfx_fractal_budget()
 
+	if _strike_flash_timer > 0.0:
+		_strike_flash_timer = maxf(0.0, _strike_flash_timer - delta)
+	if _poly_mat != null:
+		var flash_val := maxf(clampf(_strike_flash_timer / 0.14, 0.0, 1.0), clampf(1.0 - (_elapsed / 0.14), 0.0, 1.0) if not _ember_phase else 0.0)
+		_poly_mat.set_shader_parameter("flash_boost", flash_val)
+		_poly_mat.set_shader_parameter("ember_mode", 1.0 if _ember_phase else 0.0)
+
 	if not _ember_phase:
 		_elapsed += delta
 		_strike_timer += delta
@@ -168,7 +208,9 @@ func _process(delta: float) -> void:
 		var snap_boost := clampf(1.0 - (_elapsed / 0.12), 0.0, 1.0) * 0.85
 		if _poly_node:
 			var base_a := maxf(0.35, remain_ratio) if has_ember else remain_ratio
-			_poly_node.modulate.a = minf(1.85, base_a + snap_boost)
+			_poly_node.modulate.a = clampf(base_a + snap_boost * 0.45, 0.0, 1.0)
+		if _border_ink_line:
+			_border_ink_line.modulate.a = maxf(0.45, remain_ratio) if has_ember else remain_ratio
 		if _border_line:
 			_border_line.modulate.a = maxf(0.45, remain_ratio) if has_ember else remain_ratio
 		if _grade_label:
@@ -198,7 +240,9 @@ func _process(delta: float) -> void:
 
 		var ember_ratio := clampf(_ember_remaining / maxf(0.01, _ember_duration), 0.0, 1.0)
 		if _poly_node:
-			_poly_node.modulate.a = 0.35 * ember_ratio
+			_poly_node.modulate.a = 0.42 * ember_ratio
+		if _border_ink_line:
+			_border_ink_line.modulate.a = 0.55 * ember_ratio
 		if _border_line:
 			_border_line.modulate.a = 0.55 * ember_ratio
 		if _grade_label:
@@ -477,14 +521,37 @@ func _is_point_covered_by_loop(point: Vector2, edge_tolerance: float) -> bool:
 
 
 func _spawn_bolt_visual(target_pos: Vector2, is_finisher: bool = false) -> void:
-	var start_pos := target_pos + Vector2(randf_range(-55.0, 55.0), -340.0)
-	var bolt_pts := _generate_fractal_bolt(start_pos, target_pos, 4, 28.0)
+	_strike_flash_timer = 0.14 if (_grade == "PERFECT" or is_finisher) else 0.09
+	var start_pos := target_pos + Vector2(randf_range(-52.0, 52.0), -350.0)
+	var bolt_pts := _generate_fractal_bolt(start_pos, target_pos, 4, 30.0)
 	var branches: Array[PackedVector2Array] = []
+	var ground_claws: Array[PackedVector2Array] = []
 
-	var bolt_ttl := 0.28 if is_finisher else 0.20
+	# 天顶雷云撕裂裂隙短锯齿
+	var rift_half := 42.0 if (_grade == "PERFECT" or is_finisher) else (30.0 if _grade == "GREAT" else 20.0)
+	var sky_rift := _generate_fractal_bolt(
+		start_pos + Vector2(-rift_half, randf_range(-6.0, 6.0)),
+		start_pos + Vector2(rift_half, randf_range(-6.0, 6.0)),
+		2,
+		7.0
+	)
+
+	# 落点地面辐射电爪（不占额外对象池，直接作为主雷落点足迹绘制）
+	var claw_count := 4 if (_grade == "PERFECT" or is_finisher) else (3 if _grade == "GREAT" else 2)
+	var claw_len_max := 48.0 if (_grade == "PERFECT" or is_finisher) else (36.0 if _grade == "GREAT" else 24.0)
+	var base_claw_ang := randf_range(0.0, TAU)
+	for c_idx in range(claw_count):
+		var c_ang := base_claw_ang + (TAU / float(claw_count)) * float(c_idx) + randf_range(-0.28, 0.28)
+		var c_dir := Vector2.from_angle(c_ang)
+		var c_end := target_pos + Vector2(c_dir.x * claw_len_max, c_dir.y * claw_len_max * 0.62)
+		ground_claws.append(_generate_fractal_bolt(target_pos, c_end, 2, 7.5))
+
+	var bolt_ttl := 0.30 if is_finisher else (0.24 if _grade == "PERFECT" else 0.21)
 	var bolt_entry := {
 		"points": bolt_pts,
 		"branches": branches,
+		"claws": ground_claws,
+		"sky_rift": sky_rift,
 		"impact": target_pos,
 		"ttl": bolt_ttl,
 		"max_ttl": bolt_ttl,
@@ -493,40 +560,46 @@ func _spawn_bolt_visual(target_pos: Vector2, is_finisher: bool = false) -> void:
 	# 主落雷始终优先且不占用分支/跳跃电丝预算；仅分支叉电计入全局 <= 24 预算
 	_active_bolts.append(bolt_entry)
 
-	var desired_branches := 2 if _grade == "PERFECT" else (randi_range(1, 2) if _grade == "GREAT" else 1)
+	var desired_branches := 3 if (_grade == "PERFECT" or is_finisher) else (2 if _grade == "GREAT" else 1)
 	var pt_count := bolt_pts.size()
 	if pt_count >= 8:
 		var first_side := -1.0 if randf() < 0.5 else 1.0
 		for b_idx in range(desired_branches):
 			if not _can_spawn_fractal_arc():
 				break
-			var min_v := 4 if b_idx == 0 else clampi(pt_count / 2, 4, pt_count - 4)
-			var max_v := clampi(pt_count / 2 + 1, min_v, pt_count - 3) if b_idx == 0 else pt_count - 3
+			var min_v := 3 if b_idx == 0 else clampi(pt_count / 2 - 1, 3, pt_count - 4)
+			var max_v := clampi(pt_count / 2 + 2, min_v, pt_count - 3) if b_idx == 0 else pt_count - 3
 			var split_idx := randi_range(min_v, max_v)
 			var branch_start := bolt_pts[split_idx]
-			var side := first_side if b_idx == 0 else -first_side
-			var branch_end := branch_start + Vector2(side * randf_range(42.0, 88.0), randf_range(55.0, 108.0))
-			branches.append(_generate_fractal_bolt(branch_start, branch_end, 3, 14.0))
+			var side := first_side if (b_idx % 2 == 0) else -first_side
+			var branch_end := branch_start + Vector2(side * randf_range(46.0, 96.0), randf_range(55.0, 118.0))
+			branches.append(_generate_fractal_bolt(branch_start, branch_end, 3, 15.0))
 			_sync_vfx_fractal_budget()
 
-	# 落点地面反馈：扁平透视椭圆冲击环 + 4 向微星芒 + 4.5s 焦痕贴花
+	# 落点地面反馈：扁平透视椭圆冲击环 + 4 向微星芒 + 4.5s 焦痕贴花 + 雷火花碎屑
 	var vfx := _get_vfx_manager()
 	if vfx != null:
-		var end_r := 52.0 if _grade == "PERFECT" else (42.0 if _grade == "GREAT" else 34.0)
-		var ring_end_r := end_r * (1.45 if is_finisher else 1.0)
+		var end_r := 60.0 if _grade == "PERFECT" else (46.0 if _grade == "GREAT" else 34.0)
+		var ring_end_r := end_r * (1.42 if is_finisher else 1.0)
 		if vfx.has_method("spawn_burst_ring"):
 			vfx.call("spawn_burst_ring", target_pos, 10.0, ring_end_r, _accent_color, 0.28, 0.55, 7, true)
 			if is_finisher:
-				vfx.call("spawn_burst_ring", target_pos, 14.0, ring_end_r * 1.15, Color(0.98, 0.84, 0.36, 0.94), 0.36, 0.55, 7, false)
+				vfx.call("spawn_burst_ring", target_pos, 14.0, ring_end_r * 1.18, Color(1.0, 0.88, 0.40, 0.96), 0.36, 0.55, 7, false)
 			elif _grade == "GREAT":
-				vfx.call("spawn_burst_ring", target_pos, 14.0, end_r * 1.32, Color(0.56, 0.94, 1.0, 0.90), 0.34, 0.55, 7, false)
+				vfx.call("spawn_burst_ring", target_pos, 14.0, end_r * 1.32, _core_gold_color, 0.34, 0.55, 7, false)
 			elif _grade == "PERFECT":
-				vfx.call("spawn_burst_ring", target_pos, 14.0, end_r * 1.30, Color(0.98, 0.86, 0.44, 0.90), 0.34, 0.55, 7, false)
+				vfx.call("spawn_burst_ring", target_pos, 16.0, end_r * 1.36, Color(1.0, 0.88, 0.44, 0.94), 0.36, 0.55, 7, false)
 		if vfx.has_method("spawn_scorch_decal"):
-			var scorch_r := 38.0 if _grade == "PERFECT" else (32.0 if _grade == "GREAT" else 26.0)
+			var scorch_r := 42.0 if _grade == "PERFECT" else (34.0 if _grade == "GREAT" else 26.0)
 			if is_finisher:
-				scorch_r *= 1.2
-			vfx.call("spawn_scorch_decal", target_pos, scorch_r, Color(0.10, 0.09, 0.12, 0.72), 4.5)
+				scorch_r *= 1.22
+			vfx.call("spawn_scorch_decal", target_pos, scorch_r, Color(0.10, 0.08, 0.14, 0.76), 4.5)
+		if vfx.has_method("spawn_shard"):
+			var spark_n := 5 if (_grade == "PERFECT" or is_finisher) else (3 if _grade == "GREAT" else 2)
+			for s_i in range(spark_n):
+				var s_ang := (TAU / float(spark_n)) * float(s_i) + randf_range(-0.35, 0.35)
+				var s_col := _core_gold_color if (s_i % 2 == 0) else _accent_color
+				vfx.call("spawn_shard", target_pos, Vector2.from_angle(s_ang) * randf_range(130.0, 240.0), randf_range(3.8, 5.8), s_col, randf_range(0.20, 0.30), 1, 6.2, 0.0, 8)
 
 
 func _spawn_ember_arcs() -> void:
@@ -687,7 +760,7 @@ func _draw() -> void:
 			draw_circle(p_local, 4.8, ink_beam)
 			draw_circle(p_local, 3.2, elem_col)
 
-	# 1. 多边形边界分级演出（GREAT 走马灯电流 / PERFECT 符文脉冲节点）
+	# 1. 多边形边界分级演出（GREAT 走马灯紫金电流 / PERFECT 黄金符文脉冲节点）
 	var perim_alpha := (
 		clampf(_ember_remaining / maxf(0.01, _ember_duration), 0.0, 1.0) * 0.65
 		if _ember_phase
@@ -695,53 +768,99 @@ func _draw() -> void:
 	)
 	if perim_alpha > 0.02 and _polygon.size() >= 3:
 		if _grade == "GREAT":
-			_draw_perimeter_marquee(Color(0.60, 0.96, 1.0, 0.85 * perim_alpha), 2.4, 210.0, 5)
+			_draw_perimeter_marquee(Color(1.0, 0.92, 0.56, 0.88 * perim_alpha), 2.8, 225.0, 5)
 		elif _grade == "PERFECT":
-			_draw_perimeter_marquee(Color(0.98, 0.84, 0.46, 0.72 * perim_alpha), 2.2, 240.0, 6)
+			_draw_perimeter_marquee(Color(1.0, 0.88, 0.42, 0.90 * perim_alpha), 3.0, 260.0, 6)
 			_draw_perimeter_rune_nodes(perim_alpha)
 
-	# 2. 主雷柱与分支叉电（OK / GREAT / PERFECT 三档差异化 + 压轴收束重雷）
+	# 2. 锥形多层天雷柱 + 天顶裂隙 + 落地高反差瞬闪 + 地面辐射电爪（OK / GREAT / PERFECT 明显分级）
 	for bolt in _active_bolts:
 		var pts: PackedVector2Array = bolt["points"]
 		var branches: Array = bolt.get("branches", [])
-		var alpha := clampf(float(bolt["ttl"]) / maxf(0.01, float(bolt["max_ttl"])), 0.0, 1.0)
+		var claws: Array = bolt.get("claws", [])
+		var sky_rift: PackedVector2Array = bolt.get("sky_rift", PackedVector2Array())
+		var impact: Vector2 = bolt["impact"]
+		var max_ttl := maxf(0.01, float(bolt["max_ttl"]))
+		var ttl := float(bolt["ttl"])
+		var life_elapsed := max_ttl - ttl
+		var alpha := clampf(ttl / max_ttl, 0.0, 1.0)
 		var is_finisher := bool(bolt.get("is_finisher", false))
 
+		var ink_col := Color(0.07, 0.06, 0.09, alpha * 0.88)
+		var sheath_col: Color
+		var mid_col: Color
+		var core_col := Color(1.0, 0.99, 0.92, alpha)
+		var base_w := 3.0
 		if is_finisher:
-			draw_polyline(pts, Color(0.56, 0.36, 0.94, alpha * 0.42), 7.6, true)
-			draw_polyline(pts, Color(0.98, 0.84, 0.36, alpha * 0.95), 4.0, true)
-			draw_polyline(pts, Color(0.99, 0.99, 1.0, alpha), 2.2, true)
-			var b_col := Color(0.98, 0.84, 0.44, alpha * 0.70)
-			for br in branches:
-				draw_polyline(br as PackedVector2Array, b_col, 1.5, true)
+			sheath_col = Color(0.68, 0.28, 1.0, alpha * 0.68)
+			mid_col = Color(1.0, 0.86, 0.34, alpha * 0.98)
+			base_w = 5.4
 		elif _grade == "PERFECT":
-			draw_polyline(pts, Color(0.56, 0.38, 0.96, alpha * 0.35), 5.0, true)
-			draw_polyline(pts, Color(1.0, 0.86, 0.42, alpha * 0.90), 2.6, true)
-			draw_polyline(pts, Color(0.98, 0.98, 1.0, alpha), 1.4, true)
-			var b_col := Color(0.88, 0.72, 1.0, alpha * 0.55)
-			for br in branches:
-				draw_polyline(br as PackedVector2Array, b_col, 1.1, true)
+			sheath_col = Color(0.74, 0.32, 1.0, alpha * 0.64)
+			mid_col = Color(1.0, 0.88, 0.42, alpha * 0.96)
+			base_w = 4.6
 		elif _grade == "GREAT":
-			draw_polyline(pts, Color(0.28, 0.86, 1.0, alpha * 0.32), 4.2, true)
-			draw_polyline(pts, Color(0.92, 0.99, 1.0, alpha), 2.2, true)
-			var b_col := Color(0.46, 0.92, 1.0, alpha * 0.55)
-			for br in branches:
-				draw_polyline(br as PackedVector2Array, b_col, 1.1, true)
+			sheath_col = Color(0.68, 0.34, 1.0, alpha * 0.56)
+			mid_col = Color(0.96, 0.86, 1.0, alpha * 0.94)
+			base_w = 3.8
 		else:
-			draw_polyline(pts, Color(0.38, 0.68, 0.94, alpha * 0.28), 3.8, true)
-			draw_polyline(pts, Color(0.90, 0.96, 1.0, alpha), 2.0, true)
-			var b_col := Color(0.48, 0.76, 0.96, alpha * 0.55)
-			for br in branches:
-				draw_polyline(br as PackedVector2Array, b_col, 1.1, true)
+			sheath_col = Color(0.54, 0.40, 0.96, alpha * 0.48)
+			mid_col = Color(0.84, 0.78, 1.0, alpha * 0.92)
+			base_w = 3.0
+
+		# 2a. 天顶雷云裂隙斜闪
+		if sky_rift.size() >= 2:
+			draw_polyline(sky_rift, ink_col, base_w + 2.4, true)
+			draw_polyline(sky_rift, sheath_col, base_w * 0.95, true)
+			draw_polyline(sky_rift, core_col, maxf(1.2, base_w * 0.36), true)
+
+		# 2b. 锥形主雷柱（上方粗壮，向落点略微收束增强穿刺力量感）
+		var seg_n := pts.size() - 1
+		if seg_n >= 1:
+			for s_i in range(seg_n):
+				var frac := float(s_i) / float(seg_n)
+				var taper := lerpf(1.38, 0.78, frac)
+				var w_s := base_w * taper
+				var pa := pts[s_i]
+				var pb := pts[s_i + 1]
+				draw_line(pa, pb, ink_col, w_s + 3.4, true)
+				draw_line(pa, pb, sheath_col, w_s + 1.8, true)
+				draw_line(pa, pb, mid_col, w_s * 0.72, true)
+				draw_line(pa, pb, core_col, maxf(1.1, w_s * 0.36), true)
+
+		# 2c. 叉电分支（带深墨外轮廓 + 亮核）
+		var b_ink := Color(0.07, 0.06, 0.09, alpha * 0.70)
+		var b_col := Color(mid_col.r, mid_col.g, mid_col.b, alpha * 0.84)
+		for br in branches:
+			var br_pts := br as PackedVector2Array
+			draw_polyline(br_pts, b_ink, 3.0, true)
+			draw_polyline(br_pts, b_col, 1.5, true)
+
+		# 2d. 地面辐射电爪
+		var c_col := Color(sheath_col.r, sheath_col.g, sheath_col.b, alpha * 0.85).lerp(core_col, 0.45)
+		for claw in claws:
+			var c_pts := claw as PackedVector2Array
+			draw_polyline(c_pts, b_ink, 3.0, true)
+			draw_polyline(c_pts, c_col, 1.6, true)
+
+		# 2e. 落点前 0.05s 高反差初闪剪影星芒（街机动作感核心）
+		if life_elapsed < 0.055:
+			var ft := 1.0 - (life_elapsed / 0.055)
+			var flash_r := (26.0 if (_grade == "PERFECT" or is_finisher) else 18.0) * (0.65 + 0.45 * ft)
+			draw_circle(impact, flash_r + 2.4, Color(0.07, 0.06, 0.09, 0.92 * ft))
+			draw_circle(impact, flash_r, Color(mid_col.r, mid_col.g, mid_col.b, 0.95 * ft))
+			draw_circle(impact, flash_r * 0.56, Color(1.0, 0.99, 0.94, ft))
 
 	# 3. 余烬电网跳跃电弧（rope_ember_grid 专属）
 	for arc in _ember_arcs:
 		var pts: PackedVector2Array = arc["points"]
 		var alpha := clampf(float(arc["ttl"]) / maxf(0.01, float(arc["max_ttl"])), 0.0, 1.0)
-		var sheath_col := Color(0.72, 0.56, 0.98, alpha * 0.32) if _grade == "PERFECT" else Color(0.36, 0.86, 1.0, alpha * 0.32)
-		var core_col := Color(0.98, 0.86, 0.54, alpha * 0.85) if _grade == "PERFECT" else Color(0.78, 0.96, 1.0, alpha * 0.85)
-		draw_polyline(pts, sheath_col, 2.2, true)
-		draw_polyline(pts, core_col, 1.2, true)
+		var ink_e := Color(0.07, 0.06, 0.09, alpha * 0.78)
+		var sheath_col := Color(0.76, 0.36, 1.0, alpha * 0.82) if _grade == "PERFECT" else Color(0.68, 0.42, 0.98, alpha * 0.78)
+		var core_col := Color(1.0, 0.92, 0.54, alpha * 0.94)
+		draw_polyline(pts, ink_e, 3.6, true)
+		draw_polyline(pts, sheath_col, 2.0, true)
+		draw_polyline(pts, core_col, 1.0, true)
 
 
 func _rebuild_perimeter_cache() -> void:

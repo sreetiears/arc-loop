@@ -267,6 +267,10 @@ func get_hazard_zone_shader() -> Shader:
 	return _resource_cache.get_hazard_zone_shader()
 
 
+func get_lightning_zone_shader() -> Shader:
+	return _resource_cache.get_lightning_zone_shader()
+
+
 func get_impact_post_fx_shader() -> Shader:
 	return _resource_cache.get_impact_post_fx_shader()
 
