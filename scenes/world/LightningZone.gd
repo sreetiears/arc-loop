@@ -362,17 +362,17 @@ func _execute_strike() -> void:
 		if vfx != null and vfx.has_method("spawn_screen_vignette_pulse"):
 			vfx.call("spawn_screen_vignette_pulse", 0.08, 0.24 if is_final_heavy else 0.20)
 
-	var shake_power := 3.0
-	var shake_dur := 0.14
+	var shake_power := 2.2
+	var shake_dur := 0.12
 	if is_final_heavy:
-		shake_power = 10.5 if _grade == "PERFECT" else 7.0
-		shake_dur = 0.20
-	elif _strikes_executed == 1:
-		shake_power = 8.5 if _grade == "PERFECT" else (5.0 if _grade == "GREAT" else 3.0)
+		shake_power = 6.8 if _grade == "PERFECT" else 4.8
 		shake_dur = 0.16
+	elif _strikes_executed == 1:
+		shake_power = 5.0 if _grade == "PERFECT" else (3.4 if _grade == "GREAT" else 2.2)
+		shake_dur = 0.13
 	else:
-		shake_power = 3.2 if _grade == "PERFECT" else 2.2
-		shake_dur = 0.10
+		shake_power = 2.0 if _grade == "PERFECT" else 1.4
+		shake_dur = 0.09
 	EventBus.camera_shake_requested.emit(shake_power, shake_dur)
 
 

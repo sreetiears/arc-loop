@@ -3,10 +3,14 @@ extends RefCounted
 ## 统一相机演出导演：非缩放定向震屏、冲击后坐力弹簧、微缩放推镜与三段式爆发特写拉近（带安全视野与边界钳制）。
 
 const VIEWPORT_BASE_SIZE: Vector2 = Vector2(1280.0, 720.0)
-const RECOIL_STIFFNESS: float = 380.0
-const RECOIL_DAMPING: float = 26.0
-const ZOOM_PUNCH_STIFFNESS: float = 320.0
-const ZOOM_PUNCH_DAMPING: float = 24.0
+const RECOIL_STIFFNESS: float = 420.0
+const RECOIL_DAMPING: float = 30.0
+const ZOOM_PUNCH_STIFFNESS: float = 340.0
+const ZOOM_PUNCH_DAMPING: float = 26.0
+const SHAKE_GLOBAL_SCALE: float = 0.42
+const MAX_SHAKE_AMP: float = 5.2
+const MAX_RECOIL_OFFSET: float = 5.5
+const MAX_TOTAL_OFFSET: float = 7.8
 
 var _camera: Camera2D = null
 var _base_zoom: Vector2 = Vector2.ONE
@@ -59,7 +63,8 @@ func set_arena_half_size(p_half_size: Vector2) -> void:
 
 
 func request_shake(intensity: float, duration: float, bias_dir: Vector2 = Vector2.ZERO) -> void:
-	_shake_intensity = maxf(_shake_intensity, maxf(0.0, intensity))
+	var scaled_amp := minf(MAX_SHAKE_AMP, maxf(0.0, intensity) * SHAKE_GLOBAL_SCALE)
+	_shake_intensity = maxf(_shake_intensity, scaled_amp)
 	_shake_timer = maxf(_shake_timer, maxf(0.0, duration))
 	_shake_duration = maxf(_shake_duration, maxf(0.01, duration))
 	if bias_dir.length_squared() > 0.01:
@@ -67,21 +72,21 @@ func request_shake(intensity: float, duration: float, bias_dir: Vector2 = Vector
 
 
 func on_impact_hitstop(world_pos: Vector2, tier: int, direction: Vector2 = Vector2.ZERO) -> void:
-	var recoil_dist := 3.5
-	var punch_add := 0.018
+	var recoil_dist := 1.6
+	var punch_add := 0.010
 	match tier:
 		0:
-			recoil_dist = 3.5
-			punch_add = 0.018
+			recoil_dist = 1.6
+			punch_add = 0.010
 		1:
-			recoil_dist = 6.5
-			punch_add = 0.036
+			recoil_dist = 2.6
+			punch_add = 0.018
 		2:
-			recoil_dist = 10.0
-			punch_add = 0.055
+			recoil_dist = 3.8
+			punch_add = 0.026
 		_:
-			recoil_dist = 13.5
-			punch_add = 0.075
+			recoil_dist = 5.0
+			punch_add = 0.036
 
 	var dir := direction.normalized() if direction.length_squared() > 0.01 else Vector2.ZERO
 	if dir == Vector2.ZERO and _camera != null and is_instance_valid(_camera):
@@ -91,17 +96,17 @@ func on_impact_hitstop(world_pos: Vector2, tier: int, direction: Vector2 = Vecto
 	if dir == Vector2.ZERO:
 		dir = Vector2.UP
 
-	# 沿冲击反方向瞬时位移 + 弹簧回弹
+	# 沿冲击反方向瞬时位移 + 弹簧回弹（受控舒适幅值）
 	_recoil_offset += dir * recoil_dist
-	if _recoil_offset.length_squared() > 18.0 * 18.0:
-		_recoil_offset = _recoil_offset.limit_length(18.0)
+	if _recoil_offset.length_squared() > MAX_RECOIL_OFFSET * MAX_RECOIL_OFFSET:
+		_recoil_offset = _recoil_offset.limit_length(MAX_RECOIL_OFFSET)
 	_recoil_vel = Vector2.ZERO
 
-	_zoom_punch = minf(0.11, maxf(_zoom_punch, punch_add))
+	_zoom_punch = minf(0.052, maxf(_zoom_punch, punch_add))
 	_zoom_punch_vel = 0.0
 
-	# 确保在卡肉第一帧即有清脆的定向微震
-	request_shake(recoil_dist * 0.95, 0.14 + float(clampi(tier, 0, 3)) * 0.04, dir)
+	# 确保在卡肉第一帧即有清脆但克制的定向微震
+	request_shake(recoil_dist * 1.15, 0.10 + float(clampi(tier, 0, 3)) * 0.022, dir)
 
 
 func on_cinematic_closeup(world_pos: Vector2, zoom_mult: float, duration: float) -> void:
@@ -132,7 +137,7 @@ func update(delta: float, player_pos: Vector2 = Vector2.ZERO, has_player: bool =
 		)
 		if _shake_bias_dir.length_squared() > 0.01:
 			var proj := shake_offset.dot(_shake_bias_dir)
-			shake_offset += _shake_bias_dir * proj * 0.35
+			shake_offset += _shake_bias_dir * proj * 0.18
 		if _shake_timer <= 0.0:
 			_shake_intensity = 0.0
 			_shake_duration = 0.0
@@ -197,8 +202,20 @@ func update(delta: float, player_pos: Vector2 = Vector2.ZERO, has_player: bool =
 		desired_pos = _follow_pos.lerp(focus, _closeup_weight)
 		desired_pos = _clamp_camera_center(desired_pos, eff_zoom)
 
+	var shake_user_scale := _get_user_shake_scale()
+	var total_offset := (shake_offset + _recoil_offset).limit_length(MAX_TOTAL_OFFSET) * shake_user_scale
 	_camera.position = desired_pos
-	_camera.offset = shake_offset + _recoil_offset
+	_camera.offset = total_offset
+
+
+func _get_user_shake_scale() -> float:
+	if _camera != null and is_instance_valid(_camera) and _camera.is_inside_tree():
+		var tree := _camera.get_tree()
+		if tree != null and tree.root != null:
+			var gm := tree.root.get_node_or_null("GameManager")
+			if gm != null and "screen_shake_scale" in gm:
+				return clampf(float(gm.get("screen_shake_scale")), 0.0, 1.5)
+	return 1.0
 
 
 func _clamp_camera_center(center: Vector2, zoom_vec: Vector2) -> Vector2:
