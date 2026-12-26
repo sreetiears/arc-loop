@@ -63,6 +63,7 @@ var _active_zaps: Array[Dictionary] = []
 # 判定点命中膨胀反馈：{ "pos": Vector2, "ttl": float, "max_ttl": float }
 var _node_hit_pulses: Array[Dictionary] = []
 
+var _ink_line: Line2D
 var _outer_line: Line2D
 var _core_line: Line2D
 var _rope_texture: ImageTexture
@@ -74,8 +75,12 @@ var _combat: RefCounted = null
 var _had_canvas_draw: bool = false
 var _last_conduit_shader_state: int = -1
 var _last_conduit_line_state: int = -1
+var _last_tension_sent: float = -1.0
 var _line_pts_scratch: PackedVector2Array = PackedVector2Array()
 var _zap_pts_scratch: PackedVector2Array = PackedVector2Array()
+var _braid_pts_scratch: PackedVector2Array = PackedVector2Array()
+var _diamond_scratch: PackedVector2Array = PackedVector2Array()
+var _diamond_loop_scratch: PackedVector2Array = PackedVector2Array()
 
 
 func _init() -> void:
@@ -224,7 +229,7 @@ func is_rope_active() -> bool:
 func activate_thunder_conduit(duration: float = 4.0) -> void:
 	_conduit_timer = maxf(_conduit_timer, duration)
 	if _outer_line != null:
-		_outer_line.default_color = Color(0.38, 0.78, 0.96, 0.24)
+		_outer_line.default_color = Color(0.32, 0.88, 0.82, 0.34)
 	_refresh_conduit_shader_params()
 	_emit_rope_debug()
 

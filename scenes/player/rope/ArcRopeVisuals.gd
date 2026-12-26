@@ -1,5 +1,10 @@
 extends RefCounted
-## 雷绳双层 Line2D/Shader 初始化、实时线点同步与电珠/电弧/闭合张力预览绘制。
+## 雷绳三层电浆 Line2D/Shader（深墨描边 + 电紫护套 + 白金高能内芯）、伴随编织电丝与高张力封口靶标绘制。
+
+const INK_COLOR: Color = Color(0.07, 0.06, 0.09, 1.0)
+const ELECTRO_VIOLET: Color = Color(0.68, 0.34, 0.98, 1.0)
+const ELECTRO_GOLD: Color = Color(1.00, 0.92, 0.56, 1.0)
+const CONDUIT_MINT: Color = Color(0.24, 0.94, 0.78, 1.0)
 
 
 static func setup_lines(rope: Node2D) -> void:
@@ -12,12 +17,23 @@ static func setup_lines(rope: Node2D) -> void:
 	if ResourceLoader.exists("res://shaders/arc_rope.gdshader"):
 		rope_shader = load("res://shaders/arc_rope.gdshader") as Shader
 
+	# 0. 深墨描边底层（在任何火域/冰域/石砖上都有超高对比度轮廓）
+	var ink_line := Line2D.new()
+	ink_line.width = 9.2
+	ink_line.joint_mode = Line2D.LINE_JOINT_ROUND
+	ink_line.begin_cap_mode = Line2D.LINE_CAP_ROUND
+	ink_line.end_cap_mode = Line2D.LINE_CAP_ROUND
+	ink_line.default_color = Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, 0.76)
+	rope.add_child(ink_line)
+	rope._ink_line = ink_line
+
+	# 1. 电光紫高压护套（单层 Alpha 严格 <= 0.35）
 	var outer_line := Line2D.new()
-	outer_line.width = 6.5
+	outer_line.width = 8.4
 	outer_line.joint_mode = Line2D.LINE_JOINT_ROUND
 	outer_line.begin_cap_mode = Line2D.LINE_CAP_ROUND
 	outer_line.end_cap_mode = Line2D.LINE_CAP_ROUND
-	outer_line.default_color = Color(0.28, 0.62, 0.92, 0.16)
+	outer_line.default_color = Color(0.68, 0.34, 0.98, 0.34)
 	outer_line.texture = rope_texture
 	outer_line.texture_mode = Line2D.LINE_TEXTURE_TILE
 	outer_line.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
@@ -25,21 +41,23 @@ static func setup_lines(rope: Node2D) -> void:
 		var outer_mat := ShaderMaterial.new()
 		outer_mat.shader = rope_shader
 		outer_mat.set_shader_parameter("is_core", 0.0)
-		outer_mat.set_shader_parameter("flow_speed", 3.8)
-		outer_mat.set_shader_parameter("pulse_freq", 0.14)
-		outer_mat.set_shader_parameter("jitter_amp", 0.10)
+		outer_mat.set_shader_parameter("flow_speed", 4.2)
+		outer_mat.set_shader_parameter("pulse_freq", 0.16)
+		outer_mat.set_shader_parameter("jitter_amp", 0.12)
 		outer_mat.set_shader_parameter("conduit_boost", 0.0)
+		outer_mat.set_shader_parameter("tension_level", 0.0)
 		outer_line.material = outer_mat
 		rope._outer_mat = outer_mat
 	rope.add_child(outer_line)
 	rope._outer_line = outer_line
 
+	# 2. 炽白金+电紫高能核心丝
 	var core_line := Line2D.new()
-	core_line.width = 2.5
+	core_line.width = 3.2
 	core_line.joint_mode = Line2D.LINE_JOINT_ROUND
 	core_line.begin_cap_mode = Line2D.LINE_CAP_ROUND
 	core_line.end_cap_mode = Line2D.LINE_CAP_ROUND
-	core_line.default_color = Color(0.55, 0.88, 1.0, 0.96)
+	core_line.default_color = Color(0.84, 0.64, 1.0, 0.98)
 	core_line.texture = rope_texture
 	core_line.texture_mode = Line2D.LINE_TEXTURE_TILE
 	core_line.texture_repeat = CanvasItem.TEXTURE_REPEAT_ENABLED
@@ -47,10 +65,11 @@ static func setup_lines(rope: Node2D) -> void:
 		var core_mat := ShaderMaterial.new()
 		core_mat.shader = rope_shader
 		core_mat.set_shader_parameter("is_core", 1.0)
-		core_mat.set_shader_parameter("flow_speed", 4.2)
-		core_mat.set_shader_parameter("pulse_freq", 0.14)
-		core_mat.set_shader_parameter("jitter_amp", 0.08)
+		core_mat.set_shader_parameter("flow_speed", 4.8)
+		core_mat.set_shader_parameter("pulse_freq", 0.16)
+		core_mat.set_shader_parameter("jitter_amp", 0.10)
 		core_mat.set_shader_parameter("conduit_boost", 0.0)
+		core_mat.set_shader_parameter("tension_level", 0.0)
 		core_line.material = core_mat
 		rope._core_mat = core_mat
 	rope.add_child(core_line)
@@ -58,6 +77,9 @@ static func setup_lines(rope: Node2D) -> void:
 
 	rope._last_conduit_shader_state = -1
 	rope._last_conduit_line_state = -1
+	rope._last_tension_sent = -1.0
+	rope._diamond_scratch.resize(4)
+	rope._diamond_loop_scratch.resize(5)
 	refresh_conduit_shader_params(rope)
 
 
@@ -80,20 +102,22 @@ static func sync_visual_lines(rope: Node2D, live_tip = null) -> void:
 	if line_col_dirty:
 		rope._last_conduit_line_state = line_state
 
+	if rope._ink_line != null:
+		rope._ink_line.points = pts
 	if rope._outer_line != null:
 		if line_col_dirty:
 			rope._outer_line.default_color = (
-				Color(0.38, 0.78, 0.96, 0.24)
+				Color(0.34, 0.88, 0.84, 0.34)
 				if is_conduit
-				else Color(0.28, 0.62, 0.92, 0.16)
+				else Color(0.68, 0.34, 0.98, 0.34)
 			)
 		rope._outer_line.points = pts
 	if rope._core_line != null:
 		if line_col_dirty:
 			rope._core_line.default_color = (
-				Color(0.68, 0.94, 1.0, 0.98)
+				Color(0.70, 0.98, 0.90, 0.98)
 				if is_conduit
-				else Color(0.55, 0.88, 1.0, 0.96)
+				else Color(0.84, 0.64, 1.0, 0.98)
 			)
 		rope._core_line.points = pts
 	refresh_conduit_shader_params(rope)
@@ -102,33 +126,98 @@ static func sync_visual_lines(rope: Node2D, live_tip = null) -> void:
 static func refresh_conduit_shader_params(rope: Node2D) -> void:
 	var is_conduit := float(rope._conduit_timer) > 0.0
 	var desired_state := 1 if is_conduit else 0
-	if int(rope._last_conduit_shader_state) == desired_state:
+	var tension := float(rope.get_closure_progress()) if bool(rope._preview_active) else 0.0
+	var state_dirty := (int(rope._last_conduit_shader_state) != desired_state)
+	var tension_dirty := (absf(tension - float(rope._last_tension_sent)) > 0.02)
+	if not state_dirty and not tension_dirty:
 		return
+
 	rope._last_conduit_shader_state = desired_state
+	rope._last_tension_sent = tension
 	var boost := 1.0 if is_conduit else 0.0
 	if rope._outer_mat != null:
-		rope._outer_mat.set_shader_parameter("flow_speed", 6.8 if is_conduit else 3.8)
-		rope._outer_mat.set_shader_parameter("conduit_boost", boost)
+		if state_dirty:
+			rope._outer_mat.set_shader_parameter("flow_speed", 7.0 if is_conduit else 4.2)
+			rope._outer_mat.set_shader_parameter("conduit_boost", boost)
+		rope._outer_mat.set_shader_parameter("tension_level", tension)
 	if rope._core_mat != null:
-		rope._core_mat.set_shader_parameter("flow_speed", 7.6 if is_conduit else 4.2)
-		rope._core_mat.set_shader_parameter("conduit_boost", boost)
+		if state_dirty:
+			rope._core_mat.set_shader_parameter("flow_speed", 7.8 if is_conduit else 4.8)
+			rope._core_mat.set_shader_parameter("conduit_boost", boost)
+		rope._core_mat.set_shader_parameter("tension_level", tension)
 
 
 static func draw_rope_effects(rope: Node2D) -> void:
-	# 1. 绘制固定步长电珠判定点（近期命中目标时膨胀至 4.2px 并点亮纯白内芯）
 	var is_conduit := float(rope._conduit_timer) > 0.0
-	var node_col := Color(0.75, 0.98, 1.0, 0.60) if is_conduit else Color(0.62, 0.90, 1.0, 0.45)
+	var tension := float(rope.get_closure_progress()) if bool(rope._preview_active) else 0.0
+	var now_sec := float(Time.get_ticks_msec()) * 0.001
+
+	# 0. 沿雷绳缠绕的编织伴随细电丝（低频波动 + 随闭合张力提速变金，彻底告别死板单管感）
+	var trail: Array[Vector2] = rope.trail_points
+	if bool(rope.is_emitting) and trail.size() >= 4:
+		var braid_pts: PackedVector2Array = rope._braid_pts_scratch
+		var step_i := 2 if trail.size() > 28 else 1
+		var sample_n := 0
+		for idx in range(0, trail.size(), step_i):
+			sample_n += 1
+		if sample_n >= 3:
+			if braid_pts.size() != sample_n:
+				braid_pts.resize(sample_n)
+			var w_idx := 0
+			var amp := lerpf(3.4, 6.2, tension) + (1.4 if is_conduit else 0.0)
+			var freq := 0.85
+			var speed := lerpf(16.0, 28.0, tension)
+			for idx in range(0, trail.size(), step_i):
+				var p := trail[idx]
+				var next_i := mini(trail.size() - 1, idx + 1)
+				var prev_i := maxi(0, idx - 1)
+				var tangent := trail[next_i] - trail[prev_i]
+				var t_len := tangent.length()
+				var perp := Vector2(-tangent.y, tangent.x) / t_len if t_len > 0.001 else Vector2.UP
+				var s_val := sin(float(idx) * freq - now_sec * speed)
+				var env := 0.0 if (idx == 0 or idx == trail.size() - 1) else 1.0
+				braid_pts[w_idx] = p + perp * (s_val * amp * env)
+				w_idx += 1
+			var braid_col := ELECTRO_VIOLET.lerp(ELECTRO_GOLD, tension * 0.72)
+			if is_conduit:
+				braid_col = braid_col.lerp(CONDUIT_MINT, 0.45)
+			braid_col.a = lerpf(0.55, 0.88, tension)
+			rope.draw_polyline(braid_pts, Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, braid_col.a * 0.75), 2.6, true)
+			rope.draw_polyline(braid_pts, braid_col, 1.3, true)
+
+	# 1. 菱形电珠判定点（深墨描边 + 电紫主色 + 命中瞬间膨胀为白金十字星芒）
+	var base_node_col := CONDUIT_MINT.lerp(ELECTRO_GOLD, 0.35) if is_conduit else ELECTRO_VIOLET.lerp(ELECTRO_GOLD, tension * 0.55)
 	var arc_nodes: Array[Vector2] = rope.arc_nodes
+	var d_poly: PackedVector2Array = rope._diamond_scratch
+	var d_loop: PackedVector2Array = rope._diamond_loop_scratch
+	if d_poly.size() != 4:
+		d_poly.resize(4)
+	if d_loop.size() != 5:
+		d_loop.resize(5)
 	for i in range(arc_nodes.size()):
 		var p := arc_nodes[i]
 		var pulse_t := float(rope._get_hit_pulse_strength_at(p))
-		var radius := lerpf(2.2, 4.2, pulse_t)
-		var draw_col := node_col.lerp(Color(0.84, 0.97, 1.0, 0.92), pulse_t)
-		rope.draw_circle(p, radius, draw_col)
-		if pulse_t > 0.02:
-			rope.draw_circle(p, lerpf(1.0, 2.1, pulse_t), Color(0.97, 0.99, 1.0, 0.95 * pulse_t))
+		var r := lerpf(3.2, 5.8, pulse_t)
+		var fill_col := base_node_col.lerp(ELECTRO_GOLD, pulse_t)
+		fill_col.a = lerpf(0.76, 0.98, pulse_t)
+		d_poly[0] = p + Vector2(0.0, -r)
+		d_poly[1] = p + Vector2(r * 0.82, 0.0)
+		d_poly[2] = p + Vector2(0.0, r)
+		d_poly[3] = p + Vector2(-r * 0.82, 0.0)
+		d_loop[0] = d_poly[0]
+		d_loop[1] = d_poly[1]
+		d_loop[2] = d_poly[2]
+		d_loop[3] = d_poly[3]
+		d_loop[4] = d_poly[0]
+		rope.draw_colored_polygon(d_poly, fill_col)
+		rope.draw_polyline(d_loop, Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, 0.85), 1.4, true)
+		if pulse_t > 0.05:
+			var spark_r := lerpf(4.0, 9.5, pulse_t)
+			var core_col := Color(1.0, 0.98, 0.86, 0.96 * pulse_t)
+			rope.draw_line(p + Vector2(-spark_r, 0.0), p + Vector2(spark_r, 0.0), core_col, 1.5, true)
+			rope.draw_line(p + Vector2(0.0, -spark_r), p + Vector2(0.0, spark_r), core_col, 1.5, true)
 
-	# 2. 绘制 4~5 点分形细碎电弧跳跃线（复用预分配 scratch 缓冲）
+	# 2. 深墨描边 5 点分形跳跃电弧（电紫鞘 + 白金核心）
 	var active_zaps: Array[Dictionary] = rope._active_zaps
 	if not active_zaps.is_empty():
 		var zap_pts: PackedVector2Array = rope._zap_pts_scratch
@@ -138,23 +227,28 @@ static func draw_rope_effects(rope: Node2D) -> void:
 			var a: Vector2 = zap["from"]
 			var b: Vector2 = zap["to"]
 			var ttl_ratio := clampf(float(zap["ttl"]) / 0.10, 0.25, 1.0)
-			var zap_col := Color(0.64, 0.91, 1.0, 0.72 * ttl_ratio)
+			var zap_ink := Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, 0.82 * ttl_ratio)
+			var zap_col := Color(0.76, 0.44, 1.0, 0.92 * ttl_ratio)
+			var zap_core := Color(1.0, 0.96, 0.78, 0.96 * ttl_ratio)
 			var diff := b - a
 			var dist := diff.length()
 			if dist < 4.0:
-				rope.draw_line(a, b, zap_col, 1.4, true)
+				rope.draw_line(a, b, zap_ink, 3.4, true)
+				rope.draw_line(a, b, zap_col, 1.8, true)
 			else:
 				var perp := Vector2(-diff.y, diff.x) / dist
-				var jitter_scale := clampf(dist * 0.14, 4.0, 11.0)
+				var jitter_scale := clampf(dist * 0.16, 4.5, 12.0)
 				zap_pts[0] = a
 				for s in range(1, 4):
 					var frac := float(s) * 0.25
 					var env := sin(frac * PI)
 					zap_pts[s] = a.lerp(b, frac) + perp * randf_range(-jitter_scale, jitter_scale) * env
 				zap_pts[4] = b
-				rope.draw_polyline(zap_pts, zap_col, 1.4, true)
+				rope.draw_polyline(zap_pts, zap_ink, 3.6, true)
+				rope.draw_polyline(zap_pts, zap_col, 2.0, true)
+				rope.draw_polyline(zap_pts, zap_core, 0.95, true)
 
-	# 3. 绘制准闭合张力预告虚线与收缩磁吸靶点环（起点实时锚定玩家位置，消除 18px 滞后脱节）
+	# 3. 准闭合高张力磁吸导引与旋转锁扣准星（>=0.72 达到松手自动封口阈值时额外跃出金色磁吸电弧）
 	if bool(rope._preview_active):
 		var preview_from: Vector2 = rope._preview_from
 		if bool(rope.is_emitting) and rope.get_parent() is Node2D:
@@ -162,33 +256,69 @@ static func draw_rope_effects(rope: Node2D) -> void:
 			if is_instance_valid(p_node):
 				preview_from = p_node.global_position
 		var preview_to: Vector2 = rope._preview_to
-		var closure_progress := float(rope.get_closure_progress())
-		var dash_spacing := lerpf(12.0, 4.5, closure_progress)
-		var line_w := lerpf(2.0, 3.0, closure_progress)
-		var preview_alpha := lerpf(0.45, 0.95, closure_progress)
-		var preview_col := Color(0.68, 0.52, 1.0, preview_alpha).lerp(Color(0.76, 0.97, 1.0, preview_alpha), closure_progress)
-		rope.draw_dashed_line(preview_from, preview_to, preview_col, line_w, dash_spacing)
-		var pulse_wave := 0.5 + 0.5 * sin(float(Time.get_ticks_msec()) * 0.016)
-		var ring_r := lerpf(14.0, 5.5, closure_progress) + (1.0 - closure_progress) * 2.0 * pulse_wave
-		rope.draw_arc(preview_to, ring_r, 0.0, TAU, 20, preview_col, lerpf(1.4, 2.2, closure_progress))
-		rope.draw_circle(preview_to, lerpf(2.0, 3.6, closure_progress), Color(0.92, 0.98, 1.0, preview_alpha))
+		var closure_progress := tension
+		var dash_spacing := lerpf(11.0, 4.2, closure_progress)
+		var line_w := lerpf(2.2, 3.4, closure_progress)
+		var preview_alpha := lerpf(0.54, 0.98, closure_progress)
+		var preview_col := ELECTRO_VIOLET.lerp(ELECTRO_GOLD, closure_progress)
+		preview_col.a = preview_alpha
+		var preview_ink := Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, preview_alpha * 0.85)
 
-	# 3.5 首根元素桩挂钩待连通导引虚线与锚定环
+		rope.draw_dashed_line(preview_from, preview_to, preview_ink, line_w + 2.2, dash_spacing)
+		rope.draw_dashed_line(preview_from, preview_to, preview_col, line_w, dash_spacing)
+
+		# 达到松手可自动闭合阈值（0.72）时，追加实时的分形磁吸锁扣电弧，手感极其明确
+		if closure_progress >= 0.72:
+			var z_pts: PackedVector2Array = rope._zap_pts_scratch
+			if z_pts.size() != 5:
+				z_pts.resize(5)
+			var seg := preview_to - preview_from
+			var seg_len := seg.length()
+			if seg_len > 6.0:
+				var p_perp := Vector2(-seg.y, seg.x) / seg_len
+				z_pts[0] = preview_from
+				for s in range(1, 4):
+					var f := float(s) * 0.25
+					var j := sin(now_sec * 42.0 + float(s) * 2.4) * clampf(seg_len * 0.08, 3.0, 9.0) * sin(f * PI)
+					z_pts[s] = preview_from.lerp(preview_to, f) + p_perp * j
+				z_pts[4] = preview_to
+				rope.draw_polyline(z_pts, Color(1.0, 0.96, 0.74, preview_alpha), 1.5, true)
+
+		# 旋转四象限收缩磁吸准星
+		var pulse_wave := 0.5 + 0.5 * sin(now_sec * 16.0)
+		var ring_r := lerpf(16.0, 6.2, closure_progress) + (1.0 - closure_progress) * 2.2 * pulse_wave
+		var rot_base := now_sec * lerpf(2.4, 6.5, closure_progress)
+		for q in range(4):
+			var a0 := rot_base + float(q) * (PI * 0.5)
+			var a1 := a0 + 0.62
+			rope.draw_arc(preview_to, ring_r, a0, a1, 6, preview_ink, 3.6)
+			rope.draw_arc(preview_to, ring_r, a0, a1, 6, preview_col, 2.0)
+		rope.draw_circle(preview_to, lerpf(3.2, 4.8, closure_progress), preview_ink)
+		rope.draw_circle(preview_to, lerpf(2.0, 3.4, closure_progress), Color(1.0, 0.98, 0.84, preview_alpha))
+
+	# 3.5 首根元素桩挂钩待连通导引虚线与旋转锚定环
 	if bool(rope.is_emitting) and rope._visited_pylons.size() == 1 and rope.get_parent() is Node2D:
 		var p0 := rope._visited_pylons[0] as ElementalPylon
 		if p0 != null and is_instance_valid(p0) and not p0.is_queued_for_deletion():
 			var owner_player := rope.get_parent() as Node2D
 			var link_col := ElementalComponent.get_element_color(p0.element)
-			link_col.a = 0.58
-			rope.draw_dashed_line(p0.global_position, owner_player.global_position, link_col, 1.6, 6.0)
-			rope.draw_arc(p0.global_position, 18.0, 0.0, TAU, 24, Color(link_col.r, link_col.g, link_col.b, 0.72), 1.6)
+			var link_ink := Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, 0.72)
+			link_col.a = 0.82
+			rope.draw_dashed_line(p0.global_position, owner_player.global_position, link_ink, 3.6, 8.0)
+			rope.draw_dashed_line(p0.global_position, owner_player.global_position, link_col, 1.8, 8.0)
+			for k in range(2):
+				var sa := now_sec * 2.8 + float(k) * PI
+				rope.draw_arc(p0.global_position, 20.0, sa, sa + PI * 0.65, 12, link_ink, 3.2)
+				rope.draw_arc(p0.global_position, 20.0, sa, sa + PI * 0.65, 12, link_col, 1.8)
 
 	# 4. 断线过热警报提示
 	var cut_fx_timer := float(rope._cut_fx_timer)
 	if cut_fx_timer > 0.0:
 		var t := clampf(cut_fx_timer / 0.45, 0.0, 1.0)
-		rope.draw_arc(rope._last_cut_pos, lerpf(12.0, 48.0, 1.0 - t), 0.0, TAU, 24, Color(1.0, 0.36, 0.42, t * 0.75), 2.0)
+		rope.draw_arc(rope._last_cut_pos, lerpf(12.0, 52.0, 1.0 - t), 0.0, TAU, 24, Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, t * 0.75), 4.0)
+		rope.draw_arc(rope._last_cut_pos, lerpf(12.0, 52.0, 1.0 - t), 0.0, TAU, 24, Color(1.0, 0.28, 0.40, t * 0.92), 2.2)
 	var overheat_timer := float(rope._overheat_timer)
 	if overheat_timer > 0.0 and rope.get_parent() is Node2D:
 		var p_pos := (rope.get_parent() as Node2D).global_position
-		rope.draw_arc(p_pos, 28.0, -PI * 0.5, -PI * 0.5 + TAU * clampf(overheat_timer, 0.0, 1.0), 20, Color(1.0, 0.34, 0.40, 0.80), 2.2)
+		rope.draw_arc(p_pos, 28.0, -PI * 0.5, -PI * 0.5 + TAU * clampf(overheat_timer, 0.0, 1.0), 20, Color(INK_COLOR.r, INK_COLOR.g, INK_COLOR.b, 0.80), 4.2)
+		rope.draw_arc(p_pos, 28.0, -PI * 0.5, -PI * 0.5 + TAU * clampf(overheat_timer, 0.0, 1.0), 20, Color(1.0, 0.30, 0.38, 0.92), 2.4)
