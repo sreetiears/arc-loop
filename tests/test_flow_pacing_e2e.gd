@@ -300,7 +300,7 @@ func _phase_a_title_screen() -> void:
 
 	var menu_labels := title.get("_menu_labels") as Array
 	var hint_lbl := title.get("_room_hint_label") as Label
-	_assert(menu_labels.size() == 4, "TitleScreen: 4 menu options preserved")
+	_assert(menu_labels.size() == 5, "TitleScreen: 5 menu options (including Settings) preserved")
 	var tut_lbl := menu_labels[3] as Label
 	_assert(tut_lbl != null and tut_lbl.text.contains("推荐首玩"), "TitleScreen: first-play tutorial tag present on index 3")
 

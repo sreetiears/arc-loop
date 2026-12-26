@@ -161,7 +161,7 @@ func _test_1_title_screen_entry_and_indices() -> void:
 
 	_assert(current_scene != null and current_scene.name == "TitleScreen", "T1: 成功加载 TitleScreen")
 	var panels: Array = current_scene.get("_menu_panels")
-	_assert(panels.size() == 4, "T1: TitleScreen 包含 4 个菜单项 (actual=%d)" % panels.size())
+	_assert(panels.size() == 5, "T1: TitleScreen 包含 5 个菜单项 (actual=%d)" % panels.size())
 
 	# 验证索引 0/1/2 保持不变，索引 3 进入 TutorialLevel
 	await _tap_key(KEY_S)

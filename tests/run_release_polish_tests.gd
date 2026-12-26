@@ -642,8 +642,8 @@ func _test_r2_1_phase_overload_graze() -> void:
 	_step_subtree(player, 0.8, 0.05)
 	player.global_position = Vector2.ZERO
 	var charger := _spawn_enemy_by_id(host, "charger", Vector2(22.0, 0.0))
-	charger.set("is_charging", true)
 	await _step_frames(1)
+	charger.set("is_charging", true)
 	_send_action("dash", true)
 	await _step_frames(1)
 	_send_action("dash", false)
@@ -658,8 +658,8 @@ func _test_r2_1_phase_overload_graze() -> void:
 	_step_subtree(player, 0.8, 0.05)
 	player.global_position = Vector2.ZERO
 	var cutter := _spawn_enemy_by_id(host, "cutter", Vector2(22.0, 0.0))
-	cutter.set("is_intercepting", true)
 	await _step_frames(1)
+	cutter.set("is_intercepting", true)
 	_send_action("dash", true)
 	await _step_frames(1)
 	_send_action("dash", false)
@@ -1305,19 +1305,25 @@ func _test_r5_shake_and_keybind_customization() -> void:
 	# 3. 持久化读写往返验证（使用临时路径，不污染用户真实配置）
 	var tmp_cfg_path := "user://test_r5_keybinds_tmp.cfg"
 	gm.call("set_screen_shake_scale", 0.35)
+	gm.call("set_hud_compact_mode", true)
+	gm.call("set_master_volume_pref", 0.60)
 	gm.call("save_user_settings", tmp_cfg_path, true)
 	gm.call("reset_keybinds_to_defaults")
-	gm.call("set_screen_shake_scale", 1.0)
+	gm.call("reset_gameplay_settings_to_defaults")
+	gm.call("reset_audio_settings_to_defaults")
 	_assert(str(gm.call("get_action_key_label", "wind_skill", true)) == "E", "R5-Keybind: 恢复默认后 wind_skill 回到 E")
 	gm.call("_load_user_settings", tmp_cfg_path, true)
 	_assert(str(gm.call("get_action_key_label", "wind_skill", true)) == "F", "R5-Keybind: 配置文件重新加载后恢复自定义键 F")
 	_assert_approx(float(gm.get("screen_shake_scale")), 0.35, 0.005, "R5-Keybind: 配置文件重新加载后恢复震屏强度 0.35")
+	_assert(bool(gm.get("hud_compact_mode")) == true, "R5-Settings: 配置文件重新加载后恢复 HUD 精简模式")
+	_assert_approx(float(gm.get("master_volume_pref")), 0.60, 0.01, "R5-Settings: 配置文件重新加载后恢复主音量 0.60")
 	if FileAccess.file_exists(tmp_cfg_path):
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_cfg_path))
 	gm.call("reset_keybinds_to_defaults")
-	gm.call("set_screen_shake_scale", 1.0)
+	gm.call("reset_gameplay_settings_to_defaults")
+	gm.call("reset_audio_settings_to_defaults")
 
-	# 4. HUD 技能键帽实时同步 + KeybindSettingsModal 在 TitleScreen / HUD 均可正常打开与关闭
+	# 4. HUD 技能键帽实时同步 + KeybindSettingsModal 在 CanvasLayer 中严格居中且不越界 + 三标签切换
 	var hud_packed := ResourceLoader.load("res://scenes/ui/HUD.tscn") as PackedScene
 	var hud := hud_packed.instantiate()
 	host.add_child(hud)
@@ -1330,16 +1336,31 @@ func _test_r5_shake_and_keybind_customization() -> void:
 	_assert(slot_pylon != null and str(slot_pylon.get("key_text")) == "V",
 		"R5-UI: 改键后 HUD 插桩技能槽键帽实时同步为 V (got='%s')" % (str(slot_pylon.get("key_text")) if slot_pylon != null else "null"))
 	var modal: Control = hud.get("_settings_modal")
-	_assert(modal != null and not modal.visible, "R5-UI: HUD 挂载 KeybindSettingsModal 且默认隐藏")
+	_assert(modal != null and not modal.visible, "R5-UI: HUD 挂载统一设置弹窗且默认隐藏")
 	if modal != null:
 		hud.call("open_keybind_settings")
-		_assert(modal.visible, "R5-UI: HUD 可正常打开 KeybindSettingsModal")
+		await _step_frames(2)
+		var vp_rect := root.get_visible_rect()
+		var card := modal.get("_card") as Control
+		var card_rect := card.get_global_rect() if card != null else Rect2()
+		_assert(modal.visible and modal.size.x >= vp_rect.size.x - 1.0 and modal.size.y >= vp_rect.size.y - 1.0,
+			"R5-Layout: HUD 设置弹窗铺满视口而非 0x0 塌缩 (modal=%s, vp=%s)" % [str(modal.size), str(vp_rect.size)])
+		_assert(
+			card != null and card_rect.position.x >= 0.0 and card_rect.position.y >= 0.0
+			and card_rect.end.x <= vp_rect.size.x + 1.0 and card_rect.end.y <= vp_rect.size.y + 1.0
+			and card_rect.get_center().distance_to(vp_rect.size * 0.5) <= 2.5,
+			"R5-Layout: HUD 设置弹窗卡片严格居中且完整位于屏幕内 (card=%s, vp=%s)" % [str(card_rect), str(vp_rect.size)]
+		)
+		modal.call("set_active_tab", 1)
+		_assert(int(modal.call("get_active_tab")) == 1, "R5-UI: 设置弹窗可切换至「音频」标签页")
+		modal.call("set_active_tab", 2)
+		_assert(int(modal.call("get_active_tab")) == 2, "R5-UI: 设置弹窗可切换至「按键」标签页")
 		modal.call("close_modal")
-		_assert(not modal.visible, "R5-UI: KeybindSettingsModal 可正常关闭")
+		_assert(not modal.visible, "R5-UI: 设置弹窗可正常关闭")
 	gm.call("reset_keybinds_to_defaults")
 	await _cleanup_host(host)
 
-	# 5. TitleScreen 菜单数量保持 4 项兼容且支持打开 KeybindSettingsModal
+	# 5. TitleScreen 主菜单第 5 项整合「设置」、右侧操作指南精简纯净且弹窗严格居中
 	_reset_global_state(true)
 	gm.call("return_to_title")
 	await _step_frames(4)
@@ -1347,11 +1368,31 @@ func _test_r5_shake_and_keybind_customization() -> void:
 	if title != null:
 		var t_panels: Array = title.get("_menu_panels")
 		var t_modal: Control = title.get("_settings_modal")
-		_assert(t_panels.size() == 4, "R5-UI: TitleScreen 保持 4 项主菜单兼容 (actual=%d)" % t_panels.size())
-		_assert(t_modal != null and not t_modal.visible, "R5-UI: TitleScreen 挂载 KeybindSettingsModal")
+		_assert(t_panels.size() == 5, "R5-UI: TitleScreen 主菜单整合 5 项含「设置」 (actual=%d)" % t_panels.size())
+		_assert(t_modal != null and not t_modal.visible, "R5-UI: TitleScreen 挂载统一设置弹窗")
+		var has_redundant_rebind_badge := false
+		var stack_nodes: Array[Node] = [title]
+		while not stack_nodes.is_empty():
+			var cur_n: Node = stack_nodes.pop_back()
+			if cur_n is Label and (cur_n as Label).text.contains("支持自定义改键"):
+				has_redundant_rebind_badge = true
+			for ch in cur_n.get_children():
+				stack_nodes.append(ch)
+		_assert(not has_redundant_rebind_badge, "R5-UI: TitleScreen 右侧操作指南不包含冗余的「支持自定义改键」标签")
 		if t_modal != null:
-			title.call("open_keybind_settings")
-			_assert(t_modal.visible, "R5-UI: TitleScreen 可通过按键设置入口打开弹窗")
+			title.set("selected_menu_idx", 4)
+			title.call("confirm_current")
+			await _step_frames(2)
+			var vp_t := root.get_visible_rect()
+			var t_card := t_modal.get("_card") as Control
+			var t_card_rect := t_card.get_global_rect() if t_card != null else Rect2()
+			_assert(t_modal.visible, "R5-UI: TitleScreen 选中主菜单第 5 项「设置」打开设置弹窗")
+			_assert(
+				t_card != null and t_card_rect.position.x >= 0.0 and t_card_rect.position.y >= 0.0
+				and t_card_rect.end.x <= vp_t.size.x + 1.0 and t_card_rect.end.y <= vp_t.size.y + 1.0
+				and t_card_rect.get_center().distance_to(vp_t.size * 0.5) <= 2.5,
+				"R5-Layout: TitleScreen 设置弹窗严格居中且完整位于屏幕内 (card=%s, vp=%s)" % [str(t_card_rect), str(vp_t.size)]
+			)
 			t_modal.call("close_modal")
-			_assert(not t_modal.visible, "R5-UI: TitleScreen 弹窗正常关闭")
+			_assert(not t_modal.visible, "R5-UI: TitleScreen 设置弹窗正常关闭")
 	await _cleanup_current_scene()
