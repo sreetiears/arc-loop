@@ -659,6 +659,9 @@ func _test_r2_1_phase_overload_graze() -> void:
 	player.global_position = Vector2.ZERO
 	var cutter := _spawn_enemy_by_id(host, "cutter", Vector2(22.0, 0.0))
 	await _step_frames(1)
+	var c_fsm := cutter.get_node_or_null("StateMachine")
+	if c_fsm != null:
+		c_fsm.set_physics_process(false)
 	cutter.set("is_intercepting", true)
 	_send_action("dash", true)
 	await _step_frames(1)
@@ -1293,6 +1296,29 @@ func _test_r5_shake_and_keybind_customization() -> void:
 	)
 	pyro_p.queue_free()
 	gm.call("_clear_impact_and_cinematic", true)
+
+	# 1c. 角色外观随装填元素桩同步切换颜色与环身特效，4 元素色调彼此区分
+	var elem_player := _spawn_player(host, Vector2.ZERO)
+	await _step_frames(1)
+	var p_caster := elem_player.get_node_or_null("PylonCaster")
+	_assert(p_caster != null, "R5-PlayerElem: Player 包含 PylonCaster")
+	if p_caster != null:
+		var cloak_colors: Array[Color] = []
+		var expected_elems := [ELEM["PYRO"], ELEM["HYDRO"], ELEM["CRYO"], ELEM["DENDRO"]]
+		for idx in range(4):
+			p_caster.call("select_element_index", idx)
+			_assert(int(elem_player.call("get_loaded_pylon_element")) == expected_elems[idx],
+				"R5-PlayerElem: 切换至索引 %d 后角色装填元素同步" % idx)
+			var pal: Dictionary = elem_player.call("_get_loaded_element_palette", expected_elems[idx])
+			cloak_colors.append(pal["cloak"] as Color)
+		_assert(
+			not cloak_colors[0].is_equal_approx(cloak_colors[1])
+			and not cloak_colors[1].is_equal_approx(cloak_colors[2])
+			and not cloak_colors[2].is_equal_approx(cloak_colors[3]),
+			"R5-PlayerElem: 火/水/冰/草四种装填状态角色主色清晰区分"
+		)
+		_assert(float(elem_player.get("_elem_switch_pulse")) > 0.5, "R5-PlayerElem: 切元素时触发轻量扩散提示脉冲")
+	elem_player.queue_free()
 
 	director.reset()
 	gm.call("set_cinematic_zoom_enabled", false)
