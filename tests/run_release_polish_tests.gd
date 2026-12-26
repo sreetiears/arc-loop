@@ -55,6 +55,7 @@ func _run_all() -> void:
 	await _test_r2_5_procedural_ambient_loops()
 	await _test_r3_visuals_and_shader_pulse()
 	await _test_r4_audit_rework_regressions()
+	await _test_r5_shake_and_keybind_customization()
 
 	await _cleanup_current_scene()
 	_reset_global_state(true)
@@ -1234,4 +1235,123 @@ func _test_r4_audit_rework_regressions() -> void:
 					spurious_shield_popup = true
 					break
 		_assert(not spurious_shield_popup, "R4-Audit: cutter_counter 不在无盾剪线者头上误弹「护盾击破!」")
+	await _cleanup_current_scene()
+
+
+# ------------------------------------------------------------------------------
+# R5: 爆发震屏舒适上限、震屏倍率调节、自定义按键与持久化/UI 同步回归验收
+# ------------------------------------------------------------------------------
+func _test_r5_shake_and_keybind_customization() -> void:
+	print("[R5] 验证爆发震屏受控幅值、震屏倍率开关、自定义按键冲突处理、持久化与 UI 同步...")
+	var gm := _gm()
+	var host := await _create_host("R5Host")
+
+	# 1. CameraDirector 爆发震屏与后坐力总幅值受控（不再叠出 30px+ 剧烈抖动），且响应 screen_shake_scale
+	var cam := Camera2D.new()
+	host.add_child(cam)
+	var cam_dir_script := load("res://scenes/main/CameraDirector.gd") as Script
+	var director: Variant = cam_dir_script.new()
+	director.bind(cam, Vector2.ONE, Vector2(760.0, 430.0), false)
+
+	gm.call("set_screen_shake_scale", 1.0)
+	director.request_shake(12.0, 0.30, Vector2.RIGHT)
+	director.on_impact_hitstop(Vector2.ZERO, 3, Vector2.RIGHT)
+	var max_offset_100 := 0.0
+	for _i in range(12):
+		director.update(0.016, Vector2.ZERO, false)
+		max_offset_100 = maxf(max_offset_100, cam.offset.length())
+	_assert(
+		max_offset_100 > 1.5 and max_offset_100 <= 7.85,
+		"R5-Shake: 标准 100%% 爆发震屏+后坐力合力控制在舒适上限 <=7.8px (max=%.2f)" % max_offset_100
+	)
+
+	director.reset()
+	gm.call("set_screen_shake_scale", 0.0)
+	director.request_shake(12.0, 0.30, Vector2.RIGHT)
+	director.on_impact_hitstop(Vector2.ZERO, 3, Vector2.RIGHT)
+	director.update(0.016, Vector2.ZERO, false)
+	_assert_approx(cam.offset.length(), 0.0, 0.001, "R5-Shake: 震屏强度 0%% 时相机偏移严格归零")
+	gm.call("set_screen_shake_scale", 1.0)
+
+	# 2. 自定义按键：主键/副键改键、保留键拒绝、冲突处理与清空副键
+	gm.call("reset_keybinds_to_defaults")
+	var ev_esc := InputEventKey.new()
+	ev_esc.keycode = KEY_ESCAPE
+	var res_esc: Dictionary = gm.call("rebind_action_slot", "dash", 0, ev_esc)
+	_assert(not bool(res_esc.get("ok", true)), "R5-Keybind: 系统保留键 Esc 被拒绝绑定")
+
+	var ev_f := InputEventKey.new()
+	ev_f.keycode = KEY_F
+	var res_f: Dictionary = gm.call("rebind_action_slot", "dash", 0, ev_f)
+	_assert(bool(res_f.get("ok", false)) and str(gm.call("get_action_key_label", "dash", true)) == "F",
+		"R5-Keybind: dash 主键成功改为 F (got='%s')" % str(gm.call("get_action_key_label", "dash", true)))
+
+	var ev_rmb := InputEventMouseButton.new()
+	ev_rmb.button_index = MOUSE_BUTTON_MIDDLE
+	var res_mb: Dictionary = gm.call("rebind_action_slot", "cast_pylon", 1, ev_rmb)
+	_assert(bool(res_mb.get("ok", false)), "R5-Keybind: cast_pylon 副键支持绑定鼠标中键")
+
+	# 冲突测试：将 F (当前 dash 主键) 绑定到 wind_skill 主键，应自动移除/互换不产生双动作冲突
+	var res_conflict: Dictionary = gm.call("rebind_action_slot", "wind_skill", 0, ev_f)
+	_assert(bool(res_conflict.get("ok", false)) and str(gm.call("get_action_key_label", "wind_skill", true)) == "F",
+		"R5-Keybind: 冲突改键成功将 F 分配给 wind_skill")
+	var dash_has_f := false
+	for ev in InputMap.action_get_events("dash"):
+		if ev is InputEventKey and (ev as InputEventKey).keycode == KEY_F:
+			dash_has_f = true
+	_assert(not dash_has_f and InputMap.action_get_events("dash").size() >= 1,
+		"R5-Keybind: 冲突解决后 dash 不再持有 F 且仍保留可用按键")
+
+	# 3. 持久化读写往返验证（使用临时路径，不污染用户真实配置）
+	var tmp_cfg_path := "user://test_r5_keybinds_tmp.cfg"
+	gm.call("set_screen_shake_scale", 0.35)
+	gm.call("save_user_settings", tmp_cfg_path, true)
+	gm.call("reset_keybinds_to_defaults")
+	gm.call("set_screen_shake_scale", 1.0)
+	_assert(str(gm.call("get_action_key_label", "wind_skill", true)) == "E", "R5-Keybind: 恢复默认后 wind_skill 回到 E")
+	gm.call("_load_user_settings", tmp_cfg_path, true)
+	_assert(str(gm.call("get_action_key_label", "wind_skill", true)) == "F", "R5-Keybind: 配置文件重新加载后恢复自定义键 F")
+	_assert_approx(float(gm.get("screen_shake_scale")), 0.35, 0.005, "R5-Keybind: 配置文件重新加载后恢复震屏强度 0.35")
+	if FileAccess.file_exists(tmp_cfg_path):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(tmp_cfg_path))
+	gm.call("reset_keybinds_to_defaults")
+	gm.call("set_screen_shake_scale", 1.0)
+
+	# 4. HUD 技能键帽实时同步 + KeybindSettingsModal 在 TitleScreen / HUD 均可正常打开与关闭
+	var hud_packed := ResourceLoader.load("res://scenes/ui/HUD.tscn") as PackedScene
+	var hud := hud_packed.instantiate()
+	host.add_child(hud)
+	await _step_frames(2)
+	var ev_v := InputEventKey.new()
+	ev_v.keycode = KEY_V
+	gm.call("rebind_action_slot", "cast_pylon", 0, ev_v)
+	await _step_frames(1)
+	var slot_pylon: Control = hud.get("_slot_pylon")
+	_assert(slot_pylon != null and str(slot_pylon.get("key_text")) == "V",
+		"R5-UI: 改键后 HUD 插桩技能槽键帽实时同步为 V (got='%s')" % (str(slot_pylon.get("key_text")) if slot_pylon != null else "null"))
+	var modal: Control = hud.get("_settings_modal")
+	_assert(modal != null and not modal.visible, "R5-UI: HUD 挂载 KeybindSettingsModal 且默认隐藏")
+	if modal != null:
+		hud.call("open_keybind_settings")
+		_assert(modal.visible, "R5-UI: HUD 可正常打开 KeybindSettingsModal")
+		modal.call("close_modal")
+		_assert(not modal.visible, "R5-UI: KeybindSettingsModal 可正常关闭")
+	gm.call("reset_keybinds_to_defaults")
+	await _cleanup_host(host)
+
+	# 5. TitleScreen 菜单数量保持 4 项兼容且支持打开 KeybindSettingsModal
+	_reset_global_state(true)
+	gm.call("return_to_title")
+	await _step_frames(4)
+	var title := current_scene
+	if title != null:
+		var t_panels: Array = title.get("_menu_panels")
+		var t_modal: Control = title.get("_settings_modal")
+		_assert(t_panels.size() == 4, "R5-UI: TitleScreen 保持 4 项主菜单兼容 (actual=%d)" % t_panels.size())
+		_assert(t_modal != null and not t_modal.visible, "R5-UI: TitleScreen 挂载 KeybindSettingsModal")
+		if t_modal != null:
+			title.call("open_keybind_settings")
+			_assert(t_modal.visible, "R5-UI: TitleScreen 可通过按键设置入口打开弹窗")
+			t_modal.call("close_modal")
+			_assert(not t_modal.visible, "R5-UI: TitleScreen 弹窗正常关闭")
 	await _cleanup_current_scene()
